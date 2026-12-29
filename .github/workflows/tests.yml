@@ -26,15 +26,32 @@ jobs:
           sudo apt-get install -y libasound2-dev libjack-jackd2-dev libfreetype-dev libfontconfig1-dev libx11-dev \
             libxcomposite-dev libxcursor-dev libxext-dev libxi-dev libxinerama-dev libxrandr-dev libxrender-dev libegl1 libgl1 \
             libxkbcommon0 libdbus-1-3
-      - name: MIDI ports for the tests
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get install -y "linux-modules-extra-$(uname -r)" || true
-          sudo modprobe snd-seq && sudo chmod a+rw /dev/snd/seq || echo "No ALSA sequencer on this machine"
       - run: python -m pip install -r requirements.txt
       - run: python native/build.py --tests
       - name: Run the tests
         run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} python -m pytest -q tests
+
+  linux-midi:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Virtual machine with the sequencer, which the kernel of the runners lacks
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y virtme-ng qemu-system-x86 linux-image-generic libasound2t64 libegl1 libgl1 libxkbcommon0 libdbus-1-3
+          sudo chmod a+r /boot/vmlinuz-*
+          sudo chmod a+rw /dev/kvm
+      - run: python -m pip install -r requirements.txt
+      - name: Exchange notes with other MIDI programs
+        run: |
+          kernel=$(ls /boot/vmlinuz-*-generic | sort -V | tail -1)
+          test="modprobe snd-seq; ls -l /dev/snd; $(which python) -m pytest -v -p no:cacheprovider tests/test_midi_io.py -k alsa"
+          script -q -c "vng --verbose --run $kernel --user root --memory 2G --cpus 2 -- '$test'" /dev/null | tee midi.txt
+          grep -q "1 passed" midi.txt
 
   linux-package:
     runs-on: ubuntu-22.04  # the oldest system the package shall run on
