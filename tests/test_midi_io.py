@@ -168,10 +168,11 @@ def test_alsa_devices():
         while len(heard) < 2 and monotonic() < deadline:
             if synth.alsa.library.snd_seq_event_input(synth.handle, midi_alsa.ctypes.byref(event)) >= 0:
                 data = event.contents.data[0]
-                heard.append((event.contents.type, data & 255, data >> 8 & 255, data >> 16 & 255))
+                if event.contents.type in (6, 7):  # note on and off, not the news of a new connection
+                    heard.append((event.contents.type, data & 255, data >> 8 & 255, data >> 16 & 255))
             else:
                 sleep(0.01)
-        assert heard[0] == (6, 2, 62, 100) and heard[1][:3] == (7, 2, 62)  # note on and off on channel 3
+        assert heard[0] == (6, 2, 62, 100) and heard[1][:3] == (7, 2, 62)  # channel 3
     finally:
         keyboard.close()
         synth.close()
