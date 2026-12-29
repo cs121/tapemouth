@@ -18,6 +18,7 @@ from gui.icons import icon
 from gui.plugin_window import PluginWindow
 from gui.plugins import PLUGIN_NAMES, channel_settings, new_effect
 from gui.region_editing import isolated
+from gui.track_icons import TRACK_ICONS
 from models.arrangement import (
     BUSES, MAX_ALTERNATIVES, MAX_AUTOMATION_POINTS, MAX_TRACKS, MAX_VCAS, AudioTrack, GroupBus, MidiClip, TrackAlternative,
     VcaFader, overlaid,
@@ -28,7 +29,6 @@ from models.preset import ExportSettings
 from services.sound_library import available_patches
 
 HALL_SIZES = (("Closet", 0.05), ("Room", 0.15), ("Chamber", 0.3), ("Hall", 0.6), ("Cathedral", 1.2), ("Cavern", 2.0))
-TRACK_ICONS = ("audio", "keyboard", "drums", "notes", "render", "bus", "controls", "record")
 
 
 def fill_color_menu(menu, choose):
@@ -196,15 +196,29 @@ class ChannelEditing:
         elif self.track() is not None:
             self.change(lambda: setattr(self.track(), "color", color), live=True)
 
-    def icon_menu(self, row, position):
+    def icon_menu(self, row):
+        track = self.model.tracks[row]
+
+        def choose(name):
+            if track.icon != name:
+                self.change(lambda: setattr(track, "icon", name), live=True)
+
         menu = QMenu(self)
+        automatic = menu.addAction("Automatic", partial(choose, ""))
+        automatic.setCheckable(True)
+        automatic.setChecked(not track.icon)
+        menu.addSeparator()
         for name in TRACK_ICONS:
-            menu.addAction(icon(name), name.title(), lambda name=name: self.change(
-                lambda: setattr(self.model.tracks[row], "icon", name), live=True))
+            label = "FX" if name == "fx" else name.title()
+            action = menu.addAction(icon(name), label, partial(choose, name))
+            if track.icon == name:
+                font = action.font()
+                font.setBold(True)
+                action.setFont(font)
         menu.addSeparator()
         fill_color_menu(menu.addMenu("Color"), lambda color: self.change(
             lambda: setattr(self.model.tracks[row], "color", color), live=True))
-        menu.exec(position)
+        return menu
 
     def group_rows(self, row):
         """The tracks that a fader or switch on `row` moves along, itself first."""

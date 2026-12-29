@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.1 (2026-12-29)
+
+- Neues Tapemouth-Logo mit Mund und Magnetband im leeren Arrangement und als Programmsymbol.
+- 15 neue Symbole für Spuren, Mixer, Bibliothek und Werkzeugleiste. Die [Symbolübersicht](docs/symbole.md) erklärt alle 50 Symbole und die zugehörigen Tastenkürzel.
+- Automatische Zuordnung der Spursymbole zu Instrumenten und Patches. Ein Doppelklick auf das farbige Spursymbol bietet 17 Symbole zur Auswahl. **Automatic** stellt die automatische Zuordnung wieder her.
+- Eigene Symbole für das Folgen des Abspielkopfs, die Spurhöhe und den Zoom der Zeitachse. Die Werkzeugleiste passt sich schmalen Fenstern an.
+
 ## 2.0.0 (2026-12-29)
 
 - Neuer Name: Tapemouth, bisher AetherForge Audio.

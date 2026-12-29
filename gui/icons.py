@@ -1,23 +1,15 @@
-"""Small painted icons for the control bar, so no image assets or symbol fonts are needed."""
+"""Tapemouth artwork and UI glyphs drawn on a 32-unit grid."""
 
-from math import cos, pi, sin
+from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPixmapCache
 
 SIZE = 32
 
 
-def _paint(draw, color):
-    pixmap = QPixmap(SIZE, SIZE)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QColor(color))
-    draw(painter, QColor(color))
-    painter.end()
-    return pixmap
+def application_icon():
+    return QIcon(str(Path(__file__).parent / "assets" / "tapemouth.ico"))
 
 
 def _polygon(painter, points):
@@ -57,30 +49,24 @@ def _replay(painter, color):
 
 
 def _cycle(painter, color):
-    pen = QPen(color, 2.6)
-    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-    painter.setPen(pen)
-    painter.setBrush(Qt.BrushStyle.NoBrush)
-    painter.drawArc(QRectF(6, 9, 20, 14), 20 * 16, 140 * 16)
-    painter.drawArc(QRectF(6, 9, 20, 14), 200 * 16, 140 * 16)
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(color)
-    for angle, direction in ((20, -1), (200, 1)):
-        x = 16 + 10 * cos(angle * pi / 180)
-        y = 16 - 7 * sin(angle * pi / 180)
-        _polygon(painter, [(x - 4, y), (x + 4, y), (x, y + 5 * direction)])
+    _outline(painter, color, 2.6)
+    for _ in range(2):
+        path = QPainterPath(QPointF(5, 15))
+        path.quadTo(5, 9, 11, 9)
+        path.lineTo(24, 9)
+        painter.drawPath(path)
+        _lines(painter, (20, 5, 24, 9), (24, 9, 20, 13))
+        painter.translate(32, 32)
+        painter.rotate(180)
 
 
 def _render(painter, color):
-    painter.setBrush(Qt.BrushStyle.NoBrush)
-    pen = QPen(color, 2.4)
-    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-    painter.setPen(pen)
-    path = QPainterPath(QPointF(5, 16))
-    for step in range(1, 23):
-        x = 5 + step
-        amplitude = 9 * (1 - step / 23)
-        path.lineTo(QPointF(x, 16 + amplitude * sin(step * 1.25)))
+    _outline(painter, color, 2.6)
+    path = QPainterPath(QPointF(3, 16))
+    path.cubicTo(7, 16, 6, 6, 10, 6)
+    path.cubicTo(15, 6, 13, 26, 18, 26)
+    path.cubicTo(22, 26, 21, 12, 24, 12)
+    path.cubicTo(26, 12, 26, 16, 29, 16)
     painter.drawPath(path)
 
 
@@ -114,12 +100,19 @@ def _metronome(painter, color):
 
 
 def _count_in(painter, color):
-    font = QFont("Segoe UI")
-    font.setPixelSize(15)
-    font.setBold(True)
-    painter.setFont(font)
-    painter.setPen(color)
-    painter.drawText(QRectF(0, 0, SIZE, SIZE), Qt.AlignmentFlag.AlignCenter, "1234"[:3])
+    # Keep 1 2 3 legible at 16 px without relying on the system font.
+    _outline(painter, color)
+    _lines(painter, (3, 12, 6, 9), (6, 9, 6, 23))
+    two = QPainterPath(QPointF(11, 12))
+    two.cubicTo(11, 7, 18, 8, 18, 12)
+    two.cubicTo(18, 16, 11, 18, 11, 23)
+    two.lineTo(18, 23)
+    painter.drawPath(two)
+    three = QPainterPath(QPointF(23, 9))
+    three.lineTo(29, 9)
+    three.lineTo(24, 15)
+    three.cubicTo(31, 14, 31, 25, 23, 23)
+    painter.drawPath(three)
 
 
 def _library(painter, color):
@@ -167,8 +160,8 @@ def _automation(painter, color):
 
 def _browser(painter, color):
     _outline(painter, color)
-    painter.drawEllipse(QRectF(5, 9, 11, 14))
-    painter.drawEllipse(QRectF(16, 9, 11, 14))
+    _polygon(painter, [(4, 7), (13, 7), (16, 10), (28, 10), (28, 25), (4, 25)])
+    _lines(painter, (4, 14, 28, 14))
 
 
 def _notes(painter, color):
@@ -192,13 +185,16 @@ def _pointer(painter, _):
 
 
 def _pencil(painter, _):
-    _polygon(painter, [(6, 26), (8, 19), (22, 5), (27, 10), (13, 24)])
+    _polygon(painter, [(5, 27), (7, 19), (19, 7), (25, 13), (13, 25)])
+    _polygon(painter, [(21, 5), (24, 2), (30, 8), (27, 11)])
 
 
 def _eraser(painter, color):
-    _polygon(painter, [(4, 20), (16, 8), (25, 17), (17, 25), (9, 25)])
     _outline(painter, color)
+    _polygon(painter, [(4, 19), (18, 5), (27, 14), (15, 26), (11, 26)])
     _lines(painter, (15, 26, 28, 26))
+    painter.setBrush(color)
+    _polygon(painter, [(11, 12), (18, 5), (27, 14), (20, 21)])
 
 
 def _scissors(painter, color):
@@ -209,8 +205,10 @@ def _scissors(painter, color):
 
 
 def _glue(painter, color):
-    painter.drawRoundedRect(QRectF(10, 13, 12, 15), 2, 2)
-    _polygon(painter, [(12, 12), (20, 12), (17, 4), (15, 4)])
+    _polygon(painter, [(11, 10), (21, 10), (18, 3), (14, 3)])
+    _outline(painter, color)
+    painter.drawRoundedRect(QRectF(9, 13, 14, 15), 3, 3)
+    _lines(painter, (10, 20, 22, 20))
 
 
 def _mute(painter, color):
@@ -230,8 +228,34 @@ def _zoom(painter, color):
 
 
 def _marquee(painter, color):
-    _outline(painter, color, 2)
-    _lines(painter, (16, 4, 16, 28), (4, 16, 28, 16))
+    _outline(painter, color)
+    painter.translate(16, 16)
+    for _ in range(4):
+        _lines(painter, (-11, -6, -11, -11), (-11, -11, -6, -11), (-1, -11, 1, -11))
+        painter.rotate(90)
+
+
+def _new_track(painter, color):
+    _outline(painter, color, 2.8)
+    _lines(painter, (5, 16, 27, 16), (16, 5, 16, 27))
+
+
+def _catch(painter, color):
+    _polygon(painter, [(16, 4), (28, 4), (28, 10), (22, 16), (16, 10)])
+    _outline(painter, color, 2.6)
+    _lines(painter, (22, 14, 22, 27), (4, 19, 15, 19), (10, 14, 15, 19), (10, 24, 15, 19))
+
+
+def _zoom_x(painter, color):
+    _outline(painter, color)
+    _lines(painter, (4, 16, 28, 16), (10, 10, 4, 16), (10, 22, 4, 16),
+           (22, 10, 28, 16), (22, 22, 28, 16))
+
+
+def _zoom_y(painter, color):
+    painter.translate(32, 0)
+    painter.rotate(90)
+    _zoom_x(painter, color)
 
 
 def _audio(painter, color):
@@ -245,6 +269,94 @@ def _drums(painter, color):
     painter.drawEllipse(QRectF(6, 9, 20, 8))
     _lines(painter, (6, 13, 6, 22), (26, 13, 26, 22), (4, 3, 14, 11), (28, 3, 18, 11))
     painter.drawArc(QRectF(6, 18, 20, 8), 180 * 16, 180 * 16)
+
+
+def _microphone(painter, color):
+    painter.drawRoundedRect(QRectF(11, 3, 10, 16), 5, 5)
+    _outline(painter, color)
+    painter.drawArc(QRectF(7, 5, 18, 18), 180 * 16, 180 * 16)
+    _lines(painter, (16, 23, 16, 28), (11, 28, 21, 28))
+
+
+def _bass(painter, color):
+    for x, y, radius in ((9, 13, 3.2), (25, 10, 1.9), (25, 17, 1.9)):
+        painter.drawEllipse(QPointF(x, y), radius, radius)
+    _outline(painter, color, 2.8)
+    path = QPainterPath(QPointF(7, 13))
+    path.cubicTo(6, 4, 20, 3, 20, 13)
+    path.cubicTo(20, 20, 13, 25, 7, 27)
+    painter.drawPath(path)
+
+
+def _guitar(painter, color):
+    painter.translate(16, 16)
+    painter.rotate(45)
+    body = QPainterPath(QPointF(0, -5))
+    body.cubicTo(10, -5, 4, 1, 7, 4)
+    body.cubicTo(12, 9, 9, 16, 0, 16)
+    body.cubicTo(-9, 16, -12, 9, -7, 4)
+    body.cubicTo(-4, 1, -10, -5, 0, -5)
+    body.addEllipse(QPointF(0, 4), 3, 3)
+    painter.drawPath(body)
+    painter.drawRoundedRect(QRectF(-3.5, -17, 7, 7), 2, 2)
+    _outline(painter, color, 3.5)
+    _lines(painter, (0, -12, 0, -3))
+
+
+def _synth(painter, color):
+    _outline(painter, color, 2.8)
+    painter.drawPolyline([QPointF(x, y) for x, y in (
+        (3, 16), (6, 16), (6, 7), (16, 7), (16, 25), (26, 25), (26, 16), (29, 16))])
+
+
+def _pad(painter, color):
+    _polygon(painter, [(3, 11), (16, 4), (29, 11), (16, 18)])
+    _outline(painter, color)
+    for y in (16, 21):
+        _lines(painter, (4, y, 16, y + 6), (16, y + 6, 28, y))
+
+
+def _fx(painter, _):
+    for x, y, r in ((12, 18, 11), (24, 7, 5.5), (25, 24, 4)):
+        path = QPainterPath(QPointF(x, y - r))
+        for dx, dy in ((r, 0), (0, r), (-r, 0), (0, -r)):
+            path.quadTo(x, y, x + dx, y + dy)
+        painter.drawPath(path)
+
+
+def _sampler(painter, color):
+    _outline(painter, color)
+    for x, y in ((5, 5), (18, 5), (5, 18)):
+        painter.drawRoundedRect(QRectF(x, y, 9, 9), 2, 2)
+    painter.setBrush(color)
+    painter.drawRoundedRect(QRectF(18, 18, 9, 9), 2, 2)
+
+
+def _tape(painter, color):
+    _outline(painter, color)
+    painter.drawRoundedRect(QRectF(3, 7, 26, 18), 3, 3)
+    for x in (11, 21):
+        painter.drawEllipse(QPointF(x, 15), 3, 3)
+    _lines(painter, (11, 22, 21, 22))
+
+
+def _reverb(painter, color):
+    _outline(painter, color, 2.6)
+    for x, h in ((4, 3), (9, 11), (14, 8), (19, 5), (24, 3), (29, 1)):
+        _lines(painter, (x, 16 - h, x, 16 + h))
+
+
+def _output(painter, color):
+    _polygon(painter, [(3, 11), (9, 11), (16, 5), (16, 27), (9, 21), (3, 21)])
+    _outline(painter, color)
+    for r in (8, 14):
+        painter.drawArc(QRectF(14 - r, 16 - r, 2 * r, 2 * r), -42 * 16, 84 * 16)
+
+
+def _download(painter, color):
+    _outline(painter, color)
+    _lines(painter, (16, 4, 16, 19), (10, 13, 16, 19), (22, 13, 16, 19),
+           (5, 21, 5, 26), (5, 26, 27, 26), (27, 26, 27, 21))
 
 
 def _power(painter, color):
@@ -265,8 +377,8 @@ def _list(painter, color):
 
 def _bus(painter, color):
     _outline(painter, color)
-    _lines(painter, (5, 9, 13, 16), (5, 23, 13, 16), (13, 16, 26, 16))
-    _polygon(painter, [(22, 11), (28, 16), (22, 21)])
+    _lines(painter, (5, 9, 13, 16), (5, 23, 13, 16), (13, 16, 27, 16),
+           (21, 10, 27, 16), (21, 22, 27, 16))
 
 
 DRAWINGS = {
@@ -277,17 +389,36 @@ DRAWINGS = {
     "marquee": _marquee, "velocity": _velocity, "list": _list, "audio": _audio, "drums": _drums, "power": _power, "bus": _bus,
     "play": _play, "stop": _stop, "rewind": _rewind, "record": _record,
     "replay": _replay, "cycle": _cycle, "render": _render,
+    "new_track": _new_track, "catch": _catch, "zoom_x": _zoom_x, "zoom_y": _zoom_y,
+    "microphone": _microphone, "bass": _bass, "guitar": _guitar, "synth": _synth, "pad": _pad, "fx": _fx,
+    "sampler": _sampler, "tape": _tape, "reverb": _reverb, "output": _output, "download": _download,
 }
 
 
-def pixmap(name, color="#e3e3e5"):
-    return _paint(DRAWINGS[name], color)
+def pixmap(name, color="#e3e3e5", size=SIZE, ratio=1.0):
+    """Render at the target pixel density and share the result across track headers and channel strips."""
+    key = f"tapemouth/{name}/{color}/{size}/{ratio}"
+    cached = QPixmapCache.find(key)
+    if cached is not None:
+        return cached
+    pixels = round(size * ratio)
+    result = QPixmap(pixels, pixels)
+    result.fill(Qt.GlobalColor.transparent)
+    with QPainter(result) as painter:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.scale(pixels / SIZE, pixels / SIZE)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(color))
+        DRAWINGS[name](painter, QColor(color))
+    result.setDevicePixelRatio(ratio)
+    QPixmapCache.insert(key, result)
+    return result
 
 
 def icon(name, color="#e3e3e5", active=None):
     """Return a QIcon; `active` is the colour used while the button is checked."""
-    result = QIcon(_paint(DRAWINGS[name], color))
+    result = QIcon(pixmap(name, color, 80))
     if active:
-        result.addPixmap(_paint(DRAWINGS[name], active), QIcon.Mode.Normal, QIcon.State.On)
-    result.addPixmap(_paint(DRAWINGS[name], "#6e6e6e"), QIcon.Mode.Disabled)
+        result.addPixmap(pixmap(name, active, 80), QIcon.Mode.Normal, QIcon.State.On)
+    result.addPixmap(pixmap(name, "#6e6e6e", 80), QIcon.Mode.Disabled)
     return result

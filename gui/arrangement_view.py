@@ -30,7 +30,7 @@ from gui.chord_track import ChordEditing
 from gui.chrome import Lcd, bar_row, caption, icon_button, local_bar, menu_button, segmented
 from gui.clip_waveform import ClipWaveformEditor
 from gui.generator_clips import GeneratorClips
-from gui.icons import icon
+from gui.icons import icon, pixmap
 from gui.inspector import TrackInspector, number
 from gui.library_panel import LibraryPanel
 from gui.list_editor import edit_model
@@ -288,29 +288,40 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
         self.zoom_x, self.zoom_y = QSlider(Qt.Orientation.Horizontal), QSlider(Qt.Orientation.Horizontal)
         self.zoom_x.setRange(0, 1000)
         self.zoom_y.setRange(34, 240)
-        for slider, tip in ((self.zoom_y, "Vertical zoom (Alt+wheel)"), (self.zoom_x, "Horizontal zoom (Ctrl+wheel)")):
-            slider.setFixedWidth(76)
+
+        def zoom_control(slider, name, tip):
+            slider.setMinimumWidth(32)
+            slider.setMaximumWidth(76)
             slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             slider.setToolTip(tip)
+            slider.setAccessibleName(tip.split(" (")[0])
+            label = QLabel()
+            label.setFixedSize(16, 16)
+            label.setPixmap(pixmap(name, size=16, ratio=self.devicePixelRatioF()))
+            label.setToolTip(tip)
+            group = bar_row(label, slider, spacing=2)
+            group.setMaximumWidth(label.width() + 2 + slider.maximumWidth())
+            return group
+
+        vertical = zoom_control(self.zoom_y, "zoom_y", "Vertical zoom (Alt+wheel)")
+        horizontal = zoom_control(self.zoom_x, "zoom_x", "Horizontal zoom (Ctrl+wheel)")
         self.zoom_x.valueChanged.connect(lambda value: self.timeline.set_scale(2 * 600 ** (value / 1000)))
         self.zoom_y.valueChanged.connect(lambda value: self.timeline.set_lane(value))
-        self.catch_button = icon_button("play", "Catch playhead: scroll along during playback", self.toggle_catch,
+        self.catch_button = icon_button("catch", "Catch playhead: scroll along during playback", self.toggle_catch,
                                         checkable=True)
         self.catch_button.setChecked(True)
-        self.add_button = QPushButton("+")
-        self.add_button.setObjectName("IconToggle")
-        self.add_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.add_button.setToolTip("New tracks (Ctrl+Alt+N)")
-        self.add_button.clicked.connect(lambda: self.new_tracks())
+        self.add_button = icon_button("new_track", "New tracks (Ctrl+Alt+N)", self.new_tracks)
         self.choose_tool("pointer")
         self.choose_command_tool("marquee")
         self.show_zoom()
-        return local_bar(
+        bar = local_bar(
             self.add_button, menu_button("Edit", self.fill_edit), menu_button("Functions", self.fill_functions),
-            menu_button("View", self.fill_view), menu_button("Studio", self.fill_studio), None, self.automation_toggle, None,
+            menu_button("View", self.fill_view), menu_button("Studio", self.fill_studio), self.automation_toggle,
             segmented(self.tool_button, self.command_button),
-            trailing=(self.catch_button, None, caption("Snap"), self.snap, None, caption("Zoom"), self.zoom_y,
-                      self.zoom_x))
+            trailing=(self.catch_button, caption("Snap"), self.snap, vertical, horizontal))
+        bar.setProperty("tracks", True)
+        bar.layout().setSpacing(3)
+        return bar
 
     def fit_control_bar(self, width):
         """Drop the least important displays in narrow windows, measured with the current font."""

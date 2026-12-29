@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from app.config import APP_NAME, data_root
 from app.theme import DARK_THEME
 from audio.engine_process import shared, shutdown
+from gui.icons import application_icon
 from gui.main_window import MainWindow
 from services.generation import Workstation
 
@@ -22,6 +23,7 @@ def start_engine():
 def run(check=False):
     app = QApplication(sys.argv[:1])
     app.setApplicationName(APP_NAME)
+    app.setWindowIcon(application_icon())
     app.setStyle("Fusion")
     app.setStyleSheet(DARK_THEME)
     try:

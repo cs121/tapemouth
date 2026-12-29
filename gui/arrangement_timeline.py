@@ -16,6 +16,7 @@ from gui.global_lanes import GLOBAL_LANES, MARKER_LANE, RULER_HEIGHT, GlobalLane
 from gui.icons import pixmap
 from gui.take_lanes import TakeLanes
 from gui.stack_rows import INDENT, STACK_COLOR, StackRows, paint_volume
+from gui.track_icons import track_icon
 from models.arrangement import MAX_AUTOMATION_BEAT, MAX_START_BEAT, MIN_EDIT_LENGTH
 
 SAMPLE_MIME = "application/x-aetherforge-sample"
@@ -41,14 +42,6 @@ def mix(color, other, amount):
 
 def track_color(track, row):
     return palette_color(row if track.color is None else track.color)
-
-
-def track_icon(track):
-    if track.icon:
-        return track.icon
-    if track.kind == "instrument":
-        return "drums" if track.instrument.kind == "drums" else "keyboard"
-    return "audio"
 
 
 @dataclass
@@ -111,7 +104,6 @@ class ArrangementTimeline(GlobalLanes, StackRows, TakeLanes, QAbstractScrollArea
         self.backing = None
         self.editor = None
         self.zoom_stack = []
-        self.icon_cache = {}
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.viewport().setMouseTracking(True)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
@@ -336,9 +328,28 @@ class ArrangementTimeline(GlobalLanes, StackRows, TakeLanes, QAbstractScrollArea
         self.paint_ruler(painter, width)
         self.paint_headers(painter, visible, height)
         if not tracks:
-            painter.setPen(QColor(C["text_dim"]))
-            painter.drawText(QRectF(self.header, self.ruler, width - self.header, 120), Qt.AlignmentFlag.AlignCenter,
-                             "Drop audio or MIDI files here, or press Ctrl+Alt+N to create tracks.")
+            self.paint_empty(painter, width, height)
+
+    def paint_empty(self, painter, width, height):
+        area = QRect(self.header, self.ruler, width - self.header, height - self.ruler)
+        if area.isEmpty():
+            return
+        painter.save()
+        painter.setClipRect(area)
+        line = painter.fontMetrics().height() + 4
+        logo = self.windowIcon()
+        show_logo = not logo.isNull() and area.height() > 2 * line + 108
+        top = area.center().y() - line
+        if show_logo:
+            top += 36
+            logo.paint(painter, QRect(area.center().x() - 32, top - 76, 64, 64))
+        painter.setPen(QColor(C["text"]))
+        painter.drawText(QRect(area.x(), top, area.width(), line), Qt.AlignmentFlag.AlignCenter,
+                         "Drop audio or MIDI files here")
+        painter.setPen(QColor(C["text_dim"]))
+        painter.drawText(QRect(area.x(), top + line, area.width(), line), Qt.AlignmentFlag.AlignCenter,
+                         "Ctrl+Alt+N to create tracks")
+        painter.restore()
 
     def paint_range(self, painter, top, bottom):
         for bounds, active, shade in ((self.shown_bounds("time_range"), self.loop, QColor(214, 164, 41, 18)),
@@ -433,12 +444,6 @@ class ArrangementTimeline(GlobalLanes, StackRows, TakeLanes, QAbstractScrollArea
                 label = f"{number + 1}.{tick // fine + 1}" if on_beat and beat_step * self.scale >= 56 else None
                 yield left + tick * beat_step / fine, label, 9 if on_beat else 5
 
-    def icon(self, name, color="#e3e3e5"):
-        key = name, color
-        if key not in self.icon_cache:
-            self.icon_cache[key] = pixmap(name, color)
-        return self.icon_cache[key]
-
     def header_rects(self, row):
         """Hit areas of a track header, shared by painting and mouse handling."""
         y, lane = self.y(row), self.lane
@@ -488,7 +493,8 @@ class ArrangementTimeline(GlobalLanes, StackRows, TakeLanes, QAbstractScrollArea
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(color.darker(125))
             painter.drawRoundedRect(rects["icon"], 5, 5)
-            painter.drawPixmap(rects["icon"].adjusted(4, 4, -4, -4).toRect(), self.icon(track_icon(track), "#ffffff"))
+            target = rects["icon"].adjusted(3, 3, -3, -3).toRect()
+            painter.drawPixmap(target, pixmap(track_icon(track), "#ffffff", target.width(), self.devicePixelRatioF()))
             font = QFont(self.font())
             font.setPixelSize(13)
             font.setBold(chosen)
@@ -890,8 +896,7 @@ class ArrangementTimeline(GlobalLanes, StackRows, TakeLanes, QAbstractScrollArea
             return QCursor(Qt.CursorShape.ArrowCursor)
         if name == "marquee":
             return QCursor(Qt.CursorShape.CrossCursor)
-        picture = pixmap(name, "#ffffff").scaled(22, 22, Qt.AspectRatioMode.KeepAspectRatio,
-                                                 Qt.TransformationMode.SmoothTransformation)
+        picture = pixmap(name, "#ffffff", 22, self.devicePixelRatioF())
         hot = {"pencil": (4, 18), "eraser": (6, 14), "scissors": (11, 4), "glue": (11, 3)}.get(name, (9, 9))
         return QCursor(picture, *hot)
 
@@ -1326,7 +1331,9 @@ class ArrangementTimeline(GlobalLanes, StackRows, TakeLanes, QAbstractScrollArea
             elif "pan" in rects and rects["pan"].contains(point):
                 self.view.set_track_value(row, "pan", 0)
             elif rects["icon"].contains(point):
-                self.view.icon_menu(row, event.globalPosition().toPoint())
+                menu = self.view.icon_menu(row)
+                menu.exec(event.globalPosition().toPoint())
+                menu.deleteLater()
             return
         if self.automation:
             return

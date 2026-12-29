@@ -2,12 +2,14 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QMessageBox, QPushButton, QVBoxLayout
 
 from audio.patches import Patch
 from gui.chrome import caption
+from gui.icons import icon
 from gui.plugins import SettingsStore, channel_settings
+from gui.track_icons import CATEGORY_ICONS
 from services.sound_library import PACKS, SoundLibrary, available_patches
 from services.storage import atomic_write
 
@@ -39,6 +41,11 @@ class LibraryPanel(QFrame):
         columns = QHBoxLayout()
         columns.setSpacing(0)
         self.categories, self.entries = QListWidget(), QListWidget()
+        self.categories.setObjectName("LibraryCategories")
+        self.categories.setIconSize(QSize(16, 16))
+        self.categories.setWordWrap(True)
+        self.categories.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.categories.setMinimumWidth(104)
         self.categories.currentRowChanged.connect(self.fill_entries)
         self.entries.itemClicked.connect(self.choose)
         self.entries.itemDoubleClicked.connect(self.create_track)
@@ -64,7 +71,9 @@ class LibraryPanel(QFrame):
             self.content = available_patches() if instrument else channel_settings()
             self.categories.clear()
             self.categories.addItems([*self.content, USER])
-            self.categories.setMinimumWidth(self.categories.sizeHintForColumn(0) + 16)
+            for index in range(self.categories.count()):
+                item = self.categories.item(index)
+                item.setIcon(icon(CATEGORY_ICONS.get(item.text(), "library")))
             self.categories.setCurrentRow(0)
         current = track.instrument.patch if track is not None and track.instrument else None
         if current != self.shown:
@@ -115,6 +124,7 @@ class LibraryPanel(QFrame):
                 item.setData(Qt.ItemDataRole.UserRole, MISSING)
                 item.setData(Qt.ItemDataRole.UserRole + 1, number)
                 item.setForeground(self.palette().placeholderText())
+                item.setIcon(icon("download"))
                 item.setToolTip(f"Recorded drums. Click to download.\n{pack.credit}")
 
     def download(self, pack):

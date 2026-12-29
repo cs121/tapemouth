@@ -11,12 +11,13 @@ from PySide6.QtWidgets import (
 
 from app.theme import palette_color
 from audio.dynamics import eq_response
-from gui.arrangement_timeline import track_color, track_icon
+from gui.arrangement_timeline import track_color
 from gui.automation_writing import automation_mode
 from gui.chrome import clear, discard
 from gui.controls import EqThumbnail, Fader, Knob, LevelMeter, Slot, db_text, level_db
 from gui.icons import pixmap
 from gui.plugins import PLUGIN_NAMES, plugin_menu
+from gui.track_icons import track_icon
 from models.arrangement import BUSES, GroupBus
 from models.midi_fx import MIDI_FX_NAMES
 
@@ -322,13 +323,12 @@ class ChannelStrip(QFrame):
             name, color, icon, gain, pan = view.vca_name(self.key), palette_color(6), "controls", vca.gain_db, 0
             self.mute.setChecked(vca.mute)
         elif self.kind == "hall":
-            name, color, icon, gain, pan = "Hall", palette_color(5), "bus", model.reverb_return_db, 0
+            name, color, icon, gain, pan = "Hall", palette_color(5), "reverb", model.reverb_return_db, 0
             self.setting.show_text(f"Size {model.reverb_time:g} s")
         else:
-            name, color, icon, gain, pan = "Stereo Out", palette_color(8), "render", model.master_db, 0
+            name, color, icon, gain, pan = "Stereo Out", palette_color(8), "output", model.master_db, 0
         self.show_position(gain, pan)
-        self.icon.setPixmap(pixmap(icon).scaled(22, 22, Qt.AspectRatioMode.KeepAspectRatio,
-                                                Qt.TransformationMode.SmoothTransformation))
+        self.icon.setPixmap(pixmap(icon, size=22, ratio=self.devicePixelRatioF()))
         self.name.show_name(name, color)
         if self.property("selected") != selected:
             self.setProperty("selected", selected)

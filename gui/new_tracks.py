@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
 )
 
 from gui.icons import icon
+from gui.track_icons import CATEGORY_ICONS
 from models.arrangement import MAX_TRACKS, AudioTrack
 from services.sound_library import available_patches
 
@@ -57,9 +58,10 @@ class NewTracksDialog(QDialog):
         self.patch.clear()
         self.patch.setEnabled(self.kind != "audio")
         for category, patches in self.patches.items():
+            picture = icon(CATEGORY_ICONS.get(category, "keyboard"))
             for instrument, effects in patches:
                 if (instrument.kind == "drums") == (self.kind == "drums") and self.kind != "audio":
-                    self.patch.addItem(f"{category}  ·  {instrument.patch}", (instrument, effects))
+                    self.patch.addItem(picture, f"{category}  ·  {instrument.patch}", (instrument, effects))
 
     def tracks(self):
         count = self.count.value()

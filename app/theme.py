@@ -70,6 +70,7 @@ QMenuBar {{ background: {C['panel']}; border-bottom: 1px solid {C['border']}; pa
 QMenuBar::item {{ background: transparent; padding: 4px 10px; border-radius: 3px; }}
 QMenuBar::item:selected {{ background: {C['raised']}; }}
 QMenu {{ background: {C['panel']}; border: 1px solid {C['border']}; padding: 4px 0; }}
+QMenu::icon {{ left: 10px; }}
 QMenu::item {{ padding: 5px 28px 5px 22px; }}
 QMenu::item:selected {{ background: {C['accent']}; color: white; }}
 QMenu::item:disabled {{ color: {C['text_faint']}; }}
@@ -173,6 +174,7 @@ QListWidget, QTreeWidget {{
     background: {C['content']}; border: 1px solid {C['border']}; border-radius: 0; padding: 2px;
 }}
 QListWidget::item {{ padding: 4px 6px; border-radius: 3px; }}
+QListWidget#LibraryCategories::item {{ padding: 4px 2px; }}
 QListWidget::item:hover {{ background: #2a2a2a; }}
 QListWidget::item:selected {{ background: {C['accent']}; color: white; }}
 QListWidget#LayerRack::item {{ padding: 7px 8px; border-bottom: 1px solid #262626; border-radius: 0; }}
@@ -238,6 +240,9 @@ QPushButton#PowerButton {{ border-radius: 10px; min-width: 20px; max-width: 20px
 QPushButton#PowerButton:checked {{ background: {C['accent']}; }}
 QFrame#LocalMenu {{ background: #3f3f42; border-bottom: 1px solid {C['border']}; }}
 QFrame#LocalMenu QToolButton[menu="true"] {{ background: transparent; border-color: transparent; padding: 3px 8px; }}
+QFrame#LocalMenu[tracks="true"] QToolButton {{ padding: 3px 4px; }}
+QFrame#LocalMenu[tracks="true"] QToolButton[menu="true"] {{ padding: 3px 2px; }}
+QFrame#LocalMenu[tracks="true"] QComboBox {{ padding-right: 2px; }}
 QFrame#LocalMenu QToolButton[menu="true"]:hover {{ background: #55555a; }}
 QFrame#LocalMenu QToolButton::menu-indicator {{ image: none; width: 0; }}
 QFrame#LocalMenu QLabel {{ background: transparent; }}

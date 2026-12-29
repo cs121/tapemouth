@@ -22,10 +22,13 @@ from audio.midi_fx import apply_midi_fx
 from audio.midi import MIDI_DATA, MidiInput
 from audio.midi_file import read_midi, write_midi
 from audio.patches import PATCHES
+from gui.icons import DRAWINGS, application_icon, pixmap
 from gui.main_window import MainWindow
 from gui.recording_panel import split_runs
 from gui.region_editing import carve, cut
+from gui.track_icons import CATEGORY_ICONS, TRACK_ICONS, track_icon
 from models.arrangement import Arrangement, AudioClip, ControlPoint, AudioTrack, Marker, MidiClip, MidiNote, VolumePoint
+from models.instrument import Instrument
 from models.midi_fx import MidiFx
 from models.preset import ExportSettings
 from services.generation import Workstation
@@ -117,6 +120,42 @@ def test_midi_file_round_trip():
     bass = next(part for part in song.parts if part.name == "Bass")
     assert [(event.pitch, event.start, event.length, event.velocity) for event in bass.notes] == [
         (40, 3, 0.5, 80), (43, 7.25, 1, 100)]
+
+
+def test_desktop_icons(desk):
+    logo = application_icon()
+    assert {16, 32, 48, 256} <= {size.width() for size in logo.availableSizes()}
+    assert not logo.pixmap(16, 16).isNull()
+    assert set(TRACK_ICONS) | set(CATEGORY_ICONS.values()) <= DRAWINGS.keys()
+    for name in DRAWINGS:
+        image = pixmap(name, size=16, ratio=2).toImage()
+        assert image.width() == 32 and image.devicePixelRatio() == 2
+        assert image.pixelColor(0, 0).alpha() == 0
+        assert any(image.pixelColor(x, y).alpha() > 128 for x in range(32) for y in range(32)), name
+    view = desk.view
+    play = view.play_button.icon().pixmap(16, 16).toImage()
+    assert view.catch_button.icon().pixmap(16, 16).toImage().createAlphaMask() != play.createAlphaMask()
+    view.catch_button.click()
+    assert not view.timeline.catch
+
+
+def test_track_icon_override_and_reset(desk):
+    for category in PATCHES:
+        assert track_icon(instrument_track(category)) == CATEGORY_ICONS[category]
+    sampler = Instrument(kind="sampler", sample_id="a" * 64)
+    assert track_icon(instrument_track(instrument=sampler)) == "sampler"
+    assert track_icon(AudioTrack(name="Old", icon="unknown")) == "audio"
+    view = desk.view
+    view.set_model(Arrangement(tracks=[instrument_track("Bass")]))
+
+    for choice, expected in (("Tape", "tape"), ("Automatic", "")):
+        menu = view.icon_menu(0)
+        next(action for action in menu.actions() if action.text() == choice).trigger()
+        menu.deleteLater()
+        assert view.track().icon == expected
+        assert track_icon(view.track()) == (expected or "bass")
+    desk.window.undo()
+    assert track_icon(view.track()) == "tape"
 
 
 def test_timeline_tools(desk, tmp_path):

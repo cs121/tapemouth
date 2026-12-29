@@ -5,6 +5,7 @@ from functools import partial
 from gui.audio_settings import configure_audio
 from gui.commands import CommandTable
 from gui.drum_designer import import_sfz
+from gui.icons import icon
 
 # Commands that stay available while a take is recorded or a render is running.
 TRANSPORT = {"play", "stop", "record"}
@@ -160,6 +161,13 @@ def build_commands(window):
     designer("save_preset", "Save Preset", window.save_preset, "Ctrl+Alt+P")
     designer("duplicate_preset", "Save as Independent Preset", window.duplicate_preset)
     designer("compare_versions", "Compare Preset Revisions…", window.compare_versions)
+    for name in ("play", "stop", "record", "rewind", "cycle", "library", "inspector", "mixer",
+                 "editors", "browser", "automation", "catch", "render"):
+        table[name].setIcon(icon(name))
+    for name, picture in (("bar_back", "back"), ("bar_forward", "forward"), ("smart", "controls"),
+                          ("new_tracks", "new_track"), ("new_audio_track", "audio"),
+                          ("new_instrument_track", "keyboard"), ("key_commands", "list")):
+        table[name].setIcon(icon(picture))
     return table
 
 

@@ -1,0 +1,30 @@
+"""Use the same instrument symbols in the library, the tracks area and the mixer."""
+
+from audio.patches import PATCHES
+from gui.icons import DRAWINGS
+
+CATEGORY_ICONS = {
+    "Bass": "bass", "Keys": "keyboard", "Lead": "synth", "Pad": "pad", "Pluck": "guitar",
+    "Game FX": "fx", "Drum Kit": "drums", "Voice": "microphone", "Drums & Impacts": "drums",
+    "Ambience": "reverb", "Mastering": "output", "User": "library",
+}
+PATCH_ICONS = {instrument.patch: CATEGORY_ICONS.get(category, "keyboard")
+               for category, presets in PATCHES.items() for instrument, _ in presets}
+TRACK_ICONS = (
+    "audio", "microphone", "keyboard", "drums", "bass", "guitar", "synth", "pad", "sampler", "tape",
+    "fx", "reverb", "notes", "render", "bus", "controls", "record",
+)
+
+
+def track_icon(track):
+    # A project may have been saved with an icon unknown to this version.
+    if track.icon in DRAWINGS:
+        return track.icon
+    if track.kind == "audio":
+        return "audio"
+    if track.plugin_instrument:
+        return "keyboard"
+    instrument = track.instrument
+    if instrument.kind in ("drums", "sampler"):
+        return instrument.kind
+    return PATCH_ICONS.get(instrument.patch, "keyboard")

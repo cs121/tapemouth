@@ -1,8 +1,12 @@
+<img src="gui/assets/tapemouth.png" alt="Tapemouth – Mund mit Magnetband" width="104" align="right">
+
 # Tapemouth
 
 Tapemouth ist eine Open-Source-DAW für Windows und Linux nach dem Vorbild von Logic Pro: Arrangement, Software-Instrumente, Aufnahme, Mixer und Plug-ins, dazu ein Sound Designer für Effekte in Spielen. Lizenz: [AGPLv3](LICENSE), [fremde Bestandteile](THIRD_PARTY.md). Früher hieß das Programm AetherForge Audio. Datenordner, Dateitypen und Umgebungsvariablen tragen weiter den alten Namen.
 
 Stand: Unter Windows lauffähig. Der Linux-Build ist vorbereitet, aber noch nicht geprüft, dort fehlen MIDI-Geräte.
+
+[Symbolübersicht mit Funktionen und Tastenkürzeln](docs/symbole.md) · [Alle Symbole auf einen Blick](docs/symbole.png)
 
 ## Installieren
 
@@ -81,7 +85,7 @@ Aufbau, Bedienung und Tastenbefehle folgen Logic Pro. Unter Windows steht **Strg
 
 ### Spuren und Regionen
 
-- **Spurarten.** **+** öffnet **New Tracks** für Software-Instrument, Audio oder Drum Kit. Farbe, Icon, Name und Reihenfolge ändern sich direkt im Spurkopf, dort liegen auch Mute, Solo, Record, Lautstärke und Panorama.
+- **Spurarten.** **+** öffnet **New Tracks** für Software-Instrument, Audio oder Drum Kit. Ein Doppelklick auf das farbige Spursymbol öffnet die Auswahl für Symbol und Farbe. **Automatic** stellt das zum Instrument passende Symbol wieder her. Im Spurkopf lassen sich auch Name, Reihenfolge, Mute, Solo, Record, Lautstärke und Panorama ändern.
 - **Import.** Audio- und MIDI-Dateien per **File → Import Audio or MIDI…**, Drag-and-drop oder Browser. MIDI-Dateien bringen Noten, Marker, Tempo und Taktart mit.
 - **Werkzeuge.** Pointer, Pencil, Eraser, Scissors, Glue, Mute, Fade, Zoom und Marquee. Das zweite Menü legt das Werkzeug für gehaltenes **Strg** fest, voreingestellt ist Marquee. **Alt+Ziehen** kopiert Regionen und dehnt sie an der unteren rechten Ecke zeitlich, **Umschalt+Klick** erweitert die Auswahl.
 - **Regionen.** Untere Ecken trimmen, die obere rechte Ecke zieht Loops auf, Griffe setzen Fades. Der Inspector enthält Mute, Loop, nicht-destruktive Quantisierung mit Stärke und Swing, Velocity, Transposition, Gain, Position und Delay. Audioregionen behalten Dauer und Tonhöhe, wenn sich das Projekttempo ändert.
