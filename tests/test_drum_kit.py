@@ -1,6 +1,7 @@
 """Recorded drum kits: layers, alternating strokes, chokes, SFZ import and the designer."""
 
 from copy import deepcopy
+import hashlib
 
 import numpy as np
 import pytest
@@ -19,7 +20,7 @@ from models.layer import NoiseLayer
 from models.preset import SoundSpecification
 from models.project import Project
 from services.project_pack import sample_keys
-from services.sound_library import SoundLibrary
+from services.sound_library import PACKS, SoundLibrary, download, inside_pack
 from sound import render_region
 from test_tracks_workspace import RATE, desk, instrument_track, note
 
@@ -218,3 +219,20 @@ def test_recorded_kits_in_the_library(desk, tmp_path, monkeypatch):
     assert desk.view.track().instrument.drum_kit == kit
     desk.view.play_note("a", 42, 120)
     assert desk.pull(0.1)[-1, 0] > 0.1  # its recordings come from the shared folder
+
+
+def test_parallel_downloads_share_new_folders(tmp_path, monkeypatch):
+    data = b"recording"
+    entry = (hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest(), len(data))
+    monkeypatch.setattr("services.sound_library.fetch", lambda url: data)
+    for turn in range(40):
+        files = {f"Samples/tom_{number // 8}/rc/oh/{number}.flac": entry for number in range(32)}
+        download(PACKS[1], list(files), files, tmp_path / str(turn))
+        assert all((tmp_path / str(turn) / name).read_bytes() == data for name in files)
+
+
+@pytest.mark.parametrize("name", ["", "../a.flac", "Samples/../../a.flac", "Samples\\..\\a.flac", "/a.flac",
+                                  "C:/a.flac", "C:a.flac", "//server/share/a.flac", "Samples/a.flac:hidden"])
+def test_downloads_stay_in_their_folder(name, tmp_path):
+    with pytest.raises(ValueError, match="invalid path"):
+        inside_pack(tmp_path, name)

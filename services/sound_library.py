@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import shutil
 import urllib.parse
 import urllib.request
@@ -68,10 +68,11 @@ def checksum(data):
 
 
 def inside_pack(folder, name):
-    target = (folder / name).resolve()
-    if not target.is_relative_to(folder.resolve()):
+    # Only the name is checked. Resolving it on disk fails while another download creates the same folder.
+    path = PureWindowsPath(name)
+    if not path.parts or path.anchor or ".." in path.parts or ":" in name:
         raise ValueError(f"The sound library contains an invalid path: {name[:120]}")
-    return target
+    return folder.joinpath(*path.parts)
 
 
 def download(pack, names, files, folder, progress=None, cancelled=None):

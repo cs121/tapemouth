@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.2 (2026-12-29)
+
+- Drum Kits lassen sich unter Windows wieder zuverlässig herunterladen. Bisher brach der Download oft mit „The sound library contains an invalid path“ ab.
+
 ## 2.0.1 (2026-12-29)
 
 - Neues Tapemouth-Logo mit Mund und Magnetband im leeren Arrangement und als Programmsymbol.
