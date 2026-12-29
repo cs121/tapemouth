@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.0.0 (2026-12-29)
 
 - Neuer Name: Tapemouth, bisher AetherForge Audio.
 - Open Source unter AGPLv3 in eigenem Repository.

@@ -5,11 +5,13 @@ $python = if ($env:AETHERFORGE_PYTHON) { $env:AETHERFORGE_PYTHON } else { "$PSSc
 try {
     & $python native/build.py
     if ($LASTEXITCODE -ne 0) { throw "Audio engine build failed" }
+    & $python packaging_hooks/licenses.py build/licenses
+    if ($LASTEXITCODE -ne 0) { throw "Collecting the licence texts failed" }
     # Resolve Windows and wheel DLLs without inheriting unrelated tools' DLL directories.
     $env:Path = "$(Split-Path $python);$env:WINDIR\System32;$env:WINDIR"
     & $python -m PyInstaller --noconfirm --onedir --name Tapemouth --collect-submodules uvicorn `
         --add-binary "build/engine/aether-engine_artefacts/Release/aether-engine.exe;native" `
-        --add-data "LICENSE;." --add-data "THIRD_PARTY.md;." `
+        --add-data "LICENSE;." --add-data "THIRD_PARTY.md;." --add-data "build/licenses;licenses" `
         --collect-all _soundfile_data --additional-hooks-dir packaging_hooks main.py
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed with exit code $LASTEXITCODE" }
 

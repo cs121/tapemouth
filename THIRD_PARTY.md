@@ -13,6 +13,8 @@ Tapemouth steht unter der [GNU Affero General Public License, Version 3](LICENSE
 | python-soundfile, Uvicorn | BSD | Audiodateien, lokale API |
 | FastAPI, Pydantic, PyQtGraph, pyloudnorm | MIT | API, Datenmodelle, Kurven, Lautheit |
 
+Die Lizenztexte liegen dem Windows-Paket im Ordner `_internal/licenses` bei. Qt, PySide6 und Verovio sind dort als eigene Dateien enthalten und lassen sich austauschen. Ihren Quelltext gibt es bei den verlinkten Projekten.
+
 ## Klänge
 
 Sie gehören nicht zum Quelltext. Das Programm lädt sie auf Wunsch von der angegebenen Quelle.

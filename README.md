@@ -4,7 +4,11 @@ Tapemouth ist eine Open-Source-DAW für Windows und Linux nach dem Vorbild von L
 
 Stand: Unter Windows lauffähig. Der Linux-Build ist vorbereitet, aber noch nicht geprüft, dort fehlen MIDI-Geräte.
 
-## Einrichten
+## Installieren
+
+Das Windows-Paket liegt unter [Releases](https://github.com/cs121/tapemouth/releases): ZIP entpacken und `Tapemouth.exe` starten. Das Paket ist nicht signiert, Windows kann beim ersten Start deshalb warnen.
+
+## Aus dem Quelltext
 
 Benötigt werden Git, Python 3.12 oder neuer, CMake ab 3.22 und ein C++20-Compiler. Unter Windows genügt Visual Studio mit der C++-Workload, sie bringt CMake mit.
 
