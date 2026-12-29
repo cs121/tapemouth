@@ -7,13 +7,15 @@ from time import monotonic
 
 from PySide6.QtCore import QPoint, QSignalBlocker, QSize, Qt, Signal
 from PySide6.QtWidgets import (
-    QComboBox, QFileDialog, QInputDialog, QLabel, QMenu, QPushButton, QSlider, QSplitter, QStackedWidget, QToolButton,
+    QComboBox, QFileDialog, QInputDialog, QLabel, QMenu, QMessageBox, QPushButton, QSlider, QSplitter, QStackedWidget, QToolButton,
     QVBoxLayout, QWidget,
 )
 
 from app.theme import COLORS
 from audio.engine_playback import EnginePlayback, ProjectSound
-from audio.engine_plugins import registered
+from audio.engine_plugins import culprit, registered
+from audio.engine_process import device_loss, last_crash
+from audio.plugin_catalog import PluginCatalog
 from audio.engine_session import render_arrangement
 from audio.flex_time import warp_peaks
 from audio.live_instrument import LiveInstrument
@@ -1141,6 +1143,10 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
         if self.live.error:
             self.window.statusBar().showMessage(self.live.error)
             self.live.error = None
+        if (loss := device_loss()) is not None:
+            self.device_lost(loss)
+        if (crash := last_crash()) is not None:
+            self.engine_crashed(crash)
         self.recording_panel.tick()
         self.waveform_editor.tick()
         playback = self.playback
@@ -1166,6 +1172,41 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
         panel = self.current_panel()
         if panel in ("piano", "steps"):
             (self.piano.canvas if panel == "piano" else self.steps).show_playhead(beat)
+
+    def engine_crashed(self, crash):
+        """Name the plug-in that ended the engine and offer to go on without it."""
+        self.stop_recording()
+        found = culprit(self.window.workstation.samples, crash)
+        if found is None:
+            self.window.statusBar().showMessage(
+                "The audio engine has stopped, perhaps because of a plug-in. Play starts it again.")
+            return
+        key, path = found
+        specs = [spec for track in self.model.tracks for spec in (*track.plugins, track.plugin_instrument)
+                 if spec is not None and spec.plugin_id == key]
+        name = specs[0].name if specs else Path(path).stem
+        buttons = QMessageBox.StandardButton
+        answer = QMessageBox.question(self, "Plug-in Crash", (
+            f"{name} has crashed and stopped the sound.\n\nBlock it and go on without it? "
+            "Settings → Plug-in Manager allows it again."), buttons.Yes | buttons.No, buttons.Yes)
+        if answer == buttons.Yes:
+            PluginCatalog.of(self.window.workstation.samples).block(path, problem="Crashed while playing")
+            if active := [spec for spec in specs if spec.enabled]:
+                self.change(lambda: [setattr(spec, "enabled", False) for spec in active])
+        self.window.statusBar().showMessage("Press Play to go on.")
+
+    def device_lost(self, reason):
+        """Stop, but keep what was recorded. The next Play or Record opens the device again."""
+        busy, recorded = self.playback is not None or self.recording, self.recording_panel.recording
+        self.stop_recording()
+        if not recorded and self.recording_panel.input is not None:
+            self.recording_panel.disarm()
+            self.refresh()
+        advice = f"{reason} Check its connection and Settings → Audio, then press Play again."
+        if busy:
+            self.window.fail(f"{advice}\n\nThe recording up to this point is kept." if recorded else advice)
+        else:
+            self.window.statusBar().showMessage(advice)
 
     def toggle_meters(self):
         if self.meters is None:

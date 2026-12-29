@@ -1,7 +1,9 @@
 import ctypes
 import sys
 
+from audio import midi_alsa
 
+LINUX = sys.platform.startswith("linux")
 MIDI_DATA = 0x3C3
 CALLBACK_FUNCTION = 0x30000
 SUSTAIN_PEDAL = 0x40B0  # controller 64 on any channel
@@ -58,11 +60,11 @@ def wheel_message(name, channel, value):
 
 
 def input_ports():
-    return _ports("midiIn", InputCaps)
+    return midi_alsa.ports(midi_alsa.SOURCE) if LINUX else _ports("midiIn", InputCaps)
 
 
 def output_ports():
-    return _ports("midiOut", OutputCaps)
+    return midi_alsa.ports(midi_alsa.TARGET) if LINUX else _ports("midiOut", OutputCaps)
 
 
 def _ports(direction, caps_type):
@@ -104,14 +106,10 @@ def note_message(channel, note, velocity):
     return (status | (channel - 1)) | (note << 8) | (velocity << 16)
 
 
-class MidiOutput:
-    def __init__(self, device, channel):
-        if sys.platform != "win32":
-            raise OSError("MIDI output is available on Windows.")
+class WindowsOutput:
+    def __init__(self, device):
         self.driver = ctypes.WinDLL("winmm")
         self.handle = ctypes.c_void_p()
-        self.channel = channel
-        self.held = {}
         self.driver.midiOutOpen.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_uint,
                                           ctypes.c_size_t, ctypes.c_size_t, ctypes.c_uint32]
         self.driver.midiOutShortMsg.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
@@ -120,6 +118,52 @@ class MidiOutput:
         code = self.driver.midiOutOpen(ctypes.byref(self.handle), device, 0, 0, 0)
         if code:
             raise OSError(f"Could not open MIDI output (Windows code {code}).")
+
+    def send(self, message):
+        if code := self.driver.midiOutShortMsg(self.handle, message):
+            raise OSError(f"Could not send MIDI note (Windows code {code}).")
+
+    def reset(self):
+        self.driver.midiOutReset(self.handle)
+
+    def close(self):
+        self.driver.midiOutClose(self.handle)
+
+
+class WindowsInput:
+    def __init__(self, device, receive):
+        self.driver = ctypes.WinDLL("winmm")
+        self.handle = ctypes.c_void_p()
+        callback = ctypes.WINFUNCTYPE(None, ctypes.c_void_p, ctypes.c_uint,
+                                      ctypes.c_size_t, ctypes.c_size_t, ctypes.c_size_t)
+        self.callback = callback(lambda _handle, kind, _instance, message, _time: receive(message) if kind == MIDI_DATA else None)
+        code = self.driver.midiInOpen(ctypes.byref(self.handle), ctypes.c_uint(device),
+                                      ctypes.cast(self.callback, ctypes.c_void_p), ctypes.c_size_t(0),
+                                      ctypes.c_uint(CALLBACK_FUNCTION))
+        if code:
+            raise OSError(f"Could not open MIDI input (Windows code {code}).")
+        code = self.driver.midiInStart(self.handle)
+        if code:
+            self.close()
+            raise OSError(f"Could not start MIDI input (Windows code {code}).")
+
+    def close(self):
+        self.driver.midiInStop(self.handle)
+        self.driver.midiInReset(self.handle)
+        self.driver.midiInClose(self.handle)
+
+
+def supported():
+    if not LINUX and sys.platform != "win32":
+        raise OSError("MIDI devices are available on Windows and Linux.")
+
+
+class MidiOutput:
+    def __init__(self, device, channel):
+        supported()
+        self.port = (midi_alsa.AlsaOutput if LINUX else WindowsOutput)(device)
+        self.channel = channel
+        self.held = {}
 
     def note(self, source, note, velocity):
         # A pitch stays active while any live source or take note still holds it.
@@ -139,20 +183,18 @@ class MidiOutput:
                 sources.remove(source)
 
     def send(self, note, velocity):
-        code = self.driver.midiOutShortMsg(self.handle, note_message(self.channel, note, velocity))
-        if code:
-            raise OSError(f"Could not send MIDI note (Windows code {code}).")
+        self.port.send(note_message(self.channel, note, velocity))
 
     def close(self):
-        if self.handle:
+        if self.port:
             try:
                 for note in self.held:
                     self.send(note, 0)
             except OSError:
-                self.driver.midiOutReset(self.handle)
+                self.port.reset()
             finally:
-                self.driver.midiOutClose(self.handle)
-                self.handle = ctypes.c_void_p()
+                self.port.close()
+                self.port = None
         self.held.clear()
 
 
@@ -169,30 +211,15 @@ class MidiInput:
     control = None  # called with ("pitch_bend", -1 to 1) or ("modulation" or "aftertouch", 0 to 1)
 
     def __init__(self, device, enqueue, control=None):
-        if sys.platform != "win32":
-            raise OSError("MIDI input is available on Windows.")
-        self.driver = ctypes.WinDLL("winmm")
-        self.handle = ctypes.c_void_p()
+        supported()
         self.active = set()
         self.sustained = {}  # {channel: released keys that the pedal still holds}
         self.enqueue = enqueue
         self.control = control
-        callback = ctypes.WINFUNCTYPE(None, ctypes.c_void_p, ctypes.c_uint,
-                                      ctypes.c_size_t, ctypes.c_size_t, ctypes.c_size_t)
-        self.receive = callback(self.process)
-        code = self.driver.midiInOpen(ctypes.byref(self.handle), ctypes.c_uint(device),
-                                      ctypes.cast(self.receive, ctypes.c_void_p), ctypes.c_size_t(0),
-                                      ctypes.c_uint(CALLBACK_FUNCTION))
-        if code:
-            raise OSError(f"Could not open MIDI input (Windows code {code}).")
-        code = self.driver.midiInStart(self.handle)
-        if code:
-            self.close()
-            raise OSError(f"Could not start MIDI input (Windows code {code}).")
+        self.port = (midi_alsa.AlsaInput if LINUX else WindowsInput)(device, self.receive)
 
-    def process(self, _handle, kind, _instance, message, _time):
-        if kind != MIDI_DATA:
-            return
+    def receive(self, message):
+        """Called on the thread of the driver with status | first << 8 | second << 16."""
         if message & 0xFFF0 == SUSTAIN_PEDAL:
             self.press_pedal(message & 15, (message >> 16) & 127 >= 64)
             return
@@ -234,11 +261,9 @@ class MidiInput:
             self.enqueue(key, key[2], 0)
 
     def close(self):
-        if self.handle:
-            self.driver.midiInStop(self.handle)
-            self.driver.midiInReset(self.handle)
-            self.driver.midiInClose(self.handle)
-            self.handle = ctypes.c_void_p()
+        if self.port:
+            self.port.close()
+            self.port = None
         for key in self.active:
             self.enqueue(key, key[2], 0)
         self.active.clear()

@@ -1,17 +1,24 @@
 """Exercise mix reuse, recording and transfer through the real render and file paths."""
 
+import os
+from threading import Event, current_thread, main_thread
+from time import monotonic, sleep
 from zipfile import ZipFile
 
 import numpy as np
 import pytest
-from PySide6.QtWidgets import QFileDialog, QMessageBox
+import soundfile as sf
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 from audio.calibration import measure
 from audio.samples.sample_loader import SampleLibrary
 from audio.devices import AudioSettings
 from audio.engine_plugins import registry
 from audio.engine_process import EVENTS, GRAPH, EngineProcess, shared
-from audio.engine_session import render_mix
+from audio.engine_graph import Compiler
+from audio.engine_session import EngineSession, render_mix
+from audio.recording import BUFFER_SECONDS, DiskTake
 from gui.audio_settings import AudioDialog
 from gui.input_routing import InputRouting
 from gui.studio_dialogs import PluginsDialog
@@ -203,7 +210,7 @@ def test_file_menu_pack_opens_copy_and_relinks(desk, tmp_path, monkeypatch):
     monkeypatch.setattr("gui.studio_dialogs.register", lambda *a: (ExternalPlugin(name="Warm", plugin_id="2" * 32), False))
     dialog = PluginsDialog(desk.view)
     assert "(not installed)" in dialog.chain.item(0).text()
-    dialog.add()
+    dialog.add_file()
     dialog.accept()
     restored = desk.view.track().plugins[0]
     assert restored.plugin_id != spec.plugin_id and restored.parameters == spec.parameters
@@ -265,3 +272,159 @@ def test_measure_button(desk, microphone, monkeypatch):
         desk.app.processEvents()
     assert desk.errors.pop().startswith("The clicks") and dialog.settings().offset == 2930
     assert dialog.buttons.isEnabled()
+
+
+@pytest.mark.parametrize("seconds", [BUFFER_SECONDS - 1, BUFFER_SECONDS + 1])
+def test_recording_survives_a_stalled_disk(seconds, tmp_path, monkeypatch):
+    disk = Event()
+
+    class SlowFile(sf.SoundFile):
+        def write(self, data):
+            disk.wait(30)
+            super().write(data)
+
+    monkeypatch.setattr("audio.recording.sf.SoundFile", SlowFile)
+    take = DiskTake(tmp_path, RATE, [1])
+    sound = np.linspace(-0.5, 0.5, seconds * RATE, dtype=np.float32)[:, None]
+    for first in range(0, len(sound), 256):
+        take.push(sound[first:first + 256])
+    disk.set()
+    take.finish()
+    saved, _ = sf.read(take.paths[0], dtype="float32", always_2d=True)
+    assert bool(take.problem) == (seconds > BUFFER_SECONDS)
+    assert len(saved) == take.frames >= min(len(sound), BUFFER_SECONDS * RATE - 256)
+    assert np.allclose(saved, sound[:len(saved)], atol=1e-6)
+
+
+def test_engine_reports_a_device_that_stops_calling():
+    process = EngineProcess()
+    try:
+        process.open_device("Silent", rate=RATE, buffer=256)
+        sleep(0.5)
+        assert process.loss is None
+        process.open_device("Silent", rate=RATE, buffer=RATE * 60)  # calls once, then not for a minute
+        process.opened = "settings"
+        deadline = monotonic() + 15
+        while process.loss is None and monotonic() < deadline:
+            sleep(0.05)
+        assert "stopped responding" in process.loss and process.opened is None
+    finally:
+        process.process.kill()
+
+
+def test_a_lost_device_ends_the_take_and_keeps_it(desk, microphone):
+    view = desk.view
+    view.set_model(Arrangement(bpm=120, count_in=0, tracks=[AudioTrack(name="Voice")]))
+    desk.window.checkpoint()
+    view.recording_panel.refresh_devices()
+    view.record()
+    desk.wait(lambda: view.recording_panel.recording)
+    desk.pull(1, np.full((RATE, 4), 0.25, np.float32))
+    shared().opened, shared().loss = None, "The audio device stopped responding."
+    desk.window.preview.open(RATE)  # another part of the program may open it again first
+    deadline = monotonic() + 20
+    while not view.model.tracks[0].clips and monotonic() < deadline:
+        QApplication.processEvents()
+        sleep(0.005)
+    assert len(desk.errors) == 1 and "stopped responding" in desk.errors[0] and "is kept" in desk.errors[0]
+    desk.errors.clear()
+    desk.wait()
+    clip, = view.model.tracks[0].clips
+    assert clip.duration == pytest.approx(1, abs=0.1) and view.playback is None and not view.recording
+
+
+@pytest.mark.parametrize("answer", ["Add", "Delete", "Later"])
+def test_interrupted_recordings_are_offered(desk, answer):
+    folder = desk.window.workstation.root / "recordings"
+    folder.mkdir()
+    for number in range(2):
+        path = folder / f"take-{number}.wav"
+        sf.write(path, np.full(RATE, 0.25), RATE, subtype="PCM_24")
+        data = bytearray(path.read_bytes())
+        data[4:8], data[40:44] = b"\x08\0\0\0", b"\0\0\0\0"  # a crash leaves the lengths unwritten
+        path.write_bytes(data)
+        os.utime(path, (1_000_000 + number,) * 2)
+    asked = []
+
+    def click():
+        box = QApplication.activeModalWidget()
+        asked.append(box.text())
+        next(button for button in box.buttons() if button.text() == answer).click()
+
+    QTimer.singleShot(50, click)
+    desk.window.recover_recordings()
+    desk.wait()
+    assert "2 interrupted recordings" in asked[0] and "2 s" in asked[0]
+    clips = [track.clips[0] for track in desk.view.model.tracks]
+    assert [round(clip.duration, 2) for clip in clips] == ([1, 1] if answer == "Add" else [])
+    assert len(list(folder.iterdir())) == (2 if answer == "Later" else 0)
+
+
+def test_kits_download_in_the_background(desk, monkeypatch, tmp_path):
+    monkeypatch.setenv("AETHERFORGE_SOUNDS", str(tmp_path / "sounds"))
+    monkeypatch.setattr("gui.library_panel.QMessageBox.question", lambda *args: (
+        QMessageBox.StandardButton.Yes if args[2].startswith("Stop") else QMessageBox.StandardButton.Ok))
+    halfway, go = Event(), Event()
+
+    def install(self, pack, progress, cancelled):
+        progress(1, 2)
+        halfway.set()
+        while not go.is_set() and not cancelled():
+            sleep(0.005)
+        if cancelled():
+            raise ValueError("Download cancelled.")
+
+    monkeypatch.setattr("services.sound_library.SoundLibrary.install", install)
+    panel, threads = desk.view.library, []
+    finished = panel.downloaded
+    monkeypatch.setattr(panel, "downloaded", lambda *args: (threads.append(current_thread()), finished(*args)))
+    desk.view.add_instrument_track()
+    panel.instrument = None
+    panel.show_track(0, desk.view.track())
+    panel.categories.setCurrentRow(next(i for i in range(panel.categories.count())
+                                        if panel.categories.item(i).text() == "Drum Kit"))
+
+    def entry(name):
+        return next(panel.entries.item(i) for i in range(panel.entries.count()) if panel.entries.item(i).text().startswith(name))
+
+    panel.choose(entry("Big Rusty"))
+    panel.choose(entry("Virtuosity"))
+    assert halfway.wait(5)
+    desk.wait(lambda: "50%" in entry("Big Rusty").text())
+    assert "waiting" in entry("Virtuosity").text() and desk.window.centralWidget().isEnabled()
+    panel.choose(entry("Big Rusty"))
+    desk.wait(lambda: list(panel.downloads) == ["Virtuosity Drums"])
+    assert "418 MB" in entry("Big Rusty").text()  # can be started again
+    go.set()
+    desk.wait(lambda: not panel.downloads)
+    assert threads == [main_thread()] * 2 and desk.window.statusBar().currentMessage() == "Installed Virtuosity Drums"
+
+
+def test_helpers_do_not_change_the_sound(monkeypatch):
+    """Tracks may run side by side, but side chains wait for their source and buses for their tracks."""
+    notes = [note(40 + 5 * i % 24, i / 2) for i in range(8)]
+
+    def track(number, **more):
+        effects = [Effect(kind="compressor", sidechain=f"{number - 1:032x}" if number % 3 == 2 else ""), Effect(kind="reverb")]
+        return instrument_track(uid=f"{number:032x}", effects=effects, sends={"A": 0.5, "B": 0.3},
+                          group="C" if number % 2 else None, clips=[MidiClip(name="x", beats=4, notes=notes)], **more)
+
+    model = Arrangement(tracks=[track(i + 1) for i in range(12)])
+    results = []
+    for helpers in (0, 1, 5):
+        monkeypatch.setenv("AETHERFORGE_THREADS", str(helpers))
+        process = EngineProcess(quiet=True)
+        try:
+            offline = np.array(render_mix(model, None, ExportSettings(), process=process))
+            session = EngineSession(None, 48000, process)
+            session.playing = True
+            process.open_device("Manual", rate=48000)
+            session.update(Compiler(None, 48000, None).compile(model, ExportSettings()))
+            session.play()
+            results.append((offline, process.advance(48000)))
+        finally:
+            process.close()
+    assert np.abs(results[0][0]).max() > 0.01 and np.abs(results[0][1]).max() > 0.01
+    for offline, live in results[1:]:
+        np.testing.assert_array_equal(offline, results[0][0])
+        np.testing.assert_array_equal(live, results[0][1])

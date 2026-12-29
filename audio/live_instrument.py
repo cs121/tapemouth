@@ -24,6 +24,7 @@ class LiveInstrument:
     def __init__(self, samples, attach):
         self.samples, self.attach = samples, attach
         self.instrument = self.strip = self.plugin = self.session = None
+        self.drums = {}  # group: strip, while the drums of the kit have their own channels
         self.error = None
         self.wheels = {"pitch_bend": 0.0, "modulation": 0.0, "aftertouch": 0.0}
         self.pitches = {}
@@ -33,11 +34,11 @@ class LiveInstrument:
         self.preparing = None
         self.closed = False
 
-    def set_instrument(self, instrument, strip=None, plugin=None):
-        if strip != self.strip:
+    def set_instrument(self, instrument, strip=None, plugin=None, drums=None):
+        if strip != self.strip or (drums or {}) != self.drums:
             self.all_off()
         self.plugin = plugin if plugin and plugin.enabled else None
-        self.instrument, self.strip = instrument, strip
+        self.instrument, self.strip, self.drums = instrument, strip, drums or {}
 
     def open(self):
         """Raises EngineError without an audio device."""
@@ -74,7 +75,8 @@ class LiveInstrument:
             return
         session = self.open()
         rate, number = session.rate, self.number(key)
-        self.pitches[key] = pitch, self.strip
+        strip = self.drums.get(self.instrument.group_of(pitch), self.strip) if self.drums else self.strip
+        self.pitches[key] = pitch, strip
         if self.synthetic:
             note = dict(strip=self.strip, pitch=pitch, key=number, velocity=velocity / 127, gain=loudness(velocity),
                         frames=round(seconds * rate), wait=round(delay * rate))
@@ -85,7 +87,7 @@ class LiveInstrument:
             Timer(delay + seconds, self.note_off, (key,)).start()
             return
         # A recording that is not in the cache yet is prepared off the interface thread.
-        self.executor.submit(self.play_samples, self.instrument, self.strip, number, pitch, velocity, delay, rate)
+        self.executor.submit(self.play_samples, self.instrument, strip, number, pitch, velocity, delay, rate)
 
     def play_samples(self, instrument, strip, number, pitch, velocity, delay, rate):
         try:
@@ -163,7 +165,8 @@ class LiveInstrument:
     def all_off(self):
         self.pitches.clear()
         if self.session is not None and self.strip is not None and self.session.process.alive:
-            self.send(ALL_OFF)
+            for strip in (self.strip, *self.drums.values()):
+                self.send(ALL_OFF, strip=strip)
 
     def close(self):
         self.all_off()

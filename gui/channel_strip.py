@@ -1,6 +1,7 @@
 """Channel strip in Logic's order: setting, EQ, input, inserts, sends, output, automation, pan, fader, switches, name."""
 
 from functools import partial
+import json
 
 import numpy as np
 from PySide6.QtCore import QMimeData, QRectF, QSignalBlocker, Qt, Signal
@@ -48,9 +49,8 @@ class InsertSlot(Slot):
             return
         self.origin = None
         self.setDown(False)
-        kind, key = self.target
         data = QMimeData()
-        data.setData(INSERT_MIME, f"{kind}|{'' if key is None else key}|{self.index}".encode())
+        data.setData(INSERT_MIME, json.dumps([self.target, self.index]).encode())
         drag = QDrag(self)
         drag.setMimeData(data)
         drag.setPixmap(self.grab())
@@ -61,45 +61,55 @@ class InsertSlot(Slot):
             event.acceptProposedAction()
 
     def dropEvent(self, event):
-        kind, key, index = bytes(event.mimeData().data(INSERT_MIME)).decode().split("|")
-        source = kind, int(key) if kind == "track" else key or None
-        self.dropped.emit(source, int(index), bool(event.modifiers() & Qt.KeyboardModifier.AltModifier))
+        (kind, key), index = json.loads(bytes(event.mimeData().data(INSERT_MIME)))
+        source = kind, tuple(key) if isinstance(key, list) else key
+        self.dropped.emit(source, index, bool(event.modifiers() & Qt.KeyboardModifier.AltModifier))
         event.acceptProposedAction()
 
 
 class NameLabel(QWidget):
-    """Coloured name plate at the foot of a strip."""
+    """Coloured name plate at the foot of a strip. `fold` adds an arrow for the strips that belong to it."""
 
+    ARROW = 16
     clicked = Signal()
+    folded = Signal()
     renamed = Signal()
 
     def __init__(self):
         super().__init__()
         self.setFixedHeight(20)
-        self.text, self.color = "", palette_color(0)
+        self.text, self.color, self.fold = "", palette_color(0), None
 
-    def show_name(self, text, color):
-        if (text, color) != (self.text, self.color):
-            self.text, self.color = text, color
-            self.setToolTip(text)
+    def show_name(self, text, color, fold=None):
+        if (text, color, fold) != (self.text, self.color, self.fold):
+            self.text, self.color, self.fold = text, color, fold
+            self.setToolTip(text if fold is None else f"{text}\nClick the arrow to {'hide' if fold else 'show'} a channel strip for each drum")
             self.update()
 
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.fillRect(self.rect(), self.color)
         painter.setPen(Qt.GlobalColor.black if self.color.lightness() > 140 else Qt.GlobalColor.white)
-        painter.drawText(QRectF(self.rect()).adjusted(4, 0, -4, 0), Qt.AlignmentFlag.AlignCenter,
-                         self.fontMetrics().elidedText(self.text, Qt.TextElideMode.ElideRight, self.width() - 8))
+        room = QRectF(self.rect()).adjusted(4, 0, -4, 0)
+        if self.fold is not None:
+            painter.drawText(room, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, "◂" if self.fold else "▸")
+            room.adjust(0, 0, 4 - self.ARROW, 0)
+        painter.drawText(room, Qt.AlignmentFlag.AlignCenter,
+                         self.fontMetrics().elidedText(self.text, Qt.TextElideMode.ElideRight, int(room.width())))
+
+    def on_arrow(self, event):
+        return self.fold is not None and event.position().x() >= self.width() - self.ARROW
 
     def mousePressEvent(self, event):
-        self.clicked.emit()
+        (self.folded if self.on_arrow(event) else self.clicked).emit()
 
     def mouseDoubleClickEvent(self, event):
-        self.renamed.emit()
+        (self.folded if self.on_arrow(event) else self.renamed).emit()
 
 
 class ChannelStrip(QFrame):
-    """`target` is ("track", row), ("bus", letter), ("vca", number), ("hall", None) or ("master", None)."""
+    """`target` is ("track", row), ("bus", letter), ("vca", number), ("drum", (row, group)), ("hall", None)
+    or ("master", None)."""
 
     def __init__(self, view, target, fader_height=130):
         super().__init__()
@@ -175,23 +185,24 @@ class ChannelStrip(QFrame):
         switches.setSpacing(2)
         self.record = self.switch("R", "StripRecord", "Record enable", lambda: view.toggle_arm(self.key))
         self.mute = self.switch("M", "StripMute", "Mute", self.toggle_mute)
-        self.solo = self.switch("S", "StripSolo", "Solo", lambda: view.toggle(self.key, "solo"))
+        self.solo = self.switch("S", "StripSolo", "Solo", self.toggle_solo)
         for button in (self.record, self.mute, self.solo):
             switches.addWidget(button)
         self.layout_.addLayout(switches)
         self.name = NameLabel()
         self.name.clicked.connect(self.choose)
         self.name.renamed.connect(lambda: view.rename_target(self.target))
+        self.name.folded.connect(lambda: view.toggle_drum_strips(self.key))
         plate = QHBoxLayout()
         plate.setContentsMargins(-5, 0, -5, 0)
         plate.addWidget(self.name)
         self.layout_.addLayout(plate)
 
-        track = self.kind == "track"
+        track, drum = self.kind == "track", self.kind == "drum"
         self.shown = {self.eq: self.kind not in ("hall", "vca"), self.setting: self.kind != "vca",
                       self.meter: self.kind != "vca", self.midi_fx: track, self.input: track,
-                      self.output: track, self.group: track, self.automation: track, self.pan: track, self.record: track,
-                      self.solo: track, self.mute: self.kind in ("track", "bus", "vca")}
+                      self.output: track, self.group: track, self.automation: track, self.pan: track or drum, self.record: track,
+                      self.solo: track or drum, self.mute: self.kind in ("track", "drum", "bus", "vca")}
         for widget, visible in self.shown.items():
             policy = widget.sizePolicy()
             policy.setRetainSizeWhenHidden(True)
@@ -234,16 +245,24 @@ class ChannelStrip(QFrame):
             self.choose()
 
     def choose(self):
-        if self.kind == "track":
-            self.view.select_track(self.key)
+        if self.kind in ("track", "drum"):
+            self.view.select_track(self.key if self.kind == "track" else self.key[0])
 
     def toggle_mute(self):
         if self.kind == "track":
             self.view.toggle(self.key, "mute")
+        elif self.kind == "drum":
+            self.view.toggle_drum(self.key, "mute")
         elif self.kind == "vca":
             self.view.change(lambda: self.view.store_vca(self.key, {"mute": not self.view.vca(self.key).mute}), live=True)
         else:
             self.view.set_bus(self.key, {"mute": not self.view.bus(self.key).mute})
+
+    def toggle_solo(self):
+        if self.kind == "drum":
+            self.view.toggle_drum(self.key, "solo")
+        else:
+            self.view.toggle(self.key, "solo")
 
     # -------------------------------------------------------------- menus
     def click_input(self):
@@ -314,6 +333,12 @@ class ChannelStrip(QFrame):
             name, color, icon = track.name, track_color(track, self.key), track_icon(track)
             gain, pan = view.shown_value(track, "volume"), view.shown_value(track, "pan")
             self.show_track(track)
+        elif self.kind == "drum":
+            row, name = self.key
+            drum, color, icon = self.view.drum(self.key), track_color(model.tracks[row], row).lighter(125), "drums"
+            gain, pan = drum.gain_db, drum.pan
+            self.mute.setChecked(drum.mute)
+            self.solo.setChecked(drum.solo)
         elif self.kind == "bus":
             bus = model.groups.get(self.key, GroupBus())
             name, color, icon, gain, pan = view.bus_name(self.key), palette_color(3), "bus", bus.gain_db, 0
@@ -329,7 +354,8 @@ class ChannelStrip(QFrame):
             name, color, icon, gain, pan = "Stereo Out", palette_color(8), "output", model.master_db, 0
         self.show_position(gain, pan)
         self.icon.setPixmap(pixmap(icon, size=22, ratio=self.devicePixelRatioF()))
-        self.name.show_name(name, color)
+        drums = self.kind == "track" and model.tracks[self.key].is_drums
+        self.name.show_name(name, color, model.tracks[self.key].drums_open if drums else None)
         if self.property("selected") != selected:
             self.setProperty("selected", selected)
             self.style().unpolish(self)

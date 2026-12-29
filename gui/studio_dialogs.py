@@ -1,7 +1,6 @@
 """Editors shared by Studio commands in the Tracks workspace."""
 
 from pathlib import Path
-import sys
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -10,9 +9,11 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
-from audio.engine_plugins import register, registered
+from audio.engine_plugins import enlist, register, registered
+from audio.plugin_catalog import PluginCatalog, standard_folders
 from audio.session import PLAYERS, STYLES, session_tracks
 from gui.inspector import number
+from gui.plugin_manager import PluginManager, PluginPicker
 from models.arrangement import BUSES, GroupBus, MAX_AUTOMATION_BEAT
 from models.musical_time import MAX_EVENTS, MeterChange, TempoChange
 
@@ -317,7 +318,7 @@ class PluginsDialog(StudioDialog):
         self.chain.itemDoubleClicked.connect(lambda _: self.editor())
         self.body.addWidget(self.chain)
         self.body.addLayout(row(("Add…", self.add), ("Open", self.editor), ("On / Off", self.toggle),
-                                ("Remove", self.remove), None))
+                                ("Remove", self.remove), None, ("Manager…", self.manage)))
         self.resize(520, 360)
         self.refresh()
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
@@ -332,7 +333,8 @@ class PluginsDialog(StudioDialog):
         for spec in self.items:
             role = "Instrument" if spec is instrument else "Effect"
             path = files.get(spec.plugin_id)
-            missing = "    (not installed)" if not path or not Path(path).exists() else ""
+            missing = ("    (not installed)" if not path or not Path(path).exists()
+                       else "    (blocked)" if PluginCatalog.of(self.view.window.workstation.samples).blocked(path) else "")
             self.chain.addItem(f"{spec.name}    ·    {role}{missing}" + ("" if spec.enabled else "    (off)"))
         self.chain.setCurrentRow(min(selected, len(self.items) - 1))
 
@@ -340,16 +342,33 @@ class PluginsDialog(StudioDialog):
         index = self.chain.currentRow()
         return self.items[index] if index >= 0 else None
 
+    def manage(self):
+        PluginManager(self.view).exec()
+        self.refresh(self.chain.currentRow())
+
     def add(self):
-        folder = "C:/Program Files/Common Files/VST3" if sys.platform == "win32" else str(Path.home() / ".vst3")
-        path, _ = QFileDialog.getOpenFileName(self, "Add a plug-in", folder, "Plug-ins (*.vst3 *.component)")
+        """Choose from the scanned plug-ins, or a file."""
+        picker = PluginPicker(self, self.view, self.track.kind == "instrument")
+        picker.exec()
+        if picker.chosen == "file":
+            self.add_file()
+        elif picker.chosen is not None:
+            path, plugin = picker.chosen
+            self.insert(lambda: (enlist(self.view.window.workstation.samples, path, plugin), plugin["instrument"]))
+
+    def add_file(self):
+        folder = next((folder for folder in standard_folders() if folder.is_dir()), Path.home())
+        path, _ = QFileDialog.getOpenFileName(self, "Add a plug-in", str(folder), "Plug-ins (*.vst3 *.component)")
         if not path:
             return
         path = Path(path)
         # A bundle is a folder. The chosen file lies somewhere inside it.
         path = next((folder for folder in path.parents if folder.suffix == ".vst3"), path)
+        self.insert(lambda: register(self.view.window.workstation.samples, path))
+
+    def insert(self, find):
         try:
-            spec, instrument = register(self.view.window.workstation.samples, path)
+            spec, instrument = find()
             missing = self.current()
             if missing is not None and missing.name == spec.name and self.view.plugin_missing(missing):
                 self.view.change(lambda: setattr(missing, "plugin_id", spec.plugin_id))

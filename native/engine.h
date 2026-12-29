@@ -2,13 +2,15 @@
 #pragma once
 #include <atomic>
 #include <cfenv>
+#include <chrono>
 #include "effects.h"
+#include "pool.h"
 #include "synth.h"
 #if defined(__SSE2__) || defined(_M_X64)
 #include <xmmintrin.h>
 #endif
 
-constexpr int kMaxTracks = 64, kMaxBuses = 10, kVoices = 48, kLiveSamples = 32;
+constexpr int kMaxTracks = 128, kMaxBuses = 10, kVoices = 48, kLiveSamples = 32;
 constexpr int kLevels = 2 * (kMaxTracks + kMaxBuses);
 constexpr int kScope = 65536;
 
@@ -142,7 +144,9 @@ struct Engine {
     std::atomic<float> load{0};
     float levels[kLevels]{}, peaks[kLevels]{};
     std::vector<std::array<float, 2 * kQuantum>> mixes = std::vector<std::array<float, 2 * kQuantum>>(kMaxBuses);
-    float keys[2 * kQuantum]{}, work[2 * kQuantum]{};
+    Pool* pool = nullptr;      // helps with the channels
+    float demand = 0;          // the work of all channels as a share of the time there is
+    std::atomic<int64_t> busy{0};
     std::atomic<float> scope[2 * kScope]{};
     std::atomic<int64_t> scope_head{0};
     const std::vector<Monitor>* monitors = nullptr;
@@ -161,7 +165,8 @@ struct Engine {
 
     Engine(int hz, std::vector<float> high, std::vector<float> low, const Graph* initial)
         : rate(hz), accent(std::move(high)), normal(std::move(low)), current(initial),
-          cursor{initial->target, initial->preroll, initial->first, initial->last, initial->loop, initial->playing} {
+          cursor{initial->target, initial->preroll, initial->first, initial->last, initial->loop, initial->playing},
+          demand(0.02f * static_cast<float>(initial->order.size())) {  // a first guess
         sine(0);
         publish(false);
     }
@@ -196,10 +201,17 @@ struct Engine {
         while (commands.pop(command)) play(command);
         std::fill_n(peaks, kLevels, 0.f);
         input_at = 0;
+        busy.store(0, std::memory_order_relaxed);
+        const int helpers = pool ? pool->useful(demand) : 0;
+        parallel = helpers > 0;
+        if (parallel) pool->open(helpers);
         for (int64_t done = 0; done < frames;) {
             const int n = step(output + 2 * done, static_cast<int>(std::min<int64_t>(kQuantum, frames - done)));
             done += n, input_at += n;
         }
+        if (parallel) pool->close();
+        const float needed = static_cast<float>(static_cast<double>(busy.load(std::memory_order_relaxed)) * 1e-9 * rate / static_cast<double>(std::max<int64_t>(1, frames)));
+        demand = std::max(needed, demand + (needed - demand) * 0.02f);
         const auto decay = static_cast<float>(std::pow(0.03, static_cast<double>(frames) / rate));
         for (int i = 0; i < kLevels; ++i) levels[i] = std::max(levels[i] * decay, peaks[i]);
         ++calls, processed += frames;
@@ -211,6 +223,20 @@ struct Engine {
     }
 
 private:
+    bool parallel = false;
+
+    template <typename Work>
+    void each(const std::vector<int>& stage, const Work& work) {
+        auto one = [&](int i) {
+            const auto begun = std::chrono::steady_clock::now();
+            work(stage[static_cast<size_t>(i)]);
+            busy.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - begun).count(), std::memory_order_relaxed);
+        };
+        const int count = static_cast<int>(stage.size());
+        if (parallel && count > 1) pool->run(count, one);
+        else for (int i = 0; i < count; ++i) one(i);
+    }
+
     void publish(bool finished) {
         sequence.fetch_add(1, std::memory_order_acq_rel);
         report.version.store(current->version, std::memory_order_relaxed), report.calls.store(calls, std::memory_order_relaxed);
@@ -311,18 +337,32 @@ private:
         const int64_t position = cursor.position;
         for (size_t b = 0; b < g.buses.size(); ++b) std::fill_n(mixes[b].data(), 2 * n, 0.f);
 
-        for (int row : g.order) {
-            const Channel& t = g.tracks[row];
-            const Channel* old = was ? channel_of(*was, t.strip) : &t;
-            std::fill_n(work, 2 * n, 0.f);
-            bool heard = source(t, old, position, n, rolling, work);
-            heard |= live(t, n, work);
-            strip(g, t, work, n, position, heard, row);
-        }
-        for (size_t b = 0; b < g.buses.size(); ++b) {
-            const Channel& bus = g.buses[b];
-            strip(g, bus, mixes[b].data(), n, position, true, b + 1 == g.buses.size() ? static_cast<int>(g.tracks.size())
-                                                                              : kMaxTracks + 1 + static_cast<int>(b));
+        // Channels of a stage may run side by side. They are always added up in the same order.
+        for (const auto& stage : g.track_stages)
+            each(stage, [&](int row) {
+                const Channel& t = g.tracks[static_cast<size_t>(row)];
+                const Channel* old = was ? channel_of(*was, t.strip) : &t;
+                float work[2 * kQuantum]{};
+                bool heard = source(t, old, position, n, rolling, work);
+                heard |= live(t, n, work);
+                for (const Feed& f : t.feeds) {
+                    const Ring& from = g.tracks[static_cast<size_t>(f.track)].strip->output;
+                    for (int i = 0; i < n; ++i) {
+                        const float* x = from.back(f.delay + n - 1 - i);
+                        work[2 * i] += x[0], work[2 * i + 1] += x[1];
+                    }
+                    heard = true;
+                }
+                strip(g, t, work, n, position, heard, row);
+            });
+        for (const int row : g.order) route(g.tracks[static_cast<size_t>(row)], n);
+        for (const auto& stage : g.bus_stages) {
+            each(stage, [&](int b) {
+                const auto at = static_cast<size_t>(b);
+                strip(g, g.buses[at], mixes[at].data(), n, position, true,
+                      at + 1 == g.buses.size() ? static_cast<int>(g.tracks.size()) : kMaxTracks + 1 + b);
+            });
+            for (const int b : stage) route(g.buses[static_cast<size_t>(b)], n);
         }
         if (solo >= 0) {
             const Strip& s = *g.tracks[solo].strip;
@@ -574,6 +614,7 @@ private:
         if (!sleeping) {
             for (const Effect& e : t.effects) {
                 const float* key = nullptr;
+                float keys[2 * kQuantum];
                 if (e.key >= 0) g.tracks[e.key].strip->key.copy(keys, n, e.key_delay), key = keys;
                 run_effect(e, data, n, frame, jumped, key);
                 frame -= e.latency + e.delay;
@@ -608,6 +649,10 @@ private:
         }
         peaks[2 * meter] = std::max(peaks[2 * meter], peak_l), peaks[2 * meter + 1] = std::max(peaks[2 * meter + 1], peak_r);
         for (int i = 0; i < n; ++i) s.output.push(data + 2 * i);
+    }
+
+    void route(const Channel& t, int n) {
+        const Strip& s = *t.strip;
         for (const Route& r : t.routes) {
             float* mix = mixes[r.bus].data();
             const auto level = static_cast<float>(r.level);

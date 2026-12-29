@@ -2,9 +2,11 @@ import os
 from time import monotonic, sleep
 
 import numpy as np
+import pytest
 
+from audio import midi_alsa
 from audio.generators.registry import GENERATORS
-from audio.midi import MidiOutput, take_events
+from audio.midi import MidiInput, MidiOutput, input_ports, output_ports, take_events
 from models.preset import ExportSettings
 from models.vault import VaultNote
 from services.generation import Workstation
@@ -13,17 +15,15 @@ from services.generation import Workstation
 def test_midi_output_releases_shared_pitches_and_stops_held_notes():
     messages = []
 
-    class Driver:
-        def midiOutShortMsg(self, handle, message):
+    class Port:
+        def send(self, message):
             messages.append(message)
-            return 0
 
-        def midiOutClose(self, handle):
+        def close(self):
             messages.append("close")
 
     output = MidiOutput.__new__(MidiOutput)
-    output.driver = Driver()
-    output.handle = 1
+    output.port = Port()
     output.channel = 16
     output.held = {}
     output.note("keys", 60, 100)
@@ -139,3 +139,38 @@ def test_midi_devices_live_recording_thru_and_send_take(tmp_path, monkeypatch):
         if panel is not None:
             panel.reject()
         window.close()
+
+
+@pytest.mark.skipif(not os.path.exists("/dev/snd/seq"), reason="needs the ALSA sequencer")
+def test_alsa_devices():
+    """Two ports of our own stand in for a keyboard and a synthesizer."""
+    keyboard = midi_alsa.Sequencer(midi_alsa.SOURCE, "Test Keyboard")
+    synth = midi_alsa.Sequencer(midi_alsa.TARGET, "Test Synth")
+    keys, wheels = [], []
+    try:
+        places, targets = ({name: device for device, name in ports()} for ports in (input_ports, output_ports))
+        assert "Test Keyboard" in places and "Test Keyboard" not in targets
+        device = MidiInput(places["Test Keyboard"], lambda *key: keys.append(key), lambda *wheel: wheels.append(wheel))
+        for message in (0x5A3C90, 0x4001B0, 0x003C80):
+            keyboard.send(message)
+        deadline = monotonic() + 5
+        while len(keys) < 2 and monotonic() < deadline:
+            sleep(0.01)
+        device.close()
+        assert keys == [(("midi", 0, 60), 60, 90), (("midi", 0, 60), 60, 0)] and wheels == [("modulation", 64 / 127)]
+
+        heard = []
+        output = MidiOutput(targets["Test Synth"], 3)
+        output.note("keys", 62, 100)
+        output.close()
+        event = midi_alsa.ctypes.POINTER(midi_alsa.Event)()
+        deadline = monotonic() + 5
+        while len(heard) < 2 and monotonic() < deadline:
+            if synth.alsa.library.snd_seq_event_input(synth.handle, midi_alsa.ctypes.byref(event)) >= 0:
+                heard.append(event.contents.type)
+            else:
+                sleep(0.01)
+        assert 6 in heard  # SND_SEQ_EVENT_NOTEON
+    finally:
+        keyboard.close()
+        synth.close()

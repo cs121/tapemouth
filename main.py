@@ -1,5 +1,4 @@
 import argparse
-import os
 
 from app.config import APP_NAME
 
@@ -16,9 +15,6 @@ def main():
 
         uvicorn.run(app, host="127.0.0.1", port=8765)
     else:
-        if os.name == "nt":
-            # Use sounddevice's bundled ASIO-capable PortAudio build on Windows.
-            os.environ.setdefault("SD_ENABLE_ASIO", "1")
         from app.application import run
 
         raise SystemExit(run(check=args.check_desktop))

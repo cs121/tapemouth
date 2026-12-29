@@ -34,7 +34,7 @@ class RecordingPanel(QFrame):
         self.targets = ()
         self.routes = ()
         self.saving = False
-        self.position = 0.0
+        self.position = self.latency = 0.0
         self.run = 0
         self.punch = None
         self.setObjectName("RecordingPanel")
@@ -293,6 +293,7 @@ class RecordingPanel(QFrame):
             self.view.window.fail(str(exc))
             return
         self.position = beat
+        self.latency = self.view.window.preview.round_trip()  # the device may be gone when the take ends
         # Recording in a cycle yields one take per run.
         self.punch = self.view.punch_range() if playback is not None else None
         cycling = playback is not None and playback.loop
@@ -311,7 +312,7 @@ class RecordingPanel(QFrame):
             seconds = take.frames / self.input.rate
             clipped = " · CLIP" if self.input.clipped else ""
             self.caption.setText(f"{self.target_name()} · {seconds:.1f} s{clipped}")
-            if take.frames >= take.limit or take.problem or take.failure:
+            if take.frames >= take.limit or take.problem or take.failure or not self.input.process.alive:
                 self.finish()
         elif self.input.clipped:
             self.caption.setText(f"Armed · {self.target_name()} · CLIP")
@@ -321,7 +322,7 @@ class RecordingPanel(QFrame):
         if capture.begin is None:
             return beat, 0.0
         preview = self.view.window.preview
-        first = capture.begin - preview.round_trip() - preview.settings.offset / capture.rate
+        first = capture.begin - self.latency - preview.settings.offset / capture.rate
         trim = clock.seconds(beat) - first
         return (beat, trim) if trim >= 0 else (clock.advance(beat, -trim), 0.0)
 

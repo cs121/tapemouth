@@ -1,12 +1,19 @@
 """Real VST3 plug-ins inside the engine. Build them with: python native/build.py --tests"""
 
 from pathlib import Path
+import shutil
+from time import monotonic, sleep
 
 import numpy as np
 import pytest
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from audio.engine_plugins import register
+from audio.engine_process import PLUGIN_PARAMETERS, EngineError, EngineProcess, Message
 from audio.engine_session import render_mix
+from audio.plugin_catalog import PluginCatalog
+from gui.plugin_manager import PluginManager, PluginPicker
+from gui.studio_dialogs import PluginsDialog
 from models.arrangement import Arrangement, AudioTrack, MidiClip
 from models.preset import ExportSettings
 from test_tracks_workspace import RATE, constant, desk, instrument_track, note
@@ -57,3 +64,85 @@ def test_instrument_plays_regions_and_keys(desk):
     assert desk.pull(0.1)[-1, 0] > 0.4
     view.play_note("a", 64, 0)
     assert not desk.pull(0.1)[-1].any()
+
+
+@pytest.fixture
+def folder(tmp_path, monkeypatch):
+    """The only place where plug-ins are looked for."""
+    root = tmp_path / "VST3"
+    for path in BUILT.values():
+        bundle = next(parent for parent in (path, *path.parents) if parent.parent.name == "VST3")
+        shutil.copytree(bundle, root / "Maker" / bundle.name)
+    monkeypatch.setattr("audio.plugin_catalog.standard_folders", lambda: [root])
+    return root
+
+
+def test_manager_scans_and_blocks(desk, folder, monkeypatch):
+    (folder / "Broken.vst3").write_bytes(b"no plug-in")
+    (folder / "Crash.vst3").write_bytes(b"x")
+    ask = EngineProcess.ask
+
+    def fragile(self, request, message=None, *args):
+        if message is not None and b"Crash.vst3" in message.join():
+            self.process.kill()
+        return ask(self, request, message, *args)
+
+    monkeypatch.setattr(EngineProcess, "ask", fragile)
+    catalog = PluginCatalog.of(desk.window.workstation.samples)
+    manager = PluginManager(desk.view)
+    manager.scan()
+    desk.wait(lambda: manager.worker is None)
+    rows = {manager.grid.item(i, 0).text(): [manager.grid.item(i, c).text() for c in (1, 2, 3)] for i in range(manager.grid.rowCount())}
+    assert rows == {"Test Gain": ["Tapemouth", "Effect", "Ready"], "Test Tone": ["Tapemouth", "Instrument", "Ready"],
+                    "Broken": ["", "", "Not for this system"], "Crash": ["", "", "Crashed during the scan"]}
+    assert catalog.scan() == 0  # nothing changed, and what crashed is left alone
+    assert [plugin["name"] for _, plugin in catalog.usable(True)] == ["Test Tone"]
+
+    index = next(i for i in range(manager.grid.rowCount()) if manager.grid.item(i, 0).text() == "Test Gain")
+    from PySide6.QtCore import Qt
+    manager.grid.item(index, 0).setCheckState(Qt.CheckState.Unchecked)
+    assert not PluginCatalog(catalog.file.parent).usable(False)  # it is stored
+    manager.reject()
+
+
+def test_scanned_plugin_is_added_and_a_crash_blocks_it(desk, folder, tmp_path, monkeypatch):
+    view, samples = desk.view, desk.window.workstation.samples
+    PluginCatalog.of(samples).scan()
+    view.set_model(Arrangement(tracks=[AudioTrack(name="A", clips=[constant(tmp_path, desk, seconds=2)])]))
+    view.select(0, 0)
+    dialog = PluginsDialog(view)
+
+    def choose(self):
+        assert self.entries.count() == 1  # an audio track takes no instruments
+        self.choose()
+
+    monkeypatch.setattr(PluginPicker, "exec", choose)
+    dialog.add()
+    spec, = view.model.tracks[0].plugins
+    view.play()
+    desk.wait()
+    np.testing.assert_allclose(desk.pull(0.2)[-1], 0.125, atol=1e-4)
+
+    asked = []
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: (asked.append(args[2]), QMessageBox.StandardButton.Yes)[1])
+    loaded = view.running_plugin(view.model.tracks[0], spec)
+    loaded.process.ask(PLUGIN_PARAMETERS, Message().key(loaded.key).whole(1, loaded.names.index("Crash")).real(1.0))
+    with pytest.raises(EngineError):
+        desk.pull(0.1)
+    deadline = monotonic() + 10
+    while not asked and monotonic() < deadline:
+        QApplication.processEvents()
+        sleep(0.01)
+    assert "Test Gain has crashed" in asked[0] and not spec.enabled and view.playback is None
+    view.play()
+    desk.wait()
+    np.testing.assert_allclose(desk.pull(0.2)[-1], 0.25, atol=1e-4)  # it goes on without the plug-in
+    desk.window.stop()
+    view.change(lambda: setattr(spec, "enabled", True))
+    view.play()
+    desk.app.processEvents()
+    deadline = monotonic() + 10
+    while not desk.errors and monotonic() < deadline:
+        QApplication.processEvents()
+        sleep(0.01)
+    assert "is blocked" in desk.errors.pop()

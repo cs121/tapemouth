@@ -91,7 +91,7 @@ def download(pack, names, files, folder, progress=None, cancelled=None):
                 data = fetch(url)
                 break
             except OSError:
-                if attempt == 3:
+                if attempt == 3 or cancelled is not None and cancelled():
                     raise
         if checksum(data) != expected:
             raise ValueError(f"The downloaded file does not match its checksum: {name}")

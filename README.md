@@ -4,13 +4,15 @@
 
 Tapemouth ist eine Open-Source-DAW für Windows und Linux nach dem Vorbild von Logic Pro: Arrangement, Software-Instrumente, Aufnahme, Mixer und Plug-ins, dazu ein Sound Designer für Effekte in Spielen. Lizenz: [AGPLv3](LICENSE), [fremde Bestandteile](THIRD_PARTY.md). Früher hieß das Programm AetherForge Audio. Datenordner, Dateitypen und Umgebungsvariablen tragen weiter den alten Namen.
 
-Stand: Unter Windows lauffähig. Der Linux-Build ist vorbereitet, aber noch nicht geprüft, dort fehlen MIDI-Geräte.
+Stand: Unter Windows lauffähig. Unter Linux prüfen automatische Tests jede Änderung, auf einem Desktop mit Soundkarte und MIDI-Keyboard ist es noch nicht ausprobiert.
 
 [Symbolübersicht mit Funktionen und Tastenkürzeln](docs/symbole.md) · [Alle Symbole auf einen Blick](docs/symbole.png)
 
 ## Installieren
 
 Das Windows-Paket liegt unter [Releases](https://github.com/cs121/tapemouth/releases): ZIP entpacken und `Tapemouth.exe` starten. Das Paket ist nicht signiert, Windows kann beim ersten Start deshalb warnen.
+
+Unter Linux baut `build.sh` das Paket `dist/Tapemouth-linux-x86_64.tar.gz`: entpacken und `Tapemouth/Tapemouth` starten. Dasselbe Paket entsteht bei jeder Änderung unter [Actions](https://github.com/cs121/tapemouth/actions), gebaut auf Ubuntu 22.04. Ältere Systeme werden nicht unterstützt.
 
 ## Aus dem Quelltext
 
@@ -35,7 +37,7 @@ py -m venv .venv
 | Verbindung | `audio/engine_*.py` | übersetzt das Projekt für die Engine und schickt nur Änderungen |
 | Offline | `audio` | Analyse, Notensatz, Klang-Rezepte, Raumklang-Export |
 
-Die Engine rechnet in Echtzeit. Wiedergabe beginnt ohne Vorberechnung der Spuren, Regler wirken beim nächsten Gerätepuffer. Latenz von Effekten und Plug-ins wird zwischen den Spuren ausgeglichen. Endet die Engine, etwa durch ein fehlerhaftes Plug-in, bleibt das Projekt offen und **Play** startet sie neu.
+Die Engine rechnet in Echtzeit. Wiedergabe beginnt ohne Vorberechnung der Spuren, Regler wirken beim nächsten Gerätepuffer. Spuren und Busse verteilen sich bei Bedarf auf mehrere Prozessorkerne. Latenz von Effekten und Plug-ins wird zwischen den Spuren ausgeglichen. Endet die Engine, etwa durch ein fehlerhaftes Plug-in, bleibt das Projekt offen und **Play** startet sie neu.
 
 Tests:
 
@@ -108,6 +110,7 @@ Aufbau, Bedienung und Tastenbefehle folgen Logic Pro. Unter Windows steht **Strg
 ### Mixer und Plug-ins
 
 - **Kanalzug.** Setting, EQ-Vorschau, Instrument, Audio FX, Sends, Ausgang, Automationsmodus, Panorama, Fader und Peak-Meter. Der Inspector zeigt den Zug der gewählten Spur neben dem Ausgang. Acht Busse mit eigenen Effekten, ein gemeinsamer Hall und der Stereo-Ausgang erscheinen als eigene Züge.
+- **Kanalzug je Trommel.** Der Pfeil im Namensschild eines Drum-Kanals klappt eigene Züge für Kick, Snare, Hi-Hat, Toms, Cymbals und Percussion auf, mit EQ, Audio FX, Panorama, Mute, Solo und Fader. Sie laufen danach durch den Zug des Kits. Zugeklappt wirken sie weiter.
 - **Step Input** (Strg+Alt+K) schreibt im Stand gespielte Noten am Playhead in die geöffnete Region. Das Raster des Piano Rolls bestimmt ihre Länge, zusammen gehaltene Tasten werden ein Akkord. Strg+Alt+→ setzt eine Pause.
 - **Spuralternativen.** **Track Alternatives** im Spurmenü hält bis zu 16 Fassungen der Regionen einer Spur bereit. Kanalzug und Automation gelten für alle.
 - **Spuren ausblenden.** **Strg+H** blendet die ausgewählte Spur aus, sie spielt weiter. **H** zeigt ausgeblendete Spuren abgedunkelt an.
@@ -123,17 +126,21 @@ Aufbau, Bedienung und Tastenbefehle folgen Logic Pro. Unter Windows steht **Strg
 
 **Settings → Audio…** wählt Ausgang und Puffergröße. Kleine Puffer verkürzen die Verzögerung beim Spielen, bei Knacksern den Puffer vergrößern. Unten stehen Gerät, Verzögerung, Auslastung und Aussetzer. Bei Interfaces mit mehreren Ausgängen erscheint die Wahl des Paars, bei ASIO zusätzlich **Control Panel…**. Übernehmen stoppt die Wiedergabe und schaltet die Aufnahmebereitschaft aus.
 
-Ohne eigene Wahl nutzt Windows die WASAPI-Betriebsart mit niedriger Latenz. Für Interfaces wie Focusrite den ASIO-Treiber des Herstellers installieren und hier auswählen. Ein- und Ausgang müssen denselben Treiber verwenden. Unter Linux stehen ALSA und JACK bereit.
+Ohne eigene Wahl nutzt Windows die WASAPI-Betriebsart mit niedriger Latenz. Für Interfaces wie Focusrite den ASIO-Treiber des Herstellers installieren und hier auswählen. Ein- und Ausgang müssen denselben Treiber verwenden. Unter Linux stehen ALSA und JACK bereit, MIDI läuft über den ALSA-Sequencer.
+
+Fällt das Audiogerät aus oder ändert sich seine Abtastrate, hält das Programm an, meldet es und behält die Aufnahme bis dahin. Nach einem Absturz bietet der nächste Start unterbrochene Aufnahmen auf neuen Spuren an.
 
 **Recording correction** ergänzt die vom Treiber gemeldete Verzögerung um einen Messwert in Samples. **Measure…** ermittelt ihn: Es spielt etwa 15 Sekunden lang Klicks ab und nimmt sie mit dem Eingang aus dem Aufnahmepanel auf. Nach einem Wechsel von Gerät oder Puffer neu messen. Die Einstellungen liegen lokal in `audio-settings.json`.
 
 ### Drum Kits
 
-**Library → Drum Kit** enthält neben den synthetischen Kits zwei aufgenommene Sets: **Virtuosity Drums** (293 MB) und **Big Rusty Drums** (418 MB), beide CC0. Ein Klick auf ein noch nicht geladenes Set bietet den Download an. Danach stehen sie auch unter **New Tracks → Drum Kit**. Beim ersten Einsatz entpackt das Programm die Aufnahmen im Hintergrund. Das belegt einmalig rund 1,7 beziehungsweise 3,9 GB neben der Sample-Bibliothek. Eigene Kits lassen sich als SFZ importieren.
+**Library → Drum Kit** enthält neben den synthetischen Kits zwei aufgenommene Sets: **Virtuosity Drums** (293 MB) und **Big Rusty Drums** (418 MB), beide CC0. Ein Klick auf ein noch nicht geladenes Set bietet den Download an. Er läuft im Hintergrund und zeigt den Fortschritt in der Liste, ein weiterer Klick hält ihn an. Fertige Dateien bleiben für das nächste Mal erhalten. Danach stehen sie auch unter **New Tracks → Drum Kit**. Beim ersten Einsatz entpackt das Programm die Aufnahmen im Hintergrund. Das belegt einmalig rund 1,7 beziehungsweise 3,9 GB neben der Sample-Bibliothek. Eigene Kits lassen sich als SFZ importieren.
 
 ### VST3-Plug-ins
 
 **VST3 / AU Plug-ins…** im Instrument-Menü oder Kanalzug fügt Plug-ins hinzu. Doppelklick öffnet ihr eigenes Fenster. Alle Einstellungen werden im Projekt gespeichert. Nur Plug-ins aus vertrauenswürdiger Quelle verwenden, denn sie führen eigenen Code aus.
+
+**Settings → Plug-in Manager…** durchsucht die üblichen VST3-Ordner und eigene Ordner. Der Haken vor einem Plug-in erlaubt oder sperrt es. Die Suche läuft in einem eigenen Prozess: Stürzt ein Plug-in dabei ab, wird nur dieses gesperrt. Stürzt die Engine beim Spielen in einem Plug-in ab, nennt das Programm es und bietet an, es zu sperren und weiterzumachen. Das Projekt bleibt offen.
 
 ### Audioaufnahme
 
@@ -156,7 +163,7 @@ Doppelklick auf eine Audioregion oder **E** öffnet den Editor. **Start sample**
 
 ### Projekte und Export
 
-- **Save** (Strg+S) schreibt in die geöffnete `.afproj`, **Save As…** fragt nach einem Namen. **Open Recent** listet die letzten Projekte. Ungesicherte Änderungen stehen im Fenstertitel und werden jede Minute gesichert. Nach einem Absturz bietet Tapemouth die Sicherung beim nächsten Start an. Die Audiodateien liegen in der lokalen Sample-Bibliothek und nicht im Projekt.
+- **Save** (Strg+S) schreibt in die geöffnete `.afproj`, **Save As…** fragt nach einem Namen. **Open Recent** listet die letzten Projekte. Ungesicherte Änderungen stehen im Fenstertitel und werden jede Minute gesichert. Nach einem Absturz bietet Tapemouth die Sicherung beim nächsten Start an. Mehrere offene Fenster sichern getrennt. Die Audiodateien liegen in der lokalen Sample-Bibliothek und nicht im Projekt.
 - **File → Export Project with Audio…** sammelt Projekt und referenzierte Audiodateien in einer `.afpack`. Dazu gehören alternative Takes und Spurfassungen, Live-Loops-Zellen, Sampler, Slice-Kits, Sample-Pools und Impulsantworten. Jede Quelle ist nur einmal enthalten. Der Export enthält ganze Quelldateien, auch die weggeschnittenen Teile. Plug-in-Dateien, die lokale Registrierung, Zugangsdaten und externe Anbietercaches bleiben auf dem Rechner. Vor der Weitergabe bei Bedarf die Spur als Audio bouncen. Grenzen sind 4096 Quellen, 64 MiB Projektdaten und insgesamt 8 GiB Nutzdaten.
 - **File → Open Project…** öffnet ein Paket als eigenständige Kopie. Tapemouth überprüft Prüfsummen und Audio vor der Übernahme in die lokale Bibliothek. Vorhandene Namen bleiben erhalten. **Strg+S** legt beim ersten Speichern eine neue `.afproj` an. Das ursprüngliche Paket bleibt erhalten.
 - **File → Bounce Project…** (Strg+B) schreibt Mix, gewählte Spur oder alle Spuren als WAV, FLAC oder Ogg Vorbis, wahlweise nur den Cycle-Bereich. Normalisierung, Dithering und Effektfahne stehen im Dialog. **Quick Export…** (Strg+E) nutzt die Einstellungen aus **Quick Export Settings…**. **Export MIDI File…** schreibt Noten, Marker, Tempo und Taktart.
@@ -175,7 +182,7 @@ Zum Start mit einem leeren Projekt unter **Session Players** vier Takte erzeugen
 - **Flex Time** (Strg+F) verschiebt Schläge innerhalb einer Audioregion, die Tonhöhe bleibt. **Q** auf einer Audioregion öffnet dasselbe Fenster. Marker werden erkannt, gezogen oder quantisiert. Solange Flex Time aktiv ist, sind Schnitte im Wellenform-Editor gesperrt.
 - **Flex Pitch** analysiert eine ausgewählte einstimmige Audioregion. Für jede erkannte Note lässt sich die Verschiebung in Halbtönen einstellen. **Nearest note** rundet auf Halbtöne, **Project key** auf die Tonleiter. **Audition** spielt die korrigierte Note vor den übrigen Regionseffekten ab. Die Quelldatei bleibt unverändert. Akkorde und gemischte Aufnahmen sind für die Analyse ungeeignet.
 - **Score** zeigt einen Durchlauf der gewählten MIDI-Region mit Taktwechseln, Akkorden und Haltebögen. Der Notensatz nutzt ein 32stel-Raster. Über **Piano Roll** lassen sich die Noten ändern. Danach **Score** erneut öffnen. **Save PDF** erzeugt Druckseiten, **Save MusicXML** eine Datei für Notensatzprogramme.
-- **VST3 / AU Plug-ins** öffnet die Kette der gewählten Spur. Mit **Add File** eine VST3-Datei oder mit **Add Bundle** ein Plug-in-Verzeichnis auswählen. Audio Units als `.component` benötigen macOS. VST2 wird nicht geladen. Nur vertrauenswürdige Plug-ins auswählen, denn ihr nativer Code läuft im Prozess der Workstation. Die lokale Registrierung liegt in `local-plugins.json` im Datenordner. Auf einem anderen Rechner fehlende Plug-ins auswählen und mit **Relink File…** oder **Relink Bundle…** verbinden. Stimmen Name, Typ und Parameter überein, bleiben die Projekteinstellungen erhalten. Alternativ den Slot mit **Bypass** umgehen. Das Projekt hält die vom Plug-in angebotenen Parameter als Werte zwischen 0 und 1 fest. Plug-in-interne Zustände außerhalb dieser Parameter bleiben ungesichert. Ein Instrument ersetzt den internen Klangerzeuger bei aktivem Slot. Bis zu acht externe Effekte folgen den internen Inserts. Beim Spielen über die Tastatur werden einzelne Stimmen vorbereitet, beim Abspielen und Export die MIDI-Regionen und Effektketten gerendert.
+- **VST3 / AU Plug-ins** öffnet die Kette der gewählten Spur. Ein Instrument ersetzt den internen Klangerzeuger, bis zu acht externe Effekte folgen den internen Inserts. Audio Units als `.component` benötigen macOS, VST2 wird nicht geladen. Fehlt ein Plug-in auf einem anderen Rechner, zeigt die Kette **(not installed)**: den Eintrag wählen und über **Add…** das Plug-in gleichen Namens hinzufügen, die Projekteinstellungen bleiben erhalten. Alternativ den Slot mit **Bypass** umgehen. Die lokale Registrierung liegt in `local-plugins.json` im Datenordner.
 - **Spatial Audio · Atmos / ADM** weist jeder Spur einen Kanal des 7.1.2-Betts oder eine feste Objektposition zu. Für Objekte die Reihe wählen, im Raum ziehen und die Höhe einstellen. Einzelkanäle und Objekte verwenden die Monosumme nach dem Spurfader und müssen direkt zum Ausgang geroutet sein. Die übrigen Spuren, Busse und Sends landen mit den Stereo-Out-Effekten auf L/R. Die normale Vorschau bleibt stereo. **Export 7.1.4** schreibt eine Lautsprecherfassung in der Reihenfolge L, R, C, LFE, hinten L/R, seitlich L/R, oben vorne L/R, oben hinten L/R. **Export ADM BWF** schreibt das Bett und die einzelnen Objekte mit Positionsdaten als Broadcast-WAV. Beide Exporte verwenden 48 kHz und 24 Bit PCM. Bei Übersteuerung die Pegel absenken. Der ADM-Export dient dem Austausch. Proprietäre Dolby-Metadaten, Dolby-Atmos-Encoding und eine Abnahme im Dolby Renderer gehören nicht dazu.
 
 Den Funktionsvergleich enthält [LOGIC_VERGLEICH.md](LOGIC_VERGLEICH.md). Video bleibt außerhalb des Funktionsumfangs.

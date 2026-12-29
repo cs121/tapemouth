@@ -25,6 +25,7 @@ class ArrangementMixer(QFrame):
         self.scroll.setWidget(self.channels)
         outer.addWidget(self.scroll)
         self.tracks = []
+        self.drums = {}  # (row, group): strip, to the right of the strip of their track
         self.buses = {}
         self.vcas = {}
         self.hall = ChannelStrip(view, ("hall", None))
@@ -47,20 +48,34 @@ class ArrangementMixer(QFrame):
         used |= {bus for bus, config in model.groups.items() if config.effects or config.name}
         return [bus for bus in BUSES if bus in used]
 
+    def refresh_drums(self, model):
+        wanted = [(row, group) for row, track in enumerate(model.tracks) if track.drums_open for group in track.drum_channels]
+        for key in [key for key in self.drums if key not in wanted]:
+            discard(self.drums.pop(key))
+        for key in wanted:
+            if key not in self.drums:
+                left = [other for other in wanted if other[0] == key[0] and other in self.drums and wanted.index(other) < wanted.index(key)]
+                neighbour = self.drums[left[-1]] if left else self.tracks[key[0]]
+                self.drums[key] = ChannelStrip(self.view, ("drum", key))
+                self.strips.insertWidget(self.strips.indexOf(neighbour) + 1, self.drums[key])
+
     def refresh(self, model, selection):
+        for key in [key for key in self.drums if key[0] >= len(model.tracks)]:
+            discard(self.drums.pop(key))
         while len(self.tracks) < len(model.tracks):
             strip = ChannelStrip(self.view, ("track", len(self.tracks)))
-            self.strips.insertWidget(len(self.tracks), strip)
+            self.strips.insertWidget(len(self.tracks) + len(self.drums), strip)
             self.tracks.append(strip)
         while len(self.tracks) > len(model.tracks):
             discard(self.tracks.pop())
+        self.refresh_drums(model)
         used = self.used_buses(model)
         for bus in [bus for bus in self.buses if bus not in used]:
             discard(self.buses.pop(bus))
         for position, bus in enumerate(used):
             if bus not in self.buses:
                 self.buses[bus] = ChannelStrip(self.view, ("bus", bus))
-                self.strips.insertWidget(len(self.tracks) + position, self.buses[bus])
+                self.strips.insertWidget(len(self.tracks) + len(self.drums) + position, self.buses[bus])
         vcas = sorted({track.vca for track in model.tracks} - {0})
         for number in [number for number in self.vcas if number not in vcas]:
             discard(self.vcas.pop(number))
@@ -70,8 +85,12 @@ class ArrangementMixer(QFrame):
                 self.strips.insertWidget(self.strips.indexOf(self.hall) + 1 + position, self.vcas[number])
         self.hall.setVisible(any(track.reverb_send for track in model.tracks))
         rows = strip_rows(model, [model.master_effects, *(track.effects for track in model.tracks),
+                                  *(self.view.drum(key).effects for key in self.drums),
                                   *(config.effects for config in model.groups.values())])
         for row, strip in enumerate(self.tracks):
+            strip.refresh(*rows, selected=row == selection)
+            strip.setVisible(self.view.timeline.row_shown(row))
+        for (row, _), strip in self.drums.items():
             strip.refresh(*rows, selected=row == selection)
             strip.setVisible(self.view.timeline.row_shown(row))
         for strip in (*self.buses.values(), self.hall, *self.vcas.values(), self.master):
@@ -87,7 +106,7 @@ class ArrangementMixer(QFrame):
                 bar.setValue(strip.x() + strip.width() - self.scroll.viewport().width())
 
     def set_levels(self, level_of):
-        for strip in (*self.tracks, *self.buses.values(), self.hall, self.master):
+        for strip in (*self.tracks, *self.drums.values(), *self.buses.values(), self.hall, self.master):
             strip.set_level(level_of(strip.target))
             strip.follow_automation()
 
@@ -101,4 +120,6 @@ def channel_level(playback, target):
         return tuple(playback.levels[-1])
     if kind == "track":
         return tuple(playback.levels[key]) if key < len(playback.levels) - 1 else (0, 0)
+    if kind == "drum":
+        return playback.drum_level(*key)
     return playback.bus_level(key)

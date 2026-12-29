@@ -1,5 +1,6 @@
 """Live MIDI: Musical Typing, MIDI keyboards, note audition and recording on instrument tracks."""
 
+from audio.engine_graph import drum_strip
 from audio.engine_playback import track_strip
 from audio.live_arpeggiator import LiveArpeggiator
 from audio.midi_fx import live_notes, split_arpeggiator
@@ -112,7 +113,8 @@ class MidiRecording:
             self.live.set_instrument(None)
         else:
             row = next((row for row, other in enumerate(self.model.tracks) if other is track), 0)
-            self.live.set_instrument(track.instrument, track_strip(track, row), track.plugin_instrument)
+            self.live.set_instrument(track.instrument, track_strip(track, row), track.plugin_instrument,
+                                     {group: drum_strip(track, row, group) for group in track.drum_channels})
         playable = self.midi_input is not None or (self.typing is not None and self.typing.isVisible())
         if playable and track is not None and track.instrument != self.warmed:
             self.warmed = track.instrument

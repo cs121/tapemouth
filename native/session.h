@@ -75,13 +75,22 @@ struct Recordings {  // every file is mapped once
     }
 };
 
+// Which plug-in runs on this thread. When the engine crashes, it can tell the application whose fault it was.
+struct Inside {
+    static inline thread_local uint64_t plugin = 0;
+    uint64_t before;
+    explicit Inside(uint64_t id) : before(std::exchange(plugin, id)) {}
+    ~Inside() { plugin = before; }
+};
+
 struct PluginNode : Node, NoteSink {
     std::shared_ptr<juce::AudioPluginInstance> plugin;
+    uint64_t id;
     juce::AudioBuffer<float> buffer;
     juce::MidiBuffer midi;
 
-    PluginNode(std::shared_ptr<juce::AudioPluginInstance> instance, double hz, bool instrument)
-        : Node(kPlugin, hz, instrument ? 0 : instance->getLatencySamples()), plugin(std::move(instance)) {
+    PluginNode(std::shared_ptr<juce::AudioPluginInstance> instance, uint64_t key, double hz, bool instrument)
+        : Node(kPlugin, hz, instrument ? 0 : instance->getLatencySamples()), plugin(std::move(instance)), id(key) {
         buffer.setSize(std::max({2, plugin->getTotalNumInputChannels(), plugin->getTotalNumOutputChannels()}), kQuantum);
         midi.ensureSize(4096);
     }
@@ -93,7 +102,10 @@ struct PluginNode : Node, NoteSink {
             for (int i = 0; i < n; ++i) y[i] = x[2 * i + c];
         }
         const juce::ScopedTryLock guard(plugin->getCallbackLock());
-        if (guard.isLocked()) plugin->processBlock(part, midi);
+        if (guard.isLocked()) {
+            const Inside mark(id);
+            plugin->processBlock(part, midi);
+        }
         midi.clear();
         const int right = plugin->getTotalNumOutputChannels() > 1 ? 1 : 0;
         for (int c = 0; c < 2; ++c) {
@@ -133,6 +145,7 @@ struct Instance {
     std::map<uint64_t, std::shared_ptr<Events>> events;
     std::map<uint64_t, std::shared_ptr<Ir>> irs;
     std::map<uint64_t, std::weak_ptr<Node>> nodes;
+    int convolutions = 0;
     std::map<uint64_t, std::weak_ptr<Strip>> strips;
     std::map<int64_t, std::shared_ptr<Recording>> live;
     struct Kept { std::shared_ptr<Graph> graph; int64_t released = -1; };
@@ -199,9 +212,10 @@ struct Instance {
             if (found->kind != kind) throw std::runtime_error("A node changed its kind");
             return found;
         }
-        if (kind == kPlugin) found = std::make_shared<PluginNode>(plugins.get(plugin), rate, option != 0);
+        if (kind == kPlugin) found = std::make_shared<PluginNode>(plugins.get(plugin), plugin, rate, option != 0);
         else found = make_node(kind, rate, option);
         if (!found) throw std::runtime_error("Unknown effect");
+        if (auto* reverb = dynamic_cast<ConvolutionNode*>(found.get())) reverb->convolver.stagger(convolutions++);
         nodes[id] = found;
         return found;
     }
@@ -270,6 +284,12 @@ struct Instance {
             if (r.bus < 0 || r.bus >= static_cast<int>(buses) || r.delay < 0 || r.delay > 16000) throw std::runtime_error("Invalid route");
             c.routes.push_back(r);
         }
+        for (auto n = in.count(16); n--;) {
+            Feed f{};
+            f.track = in.integer(), f.delay = in.integer();
+            if (f.track < 0 || f.track >= static_cast<int>(tracks) || f.delay < 0 || f.delay > 16000) throw std::runtime_error("Invalid feed");
+            c.feeds.push_back(f);
+        }
         c.latency = in.whole(), c.left = in.real(), c.right = in.real();
         c.volume = in.curve(), c.pan = in.curve();
         return c;
@@ -294,6 +314,7 @@ struct Instance {
             if (row < 0 || row >= static_cast<int64_t>(tracks) || !seen.insert(static_cast<int>(row)).second) throw std::runtime_error("Invalid order");
             g->order.push_back(static_cast<int>(row));
         }
+        g->arrange();
         prefetch(*g, g->target, rate / 2);
         latest = g;
         graphs[g->version] = {g, -1};

@@ -1,8 +1,9 @@
 """Library: patches for instrument tracks and channel strip settings for audio tracks."""
 
 from pathlib import Path
+from threading import Event
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, Qt, QThreadPool, QTimer
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QMessageBox, QPushButton, QVBoxLayout
 
 from audio.patches import Patch
@@ -10,11 +11,30 @@ from gui.chrome import caption
 from gui.icons import icon
 from gui.plugins import SettingsStore, channel_settings
 from gui.track_icons import CATEGORY_ICONS
+from gui.worker import Worker
 from services.sound_library import PACKS, SoundLibrary, available_patches
 from services.storage import atomic_write
 
 USER = "User"
 MISSING = "missing"  # category of recorded kits that can be downloaded
+
+
+class Download:
+    """A kit on its way. The worker writes `share`, the panel shows it."""
+
+    def __init__(self, pack):
+        self.pack, self.share, self.cancelled = pack, None, Event()
+        self.worker = Worker(lambda: SoundLibrary().install(pack, self.progress, self.cancelled.is_set))
+
+    def progress(self, done, total):
+        self.share = done / total
+
+    def state(self):
+        if self.cancelled.is_set():
+            return "stopping…"
+        if self.share is None:
+            return "waiting…"
+        return f"{self.share:.0%}" if self.share < 1 else "installing…"
 
 
 class LibraryPanel(QFrame):
@@ -25,6 +45,12 @@ class LibraryPanel(QFrame):
         self.root = Path(root)
         self.instrument = None
         self.shown = None
+        self.downloads = {}  # by the name of the pack
+        self.pool = QThreadPool(self)
+        self.pool.setMaxThreadCount(1)
+        self.progress_clock = QTimer(self)
+        self.progress_clock.setInterval(250)
+        self.progress_clock.timeout.connect(self.show_progress)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(6)
@@ -119,28 +145,63 @@ class LibraryPanel(QFrame):
         library = SoundLibrary()
         for number, pack in enumerate(PACKS):
             if needle in pack.name.casefold() and not library.installed(pack):
-                self.entries.addItem(f"{pack.name}  ·  {pack.megabytes} MB")
+                self.entries.addItem(self.missing_text(pack))
                 item = self.entries.item(self.entries.count() - 1)
                 item.setData(Qt.ItemDataRole.UserRole, MISSING)
                 item.setData(Qt.ItemDataRole.UserRole + 1, number)
                 item.setForeground(self.palette().placeholderText())
                 item.setIcon(icon("download"))
-                item.setToolTip(f"Recorded drums. Click to download.\n{pack.credit}")
+                item.setToolTip(f"Recorded drums. Click to download, click again to stop.\n{pack.credit}")
+
+    def missing_text(self, pack):
+        running = self.downloads.get(pack.name)
+        return f"{pack.name}  ·  {running.state() if running else f'{pack.megabytes} MB'}"
+
+    def show_progress(self):
+        for index in range(self.entries.count()):
+            item = self.entries.item(index)
+            if item.data(Qt.ItemDataRole.UserRole) == MISSING:
+                item.setText(self.missing_text(PACKS[item.data(Qt.ItemDataRole.UserRole + 1)]))
 
     def download(self, pack):
+        """Fetch a kit in the background, or offer to stop it."""
+        if (running := self.downloads.get(pack.name)) is not None:
+            answer = QMessageBox.question(self, "Download Sounds", (
+                f"Stop downloading {pack.name}?\n\nFinished files are kept, so that it can continue later."))
+            if answer == QMessageBox.StandardButton.Yes:
+                running.cancelled.set()
+                self.show_progress()
+            return
         answer = QMessageBox.question(self, "Download Sounds", (
             f"Download {pack.name} ({pack.megabytes} MB) from\n{pack.page}?\n\n{pack.credit}"),
             QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel)
         if answer != QMessageBox.StandardButton.Ok:
             return
 
-        def installed(_):
-            self.content = available_patches()
-            self.fill_entries()
-            self.view.window.statusBar().showMessage(f"Installed {pack.name}")
+        running = self.downloads[pack.name] = Download(pack)
+        running.worker.signals.result.connect(lambda _: self.downloaded(pack), Qt.ConnectionType.QueuedConnection)
+        running.worker.signals.error.connect(lambda text: self.downloaded(pack, text), Qt.ConnectionType.QueuedConnection)
+        self.pool.start(running.worker)
+        self.progress_clock.start()
+        self.show_progress()
 
-        self.view.window.start(f"Downloading {pack.name} ({pack.megabytes} MB)…",
-                               lambda: SoundLibrary().install(pack), installed)
+    def downloaded(self, pack, error=None):
+        running = self.downloads.pop(pack.name)
+        if not self.downloads:
+            self.progress_clock.stop()
+        if error is None and self.instrument:
+            self.content = available_patches()
+        self.fill_entries()
+        if error is None or running.cancelled.is_set():
+            self.view.window.statusBar().showMessage(f"{'Installed' if error is None else 'Stopped downloading'} {pack.name}")
+        else:
+            self.view.window.fail(f"{pack.name}: {error}")
+
+    def stop_downloads(self):
+        """Before the window closes. What was fetched stays for the next time."""
+        for running in self.downloads.values():
+            running.cancelled.set()
+        self.pool.waitForDone(10_000)
 
     def load(self, item):
         """Return (instrument or None, effects) for a list entry."""

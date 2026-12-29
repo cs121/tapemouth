@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.1.0 (unveröffentlicht)
+
+- Aufnahmen überstehen es, wenn die Festplatte bis zu zehn Sekunden hängt. Bisher endete die Aufnahme nach rund einer Sekunde.
+- Fällt das Audiogerät aus oder ändert sich seine Abtastrate, meldet das Programm es nach wenigen Sekunden und behält die Aufnahme bis dahin. Bisher blieb die Wiedergabe ohne Hinweis stehen.
+- Nach einem Absturz bietet der nächste Start unterbrochene Aufnahmen zum Einfügen an.
+- Drum Kits laden im Hintergrund mit Fortschritt und lassen sich anhalten. Bisher war die Oberfläche währenddessen gesperrt.
+- Eigene Kanalzüge für Kick, Snare, Hi-Hat, Toms, Becken und Percussion. Der Pfeil im Namensschild eines Drum-Kanals klappt sie auf.
+- Plug-in-Manager: findet installierte VST3-Plug-ins, prüft sie in einem eigenen Prozess und sperrt einzelne. Stürzt die Engine in einem Plug-in ab, nennt das Programm es und bietet an, es zu sperren.
+- Die Engine verteilt Spuren und Busse auf mehrere Prozessorkerne.
+- Zwei offene Fenster sichern getrennt. Bisher überschrieben sie sich gegenseitig die Sicherung, und das zweite Fenster ließ sich nicht immer öffnen.
+- Linux: MIDI-Ein- und -Ausgänge über den ALSA-Sequencer und ein Skript für ein fertiges Paket.
+
 ## 2.0.2 (2026-12-29)
 
 - Drum Kits lassen sich unter Windows wieder zuverlässig herunterladen. Bisher brach der Download oft mit „The sound library contains an invalid path“ ab.

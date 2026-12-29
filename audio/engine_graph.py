@@ -8,7 +8,7 @@ from math import ceil, gcd
 import numpy as np
 from scipy.signal import resample_poly
 
-from audio.arrangement import (clip_frames, mix_controls, process_region, render_order,
+from audio.arrangement import (clip_frames, drum_gains, mix_controls, process_region, render_order,
                                side_chain_sources)
 from audio.cancellation import check_cancelled
 from audio.drum_kit import CHOKE_SECONDS, drum_level, drum_parts
@@ -28,6 +28,7 @@ EVENT = np.dtype([(name, "<i8") for name in ("start", "frames", "gate", "reach",
                                                "out_length", "out_at", "out_power")]
                  + [(name, "<i8") for name in ("cut", "pitch", "envelope", "control")])
 RECORDINGS, SYNTH, INSTRUMENT_PLUGIN = range(3)
+MAX_CHANNELS = 128  # native/engine.h: kMaxTracks
 SYNTH_FIELDS = ("osc1", "osc2", "voices", "osc_mix", "osc2_pitch", "detune", "width", "sub", "noise", "fm", "fm_ratio",
                 "fm_decay", "cutoff", "resonance", "env_amount", "filter_decay", "vibrato", "vibrato_rate", "drive",
                 "attack", "decay", "sustain", "release")
@@ -78,9 +79,17 @@ class EventList:
                               min(cut, frames), pitch, envelope, control))
             self.end = max(self.end, start + frames)
 
-    def finish(self, key):
-        data = np.array(sorted(self.rows), dtype=EVENT) if self.rows else np.zeros(0, EVENT)
-        return Events(key, self.files, data, self.controls, self.end)
+    def finish(self, rate, rows=None):
+        rows = sorted(self.rows if rows is None else rows)
+        key = identity(rate, tuple(rows), self.files, repr(self.controls))
+        return Events(key, self.files, np.array(rows, dtype=EVENT) if rows else np.zeros(0, EVENT), self.controls, self.end)
+
+    def split(self, rate, group_of):
+        """{group: events}. Drums choke each other before they are taken apart."""
+        parts = {}
+        for row in self.rows:
+            parts.setdefault(group_of(row[15]), []).append(row)
+        return {group: self.finish(rate, rows) for group, rows in parts.items()}
 
 
 # -------------------------------------------------------------------- regions
@@ -278,6 +287,7 @@ class ChannelSpec:
     plugin: tuple = (0, 0)  # node, loaded instance
     effects: list = field(default_factory=list)
     routes: list = field(default_factory=list)  # [bus, delay, level]
+    feeds: list = field(default_factory=list)  # [row, delay]: channels that arrive here, such as the drums of a kit
     latency: int = 0  # of the arriving signal
     total: int = 0  # after the inserts
     left: float = 1.0
@@ -297,6 +307,9 @@ class ChannelSpec:
         message.whole(len(self.routes))
         for bus, delay, level in self.routes:
             message.whole(bus, delay).real(level)
+        message.whole(len(self.feeds))
+        for feed in self.feeds:
+            message.whole(*feed)
         message.whole(self.latency).real(self.left, self.right).curve(*self.volume).curve(*self.pan)
 
 
@@ -314,6 +327,7 @@ class EngineMix:
     latency: int
     controls: tuple
     responses: dict
+    drums: dict = field(default_factory=dict)  # (row, group): index of its channel
 
     def events(self):
         return {track.events.key: track.events for track in self.tracks if track.events}
@@ -324,6 +338,10 @@ def synth_values(instrument):
         return (0.0,) * 23 + (1.0,)
     values = [float(WAVES.get(value, value)) for value in (getattr(instrument, name) for name in SYNTH_FIELDS)]
     return (*values, 10 ** (instrument.volume_db / 20))
+
+
+def drum_strip(track, row, group):
+    return identity(("drum", track.uid or row, group))
 
 
 def playable(track):
@@ -342,12 +360,14 @@ class Compiler:
     def __init__(self, samples, rate, plugins=None):
         self.samples, self.rate, self.plugins = samples, rate, plugins
         self.cache = cache_for(samples)
-        self.known = {}  # row: (clips, instrument, midi effects, clock, events)
+        self.known = {}  # row: (clips, instrument, midi effects, clock, events, are the drums apart)
 
     def track_events(self, row, track, clock, cancelled, drafts, keep):
         found = {number: draft for (index, number), draft in drafts.items() if index == row}
         played = playable(track)
         known = self.known.get(row)
+        apart = bool(track.drum_channels)
+        known = known if known is not None and known[5] == apart else None
         if keep and known is not None and known[3] is clock:
             return known[4]
         if (known is not None and not found and known[3] is clock and known[1] == played and known[2] == track.midi_fx
@@ -362,10 +382,9 @@ class Compiler:
                 add_midi_region(events, track, clip, clock, self.rate, self.samples, cancelled)
             else:
                 add_audio_region(events, clip, clock, self.rate, self.samples, cancelled, found.get(number))
-        rows = tuple(sorted(events.rows))
-        result = events.finish(identity(self.rate, rows, events.files, repr(events.controls)))
+        result = events.split(self.rate, track.instrument.group_of) if apart else {None: events.finish(self.rate)}
         if not found:
-            self.known[row] = [clip.model_copy(deep=True) for clip in track.clips], played, list(track.midi_fx), clock, result
+            self.known[row] = [clip.model_copy(deep=True) for clip in track.clips], played, list(track.midi_fx), clock, result, apart
         return result
 
     def inserts(self, effects, plugins, owner, clock, automated=True):
@@ -394,14 +413,16 @@ class Compiler:
         needed = {row for row, control in enumerate(controls) if any(control.gains)}
         for row in tuple(needed):
             needed |= sources[row]
-        channels, ends = [], []
+        channels, ends, drums = [], [], {}
         for row, (track, control) in enumerate(zip(arrangement.tracks, controls)):
             owner = "track", track.uid or row
-            channel = ChannelSpec(identity(owner))
+            channel, events = ChannelSpec(identity(owner)), {}
             if track.clips:
                 events = self.track_events(row, track, clock, cancelled, drafts or {}, keep)
-                ends.append(events.end)  # a stem is as long as the mix
-                channel.events = events if track_index is None or row in needed else None
+                ends.append(max((part.end for part in events.values()), default=0))  # a stem is as long as the mix
+                if track_index is not None and row not in needed:
+                    events = {}
+                channel.events = events.get(None)
             if track.kind == "instrument" and track.instrument is not None:
                 channel.synth = synth_values(track.instrument)
                 if track.plugin_instrument is not None and track.plugin_instrument.enabled:
@@ -418,8 +439,9 @@ class Compiler:
             channel.volume = control.point_frames, control.point_gains
             channel.pan = control.pan_frames, control.pan_values
             channels.append(channel)
-        for row in order:
-            self.align(channels[row], arrangement.tracks[row].effects, rows, row, channels)
+            if track.drum_channels:
+                drums[row] = self.drum_strips(track, row, events, clock)
+        order = self.connect(channels, arrangement.tracks, drums, order, rows)
 
         shared = track_index is None
         members = self.members(arrangement) if shared else {}
@@ -452,7 +474,39 @@ class Compiler:
         for channel in [*channels, *buses]:
             for effect in channel.effects:
                 responses.update((identity(*key), key) for key in effect.used_responses())
-        return EngineMix(rate, frames, clock, channels, buses, order, names, output.total, (controls, master), responses)
+        places = {(row, group): number for row, strips in drums.items() for group, number in strips.items()}
+        return EngineMix(rate, frames, clock, channels, buses, order, names, output.total, (controls, master), responses, places)
+
+    def drum_strips(self, track, row, events, clock):
+        """[(group, effects of the model, channel)]"""
+        strips, gains = [], drum_gains(track.drum_channels)
+        for group, settings in track.drum_channels.items():
+            channel = ChannelSpec(drum_strip(track, row, group), events.get(group), synth=synth_values(track.instrument))
+            channel.effects = self.inserts(settings.effects, (), ("drum", track.uid or row, group), clock)
+            channel.left, channel.right = gains[group]
+            strips.append((group, settings.effects, channel))
+        return strips
+
+    def connect(self, channels, tracks, drums, order, rows):
+        """Append the drums, line up all latencies and return the order in which each channel finds its sources ready."""
+        complete = []
+        for row in order:
+            track = channels[row]
+            if row in drums:
+                places = {}
+                for group, effects, channel in drums[row]:
+                    self.align(channel, effects, rows, row, channels)
+                    places[group] = len(channels)
+                    channels.append(channel)
+                track.latency = max(channels[place].total for place in places.values())
+                track.feeds = [[place, track.latency - channels[place].total] for place in places.values()]
+                complete += places.values()
+                drums[row] = places
+            self.align(track, tracks[row].effects, rows, row, channels)
+            complete.append(row)
+        if len(channels) > MAX_CHANNELS:
+            raise ValueError(f"The mixer holds {MAX_CHANNELS} channels. Close the drum channels of a track.")
+        return complete
 
     @staticmethod
     def members(arrangement):

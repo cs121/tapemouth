@@ -21,7 +21,7 @@ from gui.region_editing import isolated
 from gui.track_icons import TRACK_ICONS
 from models.arrangement import (
     BUSES, MAX_ALTERNATIVES, MAX_AUTOMATION_POINTS, MAX_TRACKS, MAX_VCAS, AudioTrack, GroupBus, MidiClip, TrackAlternative,
-    VcaFader, overlaid,
+    DrumChannel, VcaFader, overlaid,
 )
 from models.instrument import Instrument
 from models.midi_fx import MAX_MIDI_FX, MIDI_FX_NAMES, MidiFx
@@ -41,7 +41,8 @@ def fill_color_menu(menu, choose):
 
 
 class ChannelEditing:
-    """Mixin for ArrangementView. A target is ("track", row), ("bus", key), ("master", None) or ("region", row, index)."""
+    """Mixin for ArrangementView. A target is ("track", row), ("drum", (row, group)), ("bus", key),
+    ("master", None) or ("region", row, index)."""
 
     # ---------------------------------------------------------------- tracks
     def track_room(self, count=1):
@@ -325,10 +326,11 @@ class ChannelEditing:
 
     def clear_switches(self, key):
         """Turn off every solo or mute at once."""
-        if any(getattr(track, key) for track in self.model.tracks):
+        if any(getattr(channel, key) for track in self.model.tracks for channel in (track, *track.drum_mix.values())):
             def clear():
                 for track in self.model.tracks:
                     setattr(track, key, False)
+                    track.drum_mix = {group: drum.model_copy(update={key: False}) for group, drum in track.drum_mix.items()}
             self.change(clear, live=True)
 
     # ---------------------------------------------------------------- mixing
@@ -389,6 +391,9 @@ class ChannelEditing:
             self.set_mix_value(key, field, value, token)
         elif kind == "master":
             self.set_mix_value(None, field, value, token)
+        elif kind == "drum":
+            if getattr(self.drum(key), field) != value:
+                self.gesture_change(lambda: self.store_drum(key, {field: value}), token)
         elif kind == "hall":
             if self.model.reverb_return_db != value:
                 self.gesture_change(lambda: setattr(self.model, "reverb_return_db", value), token, live=False)
@@ -397,6 +402,35 @@ class ChannelEditing:
                 self.gesture_change(lambda: self.store_vca(key, {"gain_db": value}), token)
         elif self.bus(key).gain_db != value:
             self.gesture_change(lambda: self.store_bus(key, {"gain_db": value}), token, live=False)
+
+    # ------------------------------------------------------------- drum strips
+    def drum(self, key):
+        """The channel of a group of drums. `key` is (row, group)."""
+        return self.model.tracks[key[0]].drum_mix.get(key[1]) or DrumChannel()
+
+    def store_drum(self, key, update):
+        track = self.model.tracks[key[0]]
+        track.drum_mix = track.drum_mix | {key[1]: self.drum(key).model_copy(update=update)}
+
+    def toggle_drum(self, key, field):
+        self.change(lambda: self.store_drum(key, {field: not getattr(self.drum(key), field)}), live=True)
+
+    def toggle_drum_strips(self, row):
+        """Show or hide a strip for each drum. They keep working while they are hidden."""
+        track = self.model.tracks[row]
+
+        def toggle():
+            track.drums_open = not track.drums_open
+            if track.drums_open:
+                track.drum_mix = {group: track.drum_mix.get(group) or DrumChannel() for group in track.instrument.drum_groups}
+            elif all(channel == DrumChannel() for channel in track.drum_mix.values()):
+                track.drum_mix = {}  # nothing was changed, so the kit is one channel again
+
+        for group in track.drum_mix:
+            self.close_plugins(("drum", (row, group)))
+        self.change(toggle)
+        if track.drums_open and self.current_panel() != "mixer":  # the arrow is on the strip of the inspector as well
+            self.show_panel("mixer")
 
     # ------------------------------------------------------------ VCA faders
     def vca(self, number):
@@ -471,6 +505,8 @@ class ChannelEditing:
         kind, *place = target
         if kind == "track":
             return self.model.tracks[place[0]] if place[0] < len(self.model.tracks) else None
+        if kind == "drum":
+            return self.drum(place[0]) if place[0][0] < len(self.model.tracks) else None
         if kind == "region":
             row, index = place
             clips = self.model.tracks[row].clips if row < len(self.model.tracks) else ()
@@ -491,6 +527,8 @@ class ChannelEditing:
             self.store_bus(target[1], {"effects": effects})
         elif target[0] == "master":
             self.model.master_effects = effects
+        elif target[0] == "drum":
+            self.store_drum(target[1], {"effects": effects})
         else:
             self.effect_owner(target).effects = effects
 
@@ -532,7 +570,7 @@ class ChannelEditing:
     def side_chain_tracks(self, target):
         """Tracks that may drive a plug-in on `target`; a track that listens to the target itself would be a loop."""
         sources = side_chain_sources(self.model)
-        own = target[1] if target[0] == "track" else None
+        own = target[1] if target[0] == "track" else target[1][0] if target[0] == "drum" else None
         return [(row, track) for row, track in enumerate(self.model.tracks)
                 if row != own and (own is None or own not in render_order([row], sources))]
 
@@ -613,7 +651,8 @@ class ChannelEditing:
 
     def close_plugins(self, target=None):
         for window in list(self.plugin_windows):
-            if target is None or window.target == target:
+            belongs = target is not None and target[0] == "track" and window.target[0] == "drum" and window.target[1][0] == target[1]
+            if target is None or window.target == target or belongs:
                 window.close()
 
     def refresh_plugins(self):
@@ -628,6 +667,8 @@ class ChannelEditing:
             return self.vca_name(place[0])
         if kind == "master":
             return "Stereo Out"
+        if kind == "drum":
+            return f"{self.model.tracks[place[0][0]].name} · {place[0][1]}"
         return self.effect_owner(target).name
 
     def setting_menu(self, target, position):

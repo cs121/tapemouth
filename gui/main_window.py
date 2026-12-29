@@ -71,7 +71,10 @@ class MainWindow(ProjectSession, QMainWindow):
         self.comparison = None
         self.playback_start = None
         self.job_manager = JobManager(workstation, history=workstation.root / "jobs" / "desktop")
-        self.job_manager.open_history()
+        try:
+            self.job_manager.open_history()
+        except RuntimeError:  # another window keeps the list of renders, this one goes without
+            self.job_manager.history = None
         self.active_job = None
         self.history = []
         self.future = []
@@ -1292,8 +1295,11 @@ class MainWindow(ProjectSession, QMainWindow):
             event.ignore()
         else:
             self.remove_autosave()
+            self.autosave_lock.unlock()
             self.session_enabled = False
+            self.clock.stop()
             self.designer_updates.cancel()
+            self.arrangement.library.stop_downloads()
             self.arrangement.close_recording_panel()
             self.arrangement.close_audio()
             self.job_manager.close()

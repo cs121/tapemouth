@@ -1,4 +1,4 @@
-"""Smoke-test the frozen Windows desktop entry point and loopback API."""
+"""Smoke-test the frozen desktop and its loopback API: python -m integrations.smoke_build dist/Tapemouth/Tapemouth[.exe]"""
 
 import argparse
 from io import BytesIO

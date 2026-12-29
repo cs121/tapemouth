@@ -8,36 +8,57 @@ from pathlib import Path
 import re
 from uuid import uuid4
 
-from audio.engine_process import (PLUGIN_DROP, PLUGIN_EDITOR, PLUGIN_LOAD, PLUGIN_PARAMETERS, PLUGIN_SCAN, PLUGIN_STATE,
-                                  Message, shared)
+from audio.engine_process import PLUGIN_DROP, PLUGIN_EDITOR, PLUGIN_LOAD, PLUGIN_PARAMETERS, PLUGIN_STATE, Message, shared
+from audio.plugin_catalog import SUFFIXES, PluginCatalog, examine
 from models.arrangement import ExternalPlugin
 from services.storage import atomic_write
 
 _numbers = count(1)
+_started = {}  # number of a running plug-in: its id
 
 
 def registry(samples):
     return samples.directory.parent / "local-plugins.json"
 
 
-def registered(samples):
+def locations(samples):
+    """{id: [path, plug-in inside the file]}. Older registries only hold the path."""
     file = registry(samples)
-    return json.loads(file.read_text(encoding="utf-8")) if file.is_file() else {}
+    entries = json.loads(file.read_text(encoding="utf-8")) if file.is_file() else {}
+    return {key: [entry, ""] if isinstance(entry, str) else entry for key, entry in entries.items()}
+
+
+def registered(samples):
+    return {key: path for key, (path, _) in locations(samples).items()}
 
 
 def register(samples, path):
     """Only called after the user chose a local file. Return (plug-in, is it an instrument)."""
     path = Path(path).resolve(strict=True)
-    if path.suffix.lower() not in (".vst3", ".component"):
+    if path.suffix.lower() not in SUFFIXES:
         raise ValueError("Choose a VST3 plug-in or, on macOS, an Audio Unit (.component).")
-    found = json.loads(shared().ask(PLUGIN_SCAN, Message().text(path)).text())
-    if not found:
-        raise ValueError(f"{path.name} contains no plug-in for this system.")
-    entries = registered(samples)
-    key = next((key for key, file in entries.items() if file == str(path)), uuid4().hex)
-    entries[key] = str(path)
+    found = examine(shared(), path)
+    PluginCatalog.of(samples).record(path, found)
+    return enlist(samples, path, found[0]), found[0]["instrument"]
+
+
+def enlist(samples, path, plugin):
+    """Give a plug-in of the catalogue the id under which projects on this computer refer to it."""
+    entries, path, uid = locations(samples), str(path), plugin["uid"]
+    key = next((key for key, (file, inside) in entries.items() if file == path and inside in ("", uid)), uuid4().hex)
+    entries[key] = [path, uid]
     atomic_write(registry(samples), json.dumps(entries, indent=2).encode())
-    return ExternalPlugin(plugin_id=key, name=found[0]["name"][:200]), found[0]["instrument"]
+    return ExternalPlugin(plugin_id=key, name=plugin["name"][:200])
+
+
+def culprit(samples, crash):
+    """The (id, path) of the plug-in that brought the engine down, or None if nothing points to one."""
+    number, module = crash
+    paths = registered(samples)
+    key = _started.get(number)
+    if key is None and module:
+        key = next((key for key, path in paths.items() if module.lower().startswith(path.lower())), None)
+    return (key, paths[key]) if key in paths else None
 
 
 def plain(name):
@@ -87,11 +108,14 @@ class PluginRack:
         return loaded
 
     def start(self, spec, rate, instrument):
-        path = registered(self.samples).get(spec.plugin_id)
+        path, uid = locations(self.samples).get(spec.plugin_id, ("", ""))
+        if path and PluginCatalog.of(self.samples).blocked(path):
+            raise ValueError(f"{spec.name} is blocked. Allow it in Settings → Plug-in Manager or turn it off.")
         if not path or not Path(path).exists():
             raise ValueError(f"{spec.name} is not installed here. Add it again in Studio → Plug-ins or bypass it.")
         key = next(_numbers)
-        info = json.loads(self.process.ask(PLUGIN_LOAD, Message().key(key).text(path).text("").real(rate)).text())
+        _started[key] = spec.plugin_id
+        info = json.loads(self.process.ask(PLUGIN_LOAD, Message().key(key).text(path).text(uid).real(rate)).text())
         if info["instrument"] != instrument:
             self.process.ask(PLUGIN_DROP, Message().key(key))
             raise ValueError(f"{spec.name} is not {'an instrument' if instrument else 'an effect'}.")

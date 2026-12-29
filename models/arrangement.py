@@ -369,6 +369,16 @@ class SpatialPosition(Model):
 SCENES = 8
 
 
+class DrumChannel(Model):
+    """The channel strip of one group of drums. It feeds the strip of its track."""
+
+    gain_db: float = Field(0, ge=-80, le=12)
+    pan: float = Field(0, ge=-1, le=1)
+    mute: bool = False
+    solo: bool = False
+    effects: list[Effect] = Field(default_factory=list, max_length=8)
+
+
 class AudioTrack(Model):
     cells: dict[int, Region] = Field(default_factory=dict, max_length=SCENES)
     plugins: list[ExternalPlugin] = Field(default_factory=list, max_length=8)
@@ -401,6 +411,25 @@ class AudioTrack(Model):
     mix_group: int = Field(0, ge=0, le=8, description="Tracks of one group share fader moves, mute and solo")
     vca: int = Field(0, ge=0, le=MAX_VCAS, description="Number of the VCA fader that offsets the level")
     reverb_send: float = Field(0, ge=0, le=1)
+    drum_mix: dict[Literal["Kick", "Snare", "Hi-Hat", "Toms", "Cymbals", "Percussion"], DrumChannel] = Field(
+        default_factory=dict, description="Empty while the kit is mixed as a whole")
+    drums_open: bool = Field(False, description="Show the strips of the drums in the mixer")
+
+    @property
+    def is_drums(self):
+        return self.kind == "instrument" and self.instrument.kind == "drums" and not (
+            self.plugin_instrument is not None and self.plugin_instrument.enabled)
+
+    @property
+    def drum_channels(self):
+        """{group: channel} of every drum the kit has, or nothing while it is mixed as a whole."""
+        if not self.drum_mix or not self.is_drums:
+            return {}
+        return {group: self.drum_mix.get(group) or DrumChannel() for group in self.instrument.drum_groups}
+
+    @property
+    def every_effect(self):
+        return [*self.effects, *(effect for channel in self.drum_channels.values() for effect in channel.effects)]
 
     @property
     def every_clip(self):

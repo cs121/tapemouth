@@ -1,6 +1,7 @@
 // The playback graph. It is built outside the audio thread and never changes once it is published.
 // Nodes and strips carry the state that survives a graph change; only the audio thread writes to them.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -69,6 +70,10 @@ struct Route {
     double level;
 };
 
+struct Feed {  // a track that arrives in another one, such as a drum in its kit
+    int track, delay;
+};
+
 struct Channel {
     Strip* strip = nullptr;
     uint64_t structure = 0;
@@ -78,6 +83,7 @@ struct Channel {
     Node* plugin = nullptr;
     std::vector<Effect> effects;
     std::vector<Route> routes;
+    std::vector<Feed> feeds;
     int64_t latency = 0;  // of the signal that arrives here
     double left = 1, right = 1;
     Curve volume, pan;
@@ -99,6 +105,37 @@ struct Graph {
     std::vector<Meter> meters;
     std::vector<Channel> tracks, buses;  // the last bus is the stereo output
     std::vector<int> order;
+    std::vector<std::vector<int>> track_stages, bus_stages;  // channels of one stage do not need each other
     double master = 1;
     std::vector<std::shared_ptr<void>> keep;
+
+    // Tracks wait for the tracks that drive their side chains, buses for the buses that feed them.
+    void arrange() {
+        std::vector<int> level(tracks.size(), -1);
+        bool sorted = true;
+        for (const int row : order) {
+            int at = 0;
+            auto after = [&](int source) {
+                if (source < 0) return;
+                sorted &= level[static_cast<size_t>(source)] >= 0;
+                at = std::max(at, level[static_cast<size_t>(source)] + 1);
+            };
+            for (const Effect& e : tracks[static_cast<size_t>(row)].effects) after(e.key);
+            for (const Feed& f : tracks[static_cast<size_t>(row)].feeds) after(f.track);
+            level[static_cast<size_t>(row)] = at;
+        }
+        for (size_t i = 0; i < order.size(); ++i) place(track_stages, sorted ? level[static_cast<size_t>(order[i])] : static_cast<int>(i), order[i]);
+        std::vector<int> depth(buses.size(), 0);
+        for (size_t b = 0; b < buses.size(); ++b) {
+            for (const Route& r : buses[b].routes)
+                if (r.bus > static_cast<int>(b)) depth[static_cast<size_t>(r.bus)] = std::max(depth[static_cast<size_t>(r.bus)], depth[b] + 1);
+            place(bus_stages, depth[b], static_cast<int>(b));
+        }
+    }
+
+private:
+    static void place(std::vector<std::vector<int>>& stages, int level, int channel) {
+        if (stages.size() <= static_cast<size_t>(level)) stages.resize(static_cast<size_t>(level) + 1);
+        stages[static_cast<size_t>(level)].push_back(channel);
+    }
 };

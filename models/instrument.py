@@ -59,6 +59,15 @@ class Instrument(Model):
     def recorded(self):
         return self.kind == "drums" and self.drum_kit is not None
 
+    def group_of(self, pitch):
+        return drum_group(pitch, self.drum_names().get(pitch, ""))
+
+    @property
+    def drum_groups(self):
+        """The groups of drums this kit has, in the order of their channel strips."""
+        found = {drum_group(note, name) for note, name in self.drum_names().items()}
+        return [group for group in DRUM_GROUPS if group in found]
+
     def drum_names(self):
         """Names of the keys that play a drum."""
         return {piece.note: piece.name for piece in self.drum_kit.pieces} if self.recorded else DRUM_NAMES
@@ -70,6 +79,23 @@ NOTE_NAMES = ("C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A�
 def note_name(pitch):
     """MIDI note 60 is C3, as in Logic."""
     return f"{NOTE_NAMES[pitch % 12]}{pitch // 12 - 2}"
+
+
+DRUM_GROUPS = ("Kick", "Snare", "Hi-Hat", "Toms", "Cymbals", "Percussion")  # one channel strip each
+GROUP_WORDS = (("Hi-Hat", ("hat", "hihat")), ("Kick", ("kick", "bass drum")), ("Toms", ("tom",)),
+               ("Snare", ("snare", "rim", "side stick", "sidestick", "clap")),
+               ("Cymbals", ("cymbal", "crash", "ride", "china", "splash")))
+GROUP_NOTES = {"Kick": (35, 36), "Snare": (37, 38, 39, 40), "Hi-Hat": (42, 44, 46), "Toms": (41, 43, 45, 47, 48, 50),
+               "Cymbals": (49, 51, 52, 53, 55, 57, 59)}
+
+
+def drum_group(note, name=""):
+    """The channel strip of a drum: by the name its kit gives it, otherwise by the General MIDI note."""
+    words = name.lower()
+    for group, keys in GROUP_WORDS:
+        if any(key in words for key in keys):
+            return group
+    return next((group for group, notes in GROUP_NOTES.items() if note in notes), "Percussion")
 
 
 DRUM_NAMES = {

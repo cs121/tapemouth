@@ -84,7 +84,7 @@ class PreviewManager:
         with self.lock:
             process = shared()
             wanted = self.settings.output, self.settings.blocksize, self.settings.first_output, self.source, rate
-            if process.device is not None and getattr(process, "opened", None) == wanted:
+            if process.device is not None and process.opened == wanted:
                 return round(process.device["rate"])
             if stand_in := os.environ.get("AETHERFORGE_AUDIO"):
                 process.open_device(stand_in.capitalize(), rate=rate, buffer=self.settings.blocksize)
@@ -118,7 +118,7 @@ class PreviewManager:
             self.stop()
             process = shared()
             process.close_device()
-            process.device = process.opened = None
+            process.device = None
 
     def latency(self):
         """Seconds between a frame leaving the engine and being heard."""

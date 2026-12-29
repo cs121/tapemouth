@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import shutil
 import sys
+import sysconfig
 
 ROOT = Path(__file__).resolve().parents[1]
 LICENCE = re.compile(r"(licen[cs]e|copying|notice|authors)[^/]*$", re.IGNORECASE)
@@ -42,7 +43,8 @@ def main():
     (target / "qt").mkdir()
     for file in (target / "verovio").glob("*COPYING*"):
         shutil.copyfile(file, target / "qt" / file.name.removeprefix("licenses_"))
-    shutil.copyfile(Path(sys.base_prefix) / "LICENSE.txt", target / "python.txt")
+    places = Path(sys.base_prefix), Path(sysconfig.get_path("stdlib"))
+    shutil.copyfile(next(place / "LICENSE.txt" for place in places if (place / "LICENSE.txt").is_file()), target / "python.txt")
     juce = ROOT / "external" / "JUCE"
     for file in (juce / "LICENSE.md", *(juce / "modules").rglob("*")):
         if file.is_file() and re.match(r"(licen[cs]e|copying)", file.name, re.IGNORECASE):

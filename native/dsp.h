@@ -251,6 +251,10 @@ struct Convolver {
         small_fft(), large_fft();
     }
 
+    // Several convolutions that begin at different places of their cycle do not all have their long block at once.
+    // Only for a new one: the sound is the same, because nothing but silence came before.
+    void stagger(int number) { fill = number % 2 * (kSmall / 2), stage = number * 5 % kStages; }
+
     void run(float* data, int frames) {
         if (!ir) ir = large_ir = next;
         while (frames) {

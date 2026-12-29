@@ -6,6 +6,7 @@ from gui.audio_settings import configure_audio
 from gui.commands import CommandTable
 from gui.drum_designer import import_sfz
 from gui.icons import icon
+from gui.plugin_manager import PluginManager
 
 # Commands that stay available while a take is recorded or a render is running.
 TRANSPORT = {"play", "stop", "record"}
@@ -48,6 +49,7 @@ def build_commands(window):
     common("undo", "Undo", window.undo, "Ctrl+Z", "Edit")
     common("redo", "Redo", window.redo, "Ctrl+Shift+Z | Ctrl+Y", "Edit")
     common("audio_settings", "Audio…", partial(configure_audio, window), "", "Settings")
+    common("plugin_manager", "Plug-in Manager…", lambda: PluginManager(view).exec(), "", "Settings")
     common("key_commands", "Key Commands…", window.edit_key_commands, "Alt+K", "Edit")
 
     common("play", "Play / Stop", window.toggle_play, "Space", "Transport")
@@ -237,5 +239,5 @@ def build_menus(window):
     view_menu.addSeparator()
     fill(view_menu.addMenu("Screensets"), [f"screenset_{number}" for number in range(1, 10)])
     settings = bar.addMenu("Se&ttings")
-    fill(settings, ("audio_settings", None, "metronome", "count_in", None, "key_commands"))
+    fill(settings, ("audio_settings", "plugin_manager", None, "metronome", "count_in", None, "key_commands"))
     plain(settings, (("MIDI Devices…", window.configure_midi), ("ElevenLabs API Key…", window.configure_elevenlabs)))

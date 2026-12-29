@@ -5,6 +5,13 @@
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "session.h"
+#if JUCE_WINDOWS
+ #define NOMINMAX
+ #include <windows.h>
+#else
+ #include <pthread.h>
+ #include <unistd.h>
+#endif
 
 namespace {
 enum Request {
@@ -50,6 +57,54 @@ template <typename F> auto on_message_thread(F&& work) {
     return std::move(*result);
 }
 
+// Last words on the way down: the plug-in that ran on this thread and, on Windows, the file whose code failed.
+void report_crash([[maybe_unused]] void* details) {
+    static std::atomic<bool> told{false};
+    if (told.exchange(true)) return;
+    char text[1200];
+#if JUCE_WINDOWS
+    wchar_t file[512]{};
+    if (const auto* pointers = static_cast<EXCEPTION_POINTERS*>(details)) {
+        HMODULE module = nullptr;
+        if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               static_cast<LPCWSTR>(pointers->ExceptionRecord->ExceptionAddress), &module))
+            GetModuleFileNameW(module, file, 511);
+    }
+    char name[1024]{};
+    WideCharToMultiByte(CP_UTF8, 0, file, -1, name, sizeof(name) - 1, nullptr, nullptr);
+    const int size = std::snprintf(text, sizeof(text), "\ncrash %llu %s\n", static_cast<unsigned long long>(Inside::plugin), name);
+    DWORD written = 0;
+    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), text, static_cast<DWORD>(size), &written, nullptr);
+#else
+    const int size = std::snprintf(text, sizeof(text), "\ncrash %llu \n", static_cast<unsigned long long>(Inside::plugin));
+    if (write(1, text, static_cast<size_t>(size)) < 0) return;
+#endif
+}
+
+// Half of the processor at most, so that the interface and other programs keep running.
+int helper_count(int most) {
+    const auto wanted = juce::SystemStats::getEnvironmentVariable("AETHERFORGE_THREADS", {});
+    if (wanted.isNotEmpty()) return std::clamp(wanted.getIntValue(), 0, 32);
+    return std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 2 - 1, 0, most);
+}
+
+// The device waits for the helpers, so they must not wait for other programs. Without the permission it works as well.
+void prefer_this_thread() {
+#if JUCE_WINDOWS
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    using Join = HANDLE(WINAPI*)(LPCWSTR, LPDWORD);
+    if (const HMODULE library = LoadLibraryExW(L"avrt.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32))
+        if (const auto join = reinterpret_cast<Join>(reinterpret_cast<void*>(GetProcAddress(library, "AvSetMmThreadCharacteristicsW")))) {
+            DWORD task = 0;
+            join(L"Pro Audio", &task);
+        }
+#else
+    sched_param wanted{};
+    wanted.sched_priority = 8;
+    pthread_setschedparam(pthread_self(), SCHED_RR, &wanted);
+#endif
+}
+
 struct Stamp { int64_t input, timeline, rolling; };
 
 constexpr int64_t kFeedFrames = 1 << 16, kInputFloats = 1 << 21;
@@ -57,6 +112,7 @@ constexpr int64_t kFeedFrames = 1 << 16, kInputFloats = 1 << 21;
 struct Host : juce::AudioIODeviceCallback {
     juce::StreamingSocket socket;
     std::mutex writing, state;
+    std::unique_ptr<Pool> pool;  // outlives the device
     juce::AudioDeviceManager devices;
     juce::VST3PluginFormat vst3;
     Recordings recordings;
@@ -88,6 +144,10 @@ struct Host : juce::AudioIODeviceCallback {
     int first_output = 0;
     std::vector<float> mix = std::vector<float>(2 * 16384);
     std::string problem;
+    // A driver whose device was unplugged often just stops calling. The reports notice that.
+    std::atomic<uint64_t> turns{0};
+    std::atomic<double> device_rate{0};  // of the open device, 0 without one
+    std::atomic<bool> rate_changed{false}, device_lost{false};
 
     // ------------------------------------------------------------------ audio thread
     void audioDeviceIOCallbackWithContext(const float* const* inputs, int input_count, float* const* outputs, int channels,
@@ -96,6 +156,7 @@ struct Host : juce::AudioIODeviceCallback {
     }
     void exchange(const float* const* inputs, int input_count, float* const* outputs, int channels, int frames) {
         const auto begun = juce::Time::getHighResolutionTicks();
+        turns.fetch_add(1, std::memory_order_relaxed);
         for (int c = 0; c < channels; ++c) if (outputs[c]) std::fill_n(outputs[c], frames, 0.f);
         const juce::SpinLock::ScopedLockType guard(swap);  // only ever held to exchange pointers
         if (!input_channels.empty()) store_input(inputs, input_count, frames);
@@ -107,7 +168,7 @@ struct Host : juce::AudioIODeviceCallback {
                 const float* from[256];
                 const int count = std::min(input_count, 256);
                 for (int c = 0; c < count; ++c) from[c] = inputs[c] + done;
-                engine.inputs = from, engine.input_count = count, engine.monitors = &monitors;
+                engine.inputs = from, engine.input_count = count, engine.monitors = &monitors, engine.pool = pool.get();
                 stopped = engine.process(mix.data(), n) || stopped;
                 engine.inputs = nullptr;
             }
@@ -155,7 +216,10 @@ struct Host : juce::AudioIODeviceCallback {
         take_head.store(head + width * frames, std::memory_order_release);
         stamps.push(stamp);
     }
-    void audioDeviceAboutToStart(juce::AudioIODevice*) override {}
+    void audioDeviceAboutToStart(juce::AudioIODevice* device) override {
+        const double wanted = device_rate;
+        if (wanted > 0 && device->getCurrentSampleRate() != wanted) rate_changed = true;
+    }
     void audioDeviceStopped() override {}
     void audioDeviceError(const juce::String& message) override {
         const std::scoped_lock guard(state);
@@ -272,9 +336,11 @@ struct Host : juce::AudioIODeviceCallback {
             case kPluginScan: out.text(on_message_thread([&] { return scan(in.text()); })); break;
             case kPluginLoad: out.text(on_message_thread([&] { return load_plugin(in); })); break;
             case kPluginState: {
-                auto plugin = plugins.get(in.id());
+                const auto id = in.id();
+                auto plugin = plugins.get(id);
                 const auto data = in.list<uint8_t>();
                 on_message_thread([&] {
+                    const Inside mark(id);
                     if (!data.empty()) plugin->setStateInformation(data.data(), static_cast<int>(data.size()));
                     juce::MemoryBlock block;
                     plugin->getStateInformation(block);
@@ -285,7 +351,9 @@ struct Host : juce::AudioIODeviceCallback {
                 break;
             }
             case kPluginParameters: {
-                auto plugin = plugins.get(in.id());
+                const auto id = in.id();
+                auto plugin = plugins.get(id);
+                const Inside mark(id);
                 const auto wanted = in.count(16);
                 for (size_t i = 0; i < wanted; ++i) {
                     const auto index = in.integer();
@@ -299,6 +367,7 @@ struct Host : juce::AudioIODeviceCallback {
                 const bool open = in.flag();
                 auto plugin = plugins.get(id);
                 on_message_thread([&] {
+                    const Inside mark(id);
                     if (!open) editors.erase(id);
                     else if (auto& window = editors[id]) window->toFront(true);
                     else window = std::make_unique<Editor>(*plugin, [this, id] {
@@ -351,6 +420,8 @@ struct Host : juce::AudioIODeviceCallback {
         file.setPosition(0), file.truncate();
         Engine& engine = *target->engine;
         engine.solo = solo;
+        Pool helpers(helper_count(7), true, [] {});
+        engine.pool = &helpers;
         std::vector<float> block(2 * 1024);
         for (int64_t done = -skip; done < frames;) {
             const int64_t n = done < 0 ? std::min<int64_t>(1024, -done) : std::min<int64_t>(1024, frames - done);
@@ -409,6 +480,7 @@ struct Host : juce::AudioIODeviceCallback {
     }
 
     std::string open_device(Reader& in) {
+        if (!pool) pool = std::make_unique<Pool>(helper_count(4), false, prefer_this_thread);
         const auto driver = juce::String::fromUTF8(in.text().c_str()), name = juce::String::fromUTF8(in.text().c_str());
         const auto input = juce::String::fromUTF8(in.text().c_str());
         const double rate = in.real();
@@ -419,12 +491,14 @@ struct Host : juce::AudioIODeviceCallback {
             problem.clear();
         }
         auto* current = devices.getCurrentAudioDevice();
+        const double open_rate = device_rate.exchange(0);
         stop_silent();
         if (driver == "Silent" || driver == "Manual") {
             devices.removeAudioCallback(this);
             devices.closeAudioDevice();
             const int block = size ? size : 256;
-            if (driver == "Silent") silence = true, silent = std::thread([this, rate, block] { run_silently(rate, block); });
+            device_lost = rate_changed = false;
+            if (driver == "Silent") device_rate = rate, silence = true, silent = std::thread([this, rate, block] { run_silently(rate, block); });
             auto* answer = new juce::DynamicObject;
             const juce::var described(answer);
             answer->setProperty("driver", driver), answer->setProperty("name", driver), answer->setProperty("rate", rate);
@@ -434,7 +508,7 @@ struct Host : juce::AudioIODeviceCallback {
         const bool same = current && current->isOpen() && (driver.isEmpty() || current->getTypeName() == driver) &&
             (name.isEmpty() || current->getName() == name) && current->getCurrentSampleRate() == rate &&
             (size == 0 || current->getCurrentBufferSizeSamples() == size) && first == first_output &&
-            devices.getAudioDeviceSetup().inputDeviceName == input;
+            devices.getAudioDeviceSetup().inputDeviceName == input && open_rate > 0 && !device_lost;
         if (rate == 0) {
             devices.removeAudioCallback(this);
             devices.closeAudioDevice();
@@ -461,6 +535,10 @@ struct Host : juce::AudioIODeviceCallback {
             first_output = first;
             devices.addAudioCallback(this);
         }
+        if (rate != 0) {
+            device_lost = rate_changed = false;
+            if (auto* device = devices.getCurrentAudioDevice()) device_rate = device->getCurrentSampleRate();
+        }
         auto* result = new juce::DynamicObject;
         const juce::var value(result);
         if (auto* device = devices.getCurrentAudioDevice()) {
@@ -485,7 +563,8 @@ struct Host : juce::AudioIODeviceCallback {
         for (auto* d : found) {
             auto* entry = new juce::DynamicObject;
             entry->setProperty("name", d->name), entry->setProperty("maker", d->manufacturerName);
-            entry->setProperty("instrument", d->isInstrument), entry->setProperty("uid", d->createIdentifierString());
+            entry->setProperty("instrument", d->isInstrument), entry->setProperty("uid", juce::String::toHexString(d->uniqueId));
+            entry->setProperty("category", d->category), entry->setProperty("version", d->version);
             list.add(juce::var(entry));
         }
         return juce::JSON::toString(juce::var(list), true).toStdString();
@@ -493,12 +572,13 @@ struct Host : juce::AudioIODeviceCallback {
 
     std::string load_plugin(Reader& in) {
         const auto id = in.id();
+        const Inside mark(id);
         const auto path = juce::String::fromUTF8(in.text().c_str()), uid = juce::String::fromUTF8(in.text().c_str());
         const double rate = in.real();
         juce::OwnedArray<juce::PluginDescription> found;
         vst3.findAllTypesForFile(found, path);
         juce::PluginDescription* wanted = nullptr;
-        for (auto* d : found) if (!wanted || d->createIdentifierString() == uid) wanted = d;
+        for (auto* d : found) if (!wanted || juce::String::toHexString(d->uniqueId) == uid) wanted = d;
         if (!wanted) throw std::runtime_error("No VST3 plug-in in " + path.toStdString());
         juce::String error;
         std::shared_ptr<juce::AudioPluginInstance> plugin = vst3.createInstanceFromDescription(*wanted, rate, kQuantum, error);
@@ -572,6 +652,7 @@ struct Host : juce::AudioIODeviceCallback {
 
     // Runs in place of a driver, so that the engine also works on machines without a sound card.
     void run_silently(double rate, int size) {
+        prefer_this_thread();
         std::vector<float> left(static_cast<size_t>(size)), right(static_cast<size_t>(size));
         float* outputs[] = {left.data(), right.data()};
         auto due = std::chrono::steady_clock::now();
@@ -613,10 +694,28 @@ struct Host : juce::AudioIODeviceCallback {
     }
 
     void report() {
+        uint64_t seen = 0;
+        int still = 0;
         for (int tick = 0; running; ++tick) {
             std::this_thread::sleep_for(std::chrono::milliseconds(16));
             report_now(tick % 6 == 0);
+            const uint64_t now = turns.load(std::memory_order_relaxed);
+            still = now == seen && device_rate > 0 ? still + 1 : 0;  // ticks, because a sleeping computer is no fault
+            seen = now;
+            if (still >= 180 || (rate_changed && device_rate > 0)) still = 0, report_loss();
         }
+    }
+
+    void report_loss() {
+        device_lost = true;
+        device_rate = 0;
+        Writer out;
+        {
+            const std::scoped_lock guard(state);
+            out.text(rate_changed ? "The sample rate of the audio device was changed." :
+                     problem.empty() ? "The audio device stopped responding." : "The audio device stopped: " + problem);
+        }
+        send(0, 3, out.data);
     }
 
     void report_now(bool ahead) {
@@ -648,6 +747,11 @@ int main(int argc, char** argv) {
         std::cerr << "This program is started by Tapemouth." << std::endl;
         return 2;
     }
+#if JUCE_WINDOWS
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);  // a crash is reported by the application
+#endif
+    juce::SystemStats::setApplicationCrashHandler(report_crash);
+    std::set_terminate([] { report_crash(nullptr); std::_Exit(3); });
     std::string token;
     std::getline(std::cin, token);
     juce::ScopedJuceInitialiser_GUI gui;

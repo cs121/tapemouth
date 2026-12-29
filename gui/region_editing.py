@@ -93,7 +93,7 @@ def isolated(model, track, update, tail):
     """
     own = track.model_copy(update=update, deep=True)
     source = Arrangement(bpm=model.bpm, bpm_ramp=model.bpm_ramp, tempos=model.tempos, tracks=[own])
-    if not any(effect.sidechain for effect in own.effects):
+    if not any(effect.sidechain for effect in own.every_effect):
         return source, MAX_ARRANGEMENT_SECONDS
     limit = source.duration + tail + (2 if track.kind == "instrument" else 0)
     source.tracks += [other.model_copy(deep=True) for other in model.tracks if other is not track]
@@ -279,7 +279,7 @@ class RegionEditing:
         if not in_place and not self.track_room():
             return
         # Side chains and automation curves need every region at its own position, so nothing is moved to the start then.
-        keyed = not in_place and any(effect.sidechain or effect.parameter_automation for effect in track.effects)
+        keyed = not in_place and any(effect.sidechain or effect.parameter_automation for effect in track.every_effect)
         first = min(clip.beat for clip in chosen)
         start = 0 if keyed or self.model.tempos else first
         shifted = [clip.model_copy(update={"beat": clip.beat - start, "mute": False}) for clip in chosen]
@@ -289,7 +289,7 @@ class RegionEditing:
             update["effects"] = []
             update["plugins"] = []
         samples = self.window.workstation.samples
-        settings = ExportSettings(bit_depth=32, tail_seconds=0 if in_place else 1 if track.effects or track.plugins else 0)
+        settings = ExportSettings(bit_depth=32, tail_seconds=0 if in_place else 1 if track.every_effect or track.plugins else 0)
         source, seconds = isolated(self.model, track, update, settings.tail_seconds)
 
         def render():

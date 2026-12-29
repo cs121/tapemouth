@@ -21,7 +21,7 @@ TIMEOUT = 60
 (CREATE, CLOSE, EVENTS, RESPONSE, DROP, GRAPH, COMMAND, RENDER, PLAY, HALT, DEVICES, DEVICE, SOUND, PLUGIN_SCAN,
  PLUGIN_LOAD, PLUGIN_STATE, PLUGIN_EDITOR, PLUGIN_DROP, LATENCY, PLUGIN_PARAMETERS, FEED, FEED_STOP,
  INPUT, DESCRIBE, PANEL, LISTEN, ADVANCE) = range(1, 28)
-LEVELS = 148
+LEVELS = 276
 READING = np.dtype([("version", "<u8"), ("calls", "<u8"), ("underruns", "<u8"), ("position", "<i8"), ("preroll", "<i8"),
                     ("first", "<i8"), ("last", "<i8"), ("processed", "<i8"), ("loop", "<i4"), ("finished", "<i4"),
                     ("playing", "<i4"), ("load", "<f4"), ("levels", "<f4", LEVELS)])
@@ -36,6 +36,16 @@ def binary():
         return ROOT / "native" / NAME
     folder = ROOT / "build" / "engine" / "aether-engine_artefacts"
     return next((path for path in (folder / "Release" / NAME, folder / NAME) if path.is_file()), folder / "Release" / NAME)
+
+
+def environment():
+    """On Linux a package puts its own libraries first. Plug-ins need the ones of the system."""
+    values = dict(os.environ)
+    if getattr(sys, "frozen", False) and sys.platform.startswith("linux"):
+        values.pop("LD_LIBRARY_PATH", None)
+        if original := values.pop("LD_LIBRARY_PATH_ORIG", None):
+            values["LD_LIBRARY_PATH"] = original
+    return values
 
 
 def available():
@@ -82,7 +92,8 @@ class Message:
 
 
 class EngineProcess:
-    def __init__(self):
+    def __init__(self, quiet=False):
+        self.quiet = quiet  # a crash of this process is nothing the user has to hear about
         self.lock = Lock()
         self.numbers, self.instances = count(1), count(1)
         self.answers = {}
@@ -92,6 +103,9 @@ class EngineProcess:
         self.on_failure = None
         self.on_input = None  # called with (InputBlock) on the thread of this connection
         self.device = None  # what the open device reported
+        self.opened = None  # the settings it was opened with, None once it has to be opened again
+        self.last_words = b""  # what the engine wrote when it crashed
+        self.loss = None  # why the device stopped, until the application has reacted
         path = binary()
         if not path.is_file():
             raise EngineError("The audio engine is missing. Run python native/build.py.")
@@ -99,10 +113,12 @@ class EngineProcess:
         with socket.create_server(("127.0.0.1", 0)) as server:
             server.settimeout(20)
             self.process = subprocess.Popen(
-                [str(path), str(server.getsockname()[1])], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                [str(path), str(server.getsockname()[1])], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, env=environment(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             self.process.stdin.write(f"{token}\n".encode())
             self.process.stdin.close()
+            self.output = Thread(target=self.read_output, name="AetherForge engine output", daemon=True)
+            self.output.start()
             try:
                 self.socket, _ = server.accept()
             except TimeoutError as exc:
@@ -130,6 +146,12 @@ class EngineProcess:
             got += read
         return bytes(data)
 
+    def read_output(self):
+        """Plug-ins may write here as well, so the pipe is always emptied."""
+        for line in self.process.stdout:
+            if line.startswith(b"crash "):
+                self.last_words = line
+
     def listen(self):
         try:
             while True:
@@ -143,6 +165,8 @@ class EngineProcess:
                 elif status == 2:
                     if self.on_input is not None:
                         self.on_input(InputBlock(payload))
+                elif status == 3:
+                    self.opened, self.loss = None, Unpacked(payload).text()
                 elif status:
                     self.failure = Unpacked(payload).text()
                 else:
@@ -152,6 +176,9 @@ class EngineProcess:
             pass
         crashed = not self.closed
         self.closed = True
+        if crashed and not self.quiet:
+            self.output.join(2)
+            report_crash(self.last_words)
         for entry in list(self.answers.values()):
             entry[0].set()
         if crashed and self.on_failure:
@@ -185,7 +212,7 @@ class EngineProcess:
 
     def open_device(self, driver="", name="", rate=48000, buffer=0, first=0, source=""):
         """Open an output, and the input `source` of the same driver with it."""
-        self.device = None
+        self.device = self.opened = None  # a loss stays until the application has seen it
         self.device = json.loads(self.ask(
             DEVICE, Message().text(driver).text(name).text(source).real(rate).whole(buffer, first)).text())
         return self.device
@@ -202,6 +229,11 @@ class EngineProcess:
 
     def close_device(self):
         self.open_device(rate=0)
+
+    def kill(self):
+        self.closed = True
+        self.process.kill()
+        self.process.wait(5)
 
     def close(self):
         if self.closed:
@@ -247,6 +279,32 @@ class Unpacked:
 
 _shared = None
 _guard = Lock()
+
+
+_crash = None
+
+
+def report_crash(words):
+    """Remember the number of the plug-in (0 if unknown) and the file in which the engine crashed."""
+    global _crash
+    parts = words.decode(errors="replace").strip().split(" ", 2)
+    _crash = (int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0), parts[2] if len(parts) > 2 else ""
+
+
+def last_crash():
+    """The crash since the last call, or None."""
+    global _crash
+    crash, _crash = _crash, None
+    return crash
+
+
+def device_loss():
+    """Why the audio device stopped since the last call, or None. Never starts the engine."""
+    process = _shared
+    if process is None or process.loss is None:
+        return None
+    loss, process.loss = process.loss, None
+    return loss
 
 
 def shared():

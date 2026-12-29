@@ -8,16 +8,18 @@ import pytest
 import soundfile as sf
 from PySide6.QtWidgets import QDialog
 
+from audio.engine_session import render_mix
 from audio.patches import Patch
 from audio.samples.sample_loader import SampleLibrary
 from audio.sfz import read_sfz
 from gui import drum_designer
+from gui.arrangement_mixer import channel_level
 from gui.drum_designer import DrumDesigner, layers_from
 from models.arrangement import Arrangement, AudioTrack, MidiClip
 from models.drum_kit import DrumHit, DrumKit, DrumLayer, DrumPiece
-from models.instrument import Instrument
+from models.instrument import Instrument, drum_group
 from models.layer import NoiseLayer
-from models.preset import SoundSpecification
+from models.preset import ExportSettings, SoundSpecification
 from models.project import Project
 from services.project_pack import sample_keys
 from services.sound_library import PACKS, SoundLibrary, download, inside_pack
@@ -236,3 +238,70 @@ def test_parallel_downloads_share_new_folders(tmp_path, monkeypatch):
 def test_downloads_stay_in_their_folder(name, tmp_path):
     with pytest.raises(ValueError, match="invalid path"):
         inside_pack(tmp_path, name)
+
+
+def test_each_drum_has_its_own_channel(desk):
+    view = desk.view
+    kit = Instrument(kind="drums", patch="Kit")
+    beat = [note(36, 0), note(42, 0), note(38, 1), note(49, 1)]
+    view.set_model(Arrangement(tracks=[
+        AudioTrack(name="Kit", kind="instrument", instrument=kit, clips=[MidiClip(name="Beat", beats=4, notes=beat)]),
+        AudioTrack(name="Other", kind="instrument", instrument=kit, clips=[MidiClip(name="Beat", beats=4, notes=[note(36, 0)])])]))
+    view.select(0, 0)
+    track, samples = view.model.tracks[0], desk.window.workstation.samples
+    render = lambda row=0: np.array(render_mix(view.model, samples, ExportSettings(), row))
+    whole = render()
+
+    view.toggle_drum_strips(0)
+    mixer = view.mixer
+    assert [group for _, group in mixer.drums] == ["Kick", "Snare", "Hi-Hat", "Toms", "Cymbals", "Percussion"]
+    order = [mixer.strips.itemAt(i).widget() for i in range(mixer.strips.count() - 1)]
+    assert order[:8] == [mixer.tracks[0], *mixer.drums.values(), mixer.tracks[1]]
+    np.testing.assert_allclose(render(), whole, atol=1e-6)  # only the mixer changes, not the sound
+
+    mixer.drums[0, "Kick"].mute.click()
+    alone = Arrangement(tracks=[track.model_copy(update={"drum_mix": {}, "clips": [
+        track.clips[0].model_copy(update={"notes": [n for n in beat if n.pitch != 36]})]})])
+    without = np.array(render_mix(alone, samples, ExportSettings(), 0))
+    np.testing.assert_allclose(render()[:len(without)], without, atol=1e-6)
+    mixer.drums[0, "Kick"].mute.click()
+
+    view.set_channel_value(("drum", (0, "Snare")), "gain_db", -6, None)
+    view.insert_effect(("drum", (0, "Snare")), 0, "limiter", show=False)  # its look-ahead must not shift the other drums
+    np.testing.assert_allclose(render()[:12000], whole[:12000], atol=1e-6)
+    assert np.abs(render() - whole).max() > 0.01
+
+    mixer.drums[0, "Snare"].solo.click()
+    assert not np.abs(render()[:12000]).any()
+    view.play()
+    desk.wait()
+    assert not np.abs(desk.pull(0.3)).any()  # a solo also silences the other tracks
+    desk.pull(0.3)
+    assert max(channel_level(view.playback, ("drum", (0, "Snare")))) > 0 == max(channel_level(view.playback, ("drum", (0, "Kick"))))
+    desk.window.stop()
+    view.show_live_instrument()
+    view.live.open()
+    desk.pull(1)  # the last stroke fades out
+    view.live.play_note(36)  # the kick is silent, because the snare is on solo
+    view.live.executor.submit(lambda: None).result()
+    assert not np.abs(desk.pull(0.2)).any()
+    view.live.play_note(38)
+    view.live.executor.submit(lambda: None).result()
+    assert np.abs(desk.pull(0.2)).max() > 0.01
+
+    view.clear_switches("solo")
+    view.toggle_drum_strips(0)
+    assert not mixer.drums and track.drum_mix  # hidden, but the snare keeps its settings
+    desk.window.undo()
+    desk.window.undo()
+    assert view.model.tracks[0].drum_mix["Snare"].solo
+
+
+def test_untouched_drum_channels_vanish(desk):
+    view = desk.view
+    view.set_model(Arrangement(tracks=[AudioTrack(name="Kit", kind="instrument", instrument=Instrument(kind="drums"))]))
+    view.toggle_drum_strips(0)
+    assert len(view.model.tracks[0].drum_mix) == 6
+    view.toggle_drum_strips(0)
+    assert not view.model.tracks[0].drum_mix
+    assert drum_group(38) == "Snare" and drum_group(60, "Ride Bell") == "Cymbals" and drum_group(60) == "Percussion"

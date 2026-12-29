@@ -19,7 +19,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageB
 from audio.engine_process import EngineProcess
 from audio.engine_session import render_arrangement, render_mix
 from audio.midi_fx import apply_midi_fx
-from audio.midi import MIDI_DATA, MidiInput
+from audio.midi import MidiInput
 from audio.midi_file import read_midi, write_midi
 from audio.patches import PATCHES
 from gui.icons import DRAWINGS, application_icon, pixmap
@@ -806,7 +806,7 @@ def test_sustain_pedal_holds_notes():
     device.enqueue = lambda key, note, velocity: played.append((note, velocity))
 
     def send(status, first, second):
-        device.process(None, MIDI_DATA, 0, status | first << 8 | second << 16, 0)
+        device.receive(status | first << 8 | second << 16)
 
     send(0x90, 60, 100)
     send(0xB0, 64, 127)
@@ -867,7 +867,7 @@ def test_wheels_are_recorded_and_exchanged(desk):
     device.enqueue, device.control = view.play_note, view.play_control
 
     def send(status, first, second):
-        device.process(None, MIDI_DATA, 0, status | first << 8 | second << 16, 0)
+        device.receive(status | first << 8 | second << 16)
 
     view.set_model(Arrangement(bpm=120, count_in=0, tracks=[instrument_track()]))
     desk.window.checkpoint()
@@ -1071,3 +1071,33 @@ def test_covered_piano_roll_gets_no_editing_keys(desk, monkeypatch):
     desk.window.commands["cut"].trigger()
     desk.window.commands["delete"].trigger()
     assert [note.pitch for note in view.model.tracks[0].clips[0].notes] == [60]
+
+
+def test_windows_keep_separate_backups(desk, tmp_path, monkeypatch):
+    buttons, asked, answers = QMessageBox.StandardButton, [], []
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: (asked.append(args[2]), answers.pop(0))[1])
+    first = desk.window
+    first.enable_session()
+    desk.view.add_track()
+    first.autosave()
+
+    second = Desk(tmp_path, monkeypatch)
+    second.window.enable_session()
+    assert not asked and first.autosave_path.exists()  # its window is still open
+    second.window.close()
+    assert first.autosave_path.exists()
+
+    first.autosave_lock.unlock()  # as if the program had crashed
+    third = Desk(tmp_path, monkeypatch)
+    answers.append(buttons.Yes)
+    third.window.enable_session()
+    assert "Restore the automatic backup" in asked[0] and len(third.view.model.tracks) == 1 and third.window.dirty
+    assert third.window.autosave_path.exists() and not first.autosave_path.exists()  # it survives a second crash
+    third.window.autosave_lock.unlock()
+    fourth = Desk(tmp_path, monkeypatch)
+    answers += [buttons.No]
+    fourth.window.enable_session()
+    assert not fourth.view.model.tracks and not third.window.autosave_path.exists()
+    answers += [buttons.Discard] * 3
+    for window in (fourth.window, third.window, first):
+        window.close()

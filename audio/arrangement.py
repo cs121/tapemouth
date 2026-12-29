@@ -31,10 +31,11 @@ def automation_frames(clock, rate, points, field):
 
 def mix_controls(arrangement, rate, track_index=None):
     clock = arrangement.clock
-    solo = any(track.solo and not track.mute for track in arrangement.tracks)
+    solos = [track.solo or any(channel.solo for channel in track.drum_channels.values()) for track in arrangement.tracks]
+    solo = any(on and not track.mute for on, track in zip(solos, arrangement.tracks))
     controls = []
     for index, track in enumerate(arrangement.tracks):
-        audible = (not track.mute and (not solo or track.solo)) if track_index is None else track_index == index
+        audible = (not track.mute and (not solo or solos[index])) if track_index is None else track_index == index
         volume = track.volume if track.automation else ()
         pan_points = track.pan_points if track.automation else ()
         pan = (1, 1) if pan_points else pan_gains(track.pan, 2)
@@ -47,6 +48,13 @@ def mix_controls(arrangement, rate, track_index=None):
                                       *automation_frames(clock, rate, pan_points, "pan")))
     master = 10 ** (arrangement.master_db / 20) if track_index is None else 1.0
     return tuple(controls), master
+
+
+def drum_gains(channels):
+    """{group: (left, right)} of the drum channels of a track. A solo silences the other drums."""
+    solo = any(channel.solo and not channel.mute for channel in channels.values())
+    return {group: tuple(float(value * 10 ** (channel.gain_db / 20)) for value in pan_gains(channel.pan, 2))
+            if not channel.mute and (not solo or channel.solo) else (0.0, 0.0) for group, channel in channels.items()}
 
 
 def clip_frames(clip, clock, rate):
@@ -97,7 +105,7 @@ def process_region(data, clip, first, last, rate, samples, cancelled=None):
 def side_chain_sources(arrangement):
     """Return {row: rows whose audio drives a plug-in on that track}."""
     rows = {track.uid: row for row, track in enumerate(arrangement.tracks) if track.uid}
-    return {row: {rows[effect.sidechain] for effect in track.effects
+    return {row: {rows[effect.sidechain] for effect in track.every_effect
                   if effect.enabled and effect.kind in SIDECHAIN_KINDS and effect.sidechain in rows} - {row}
             for row, track in enumerate(arrangement.tracks)}
 

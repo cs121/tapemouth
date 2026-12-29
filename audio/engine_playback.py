@@ -10,7 +10,7 @@ from audio.engine_plugins import PluginRack
 from audio.engine_process import PLAY, Message
 from audio.engine_session import EngineSession
 
-FIRST_BUS = 65  # native/engine.h: tracks from 0, buses from here, and the output right after the last track
+FIRST_BUS = 129  # native/engine.h: tracks from 0, buses from here, and the output right after the last track
 
 
 def track_strip(track, row):
@@ -61,6 +61,8 @@ class ProjectSound:
                 return False
             self.session.update(self.compiler.compile(model, self.settings, keep=True))
             return True
+        except ValueError:  # such as a blocked plug-in: the complete update reports it
+            return False
         finally:
             self.lock.release()
 
@@ -135,6 +137,10 @@ class EnginePlayback:
         """Peaks of every track and, in the last row, of the stereo output."""
         reading, count = self.session.reading(), len(self.prepared.tracks) + 1
         return np.zeros((count, 2), np.float32) if reading is None else reading["levels"][:2 * count].reshape(-1, 2)
+
+    def drum_level(self, row, group):
+        place = self.prepared.drums.get((row, group))
+        return (0, 0) if place is None else tuple(self.levels[place])
 
     def bus_level(self, name):
         reading, row = self.session.reading(), self.prepared.names.get(name)

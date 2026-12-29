@@ -1,16 +1,20 @@
 """Project files: current path, unsaved changes, recent projects and automatic backups."""
 
+from contextlib import suppress
+from datetime import datetime
 import json
 from pathlib import Path
+from uuid import uuid4
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QLockFile, QTimer
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from app.config import APP_NAME, VERSION
-from models.arrangement import Arrangement
+from audio.recording import interrupted_takes
+from models.arrangement import MAX_TRACKS, Arrangement, AudioTrack
 from services.project_manager import load_project, save_project
 from services.project_pack import read_pack, write_pack
-from services.storage import atomic_write
+from services.storage import atomic_write, replace_file
 
 AUTOSAVE_SECONDS = 60
 RECENT_PROJECTS = 10
@@ -25,7 +29,9 @@ class ProjectSession:
         self.saved = None
         self.backed_up = None
         self.session_enabled = False
-        self.autosave_path = self.workstation.root / "autosave.afproj"
+        # Every window has its own backup. The lock tells whether the program that wrote it is still running.
+        self.autosave_path = self.workstation.root / f"autosave-{uuid4().hex[:12]}.afproj"
+        self.autosave_lock = self.lock_of(self.autosave_path)
         self.recent_path = self.workstation.root / "recent-projects.json"
 
     def enable_session(self):
@@ -34,13 +40,88 @@ class ProjectSession:
         self.autosave_clock = QTimer(self)
         self.autosave_clock.timeout.connect(self.autosave)
         self.autosave_clock.start(AUTOSAVE_SECONDS * 1000)
-        if self.autosave_path.exists():
-            answer = QMessageBox.question(self, APP_NAME,
-                                          "The last session ended without saving. Restore the automatic backup?")
-            if answer == QMessageBox.StandardButton.Yes:
-                self.load(self.autosave_path, backup=True)
-            else:
-                self.remove_autosave()
+        self.autosave_lock.tryLock(0)
+        self.offer_backup()
+        self.recover_recordings()
+
+    @staticmethod
+    def lock_of(path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lock = QLockFile(str(path.with_suffix(".lock")))
+        lock.setStaleLockTime(0)  # only the end of its program makes a lock invalid, not its age
+        return lock
+
+    def offer_backup(self):
+        """Offer what crashed sessions left behind, newest first, until one is restored."""
+        found = {}
+        for path in self.workstation.root.glob("autosave*.afproj"):
+            with suppress(OSError):  # another window may remove its backup right now
+                found[path] = path.stat().st_mtime
+        for path in sorted(found, key=found.get, reverse=True):
+            lock = self.lock_of(path)
+            if not lock.tryLock(0):
+                continue  # its window is still open
+            try:
+                if not path.exists():
+                    continue
+                saved = datetime.fromtimestamp(found[path])
+                answer = QMessageBox.question(self, APP_NAME, (
+                    "The last session ended without saving. Restore the automatic backup from "
+                    f"{saved:%Y-%m-%d %H:%M}?"))
+                if answer == QMessageBox.StandardButton.Yes:
+                    replace_file(path, self.autosave_path)
+                    self.load(self.autosave_path, backup=True)
+                    return
+                path.unlink(missing_ok=True)
+            except OSError as exc:
+                self.statusBar().showMessage(str(exc))
+            finally:
+                lock.unlock()
+
+    def recover_recordings(self):
+        """Offer takes that never reached the arrangement because the program or the device failed."""
+        takes = interrupted_takes(self.workstation.root / "recordings")[:MAX_TRACKS - len(self.arrangement.model.tracks)]
+        if not takes:
+            return
+        length = sum(seconds for _, seconds in takes)
+        box = QMessageBox(QMessageBox.Icon.Question, APP_NAME, (
+            f"{len(takes)} interrupted recording{'s' * (len(takes) > 1)} found ({length:.0f} s in total).\n"
+            "Add to the project on new tracks?"), parent=self)
+        add = box.addButton("Add", QMessageBox.ButtonRole.AcceptRole)
+        delete = box.addButton("Delete", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton("Later", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(add)
+        box.exec()
+        if box.clickedButton() is delete:
+            self.drop_takes(takes)
+        elif box.clickedButton() is add:
+            self.add_takes(takes)
+
+    def add_takes(self, takes):
+        view = self.arrangement
+
+        def load():
+            clips = []
+            for number, (path, _) in enumerate(takes, 1):
+                name = f"Recovered {number}"
+                clips.append(view.load_clip(self.workstation.samples.import_arrangement_file(path, name), name, 0))
+            return clips
+
+        def loaded(clips):
+            for clip, peaks in clips:
+                view.timeline.peaks[clip.source_key] = peaks
+            view.insert_tracks([AudioTrack(name=clip.name, clips=[clip]) for clip, _ in clips])
+            self.drop_takes(takes)
+            self.statusBar().showMessage("Added the interrupted recordings. Save the project to keep them.")
+
+        self.start("Adding interrupted recordings…", load, loaded)
+
+    def drop_takes(self, takes):
+        for path, _ in takes:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as exc:
+                self.statusBar().showMessage(str(exc))
 
     # ----------------------------------------------------------------- state
     def project(self):

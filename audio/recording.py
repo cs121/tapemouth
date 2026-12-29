@@ -1,15 +1,33 @@
 from collections import deque
 from contextlib import ExitStack
+import os
 from pathlib import Path
-from queue import Empty, Full, Queue
+from queue import Empty, SimpleQueue
 from tempfile import NamedTemporaryFile
 from threading import Event, RLock, Thread
+from time import time
 
 import numpy as np
 import soundfile as sf
 
 from audio.engine_process import INPUT, Message, shared
 from models.arrangement import MAX_ARRANGEMENT_SECONDS, MAX_SOURCE_FRAMES
+
+BUFFER_SECONDS = 10  # how long the disk may stall before a take ends
+
+
+def interrupted_takes(directory):
+    """Takes that a crash or an error left behind, oldest first, as (path, seconds)."""
+    takes = []
+    for path in directory.glob("take-*.wav"):
+        try:
+            os.rename(path, path)  # refused on Windows while another window of the program still records
+            info, changed = sf.info(path), path.stat().st_mtime
+        except (OSError, RuntimeError):
+            continue
+        if info.frames and (os.name == "nt" or time() - changed > 5):
+            takes.append((changed, path, info.duration))
+    return [(path, seconds) for _, path, seconds in sorted(takes)]
 
 
 class DiskTake:
@@ -32,7 +50,8 @@ class DiskTake:
         self.frames = 0
         self.problem = None
         self.failure = None
-        self.pending = Queue(maxsize=64)
+        self.written = 0
+        self.pending = SimpleQueue()
         self.done = Event()
         self.thread = Thread(target=self.write, name="AetherForge disk recording")
         self.thread.start()
@@ -41,11 +60,10 @@ class DiskTake:
         if self.problem or self.failure or self.frames >= self.limit:
             return
         length = min(len(block), self.limit - self.frames)
-        try:
-            self.pending.put_nowait(block[:length].copy())
-        except Full:
+        if self.frames + length - self.written > BUFFER_SECONDS * self.rate:
             self.problem = "The disk writer could not keep up. Saved the recorded prefix."
             return
+        self.pending.put(block[:length].copy())
         self.frames += length
         if overflow:
             self.problem = "The input device reported dropped samples. Saved the recorded take."
@@ -67,6 +85,7 @@ class DiskTake:
                     for output, width in zip(outputs, self.widths):
                         output.write(np.ascontiguousarray(block[:, first:first + width]))
                         first += width
+                    self.written += len(block)
         except (OSError, RuntimeError, ValueError) as exc:
             self.failure = str(exc)
 

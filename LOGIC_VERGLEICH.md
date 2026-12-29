@@ -63,8 +63,9 @@ Stand 29.12.2026. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 | Kanalzüge, Sends, Busse, Stereo-Ausgang | acht Busse und ein gemeinsamer Hall | ja |
 | Channel EQ, Compressor, Limiter, Noise Gate, Hall, Delay, Modulation | vorhanden, je Typ ein Modell | teilweise |
 | Gruppen | acht Gruppen für Volume, Mute und Solo, dazu VCA-Fader | ja |
+| Drumkit mit Kanalzug je Trommel | sechs Züge für Kick, Snare, Hi-Hat, Toms, Becken und Percussion, dazu der Zug des Kits | ja |
 | Side Chain | Compressor und Noise Gate, Quelle ist jede andere Spur | teilweise |
-| Audio Units und VST | VST3 je Spur als Instrument und Insert, eigenes Fenster, Zustand im Projekt, Latenzausgleich, getrennter Prozess; kein Plug-in-Manager | teilweise |
+| Audio Units und VST | VST3 je Spur als Instrument und Insert, eigenes Fenster, Zustand im Projekt, Latenzausgleich, getrennter Prozess, Plug-in-Manager mit Suche und Sperre | teilweise |
 | Level Meter, Loudness Meter, Correlation, Tuner | Spektrum, LUFS, True Peak, Korrelation, Stimmgerät | ja |
 | Smart Tempo | Tempo einer Region erkennen, Projekt oder Region anpassen; nur gleichmäßiges Tempo | teilweise |
 | Stem Splitter, Varispeed | – | nein |
@@ -89,7 +90,7 @@ Seit dem 29.12.2026 rechnet eine eigene Engine in Echtzeit. Messung auf einem In
 | Speicher | 2,1 GiB | 140 MB | 287 MB |
 | Last eines Prozessorkerns | – | 29 % | 76 % |
 
-Alle Spuren teilen sich noch einen Kern. Bei sehr großen Projekten mit vielen Plug-ins ist das die nächste Grenze.
+Seit Version 2.1 verteilen sich die Spuren auf bis zu fünf Kerne. Gemessen ohne Soundkarte bei 256 Samples Puffer: 24 Spuren brauchen im Mittel 24 % der verfügbaren Zeit (vorher 37–40 %), 64 Spuren 45 % (vorher 104–114 %, also zu langsam). Der Export von 20 Sekunden mit 64 Spuren dauert 10 statt 20 Sekunden. Eine einzelne Spur mit sehr vielen Plug-ins bleibt auf einem Kern.
 
 ## Nur mit echten Geräten prüfbar
 

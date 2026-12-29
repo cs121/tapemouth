@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from api.main import create_app
 from audio.generators.registry import GENERATORS
-from audio.midi import MIDI_DATA, MidiInput, decode_note
+from audio.midi import MidiInput, decode_note
 from audio.shimmer import shimmer_return
 from audio.synthesis.ambient_calls import render_call
 from audio.synthesis.vault_performance import VaultPlayer, prepare_calls
@@ -109,9 +109,9 @@ def test_midi_decoder_and_vault_api_sequence(tmp_path):
     midi.active = set()
     midi.sustained = {}
     midi.enqueue = lambda key, note, velocity: received.append((key, note, velocity))
-    midi.process(None, MIDI_DATA, 0, 0x643C92, 0)
-    midi.process(None, MIDI_DATA, 0, 0x604092, 0)
-    midi.process(None, MIDI_DATA, 0, 0x007BB2, 0)
+    midi.receive(0x643C92)
+    midi.receive(0x604092)
+    midi.receive(0x007BB2)
     assert [(note, velocity) for _, note, velocity in received[:2]] == [(60, 100), (64, 96)]
     assert {(note, velocity) for _, note, velocity in received[2:]} == {(60, 0), (64, 0)}
     notes = [VaultNote(note=note, start=0.05, duration=0.7).model_dump() for note in (48, 52, 55)]
