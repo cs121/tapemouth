@@ -1,0 +1,220 @@
+"""Recorded drum kits: layers, alternating strokes, chokes, SFZ import and the designer."""
+
+from copy import deepcopy
+
+import numpy as np
+import pytest
+import soundfile as sf
+from PySide6.QtWidgets import QDialog
+
+from audio.patches import Patch
+from audio.samples.sample_loader import SampleLibrary
+from audio.sfz import read_sfz
+from gui import drum_designer
+from gui.drum_designer import DrumDesigner, layers_from
+from models.arrangement import Arrangement, AudioTrack, MidiClip
+from models.drum_kit import DrumHit, DrumKit, DrumLayer, DrumPiece
+from models.instrument import Instrument
+from models.layer import NoiseLayer
+from models.preset import SoundSpecification
+from models.project import Project
+from services.project_pack import sample_keys
+from services.sound_library import SoundLibrary
+from sound import render_region
+from test_tracks_workspace import RATE, desk, instrument_track, note
+
+
+def tone(folder, name, level, seconds=0.5, rate=RATE):
+    file = folder / name
+    file.parent.mkdir(parents=True, exist_ok=True)
+    sf.write(file, np.full((round(seconds * rate), 2), level, dtype=np.float32), rate, subtype="FLOAT")
+    return file
+
+
+@pytest.fixture
+def samples(tmp_path):
+    return SampleLibrary(tmp_path / "samples")
+
+
+def play(kit, notes, samples, **update):
+    clip = MidiClip(name="Beat", beats=4, notes=notes)
+    return render_region(clip, Instrument(kind="drums", volume_db=0, drum_kit=kit, **update), 0.5, RATE, samples)[:, 0]
+
+
+def kit_of(samples, folder, **piece):
+    layers = [DrumLayer(high=high, track=0, hits=[
+        DrumHit(samples=[samples.import_file(tone(folder, f"{high}_{turn}.wav", level + turn / 100))])
+        for turn in range(2)]) for high, level in ((60, 0.1), (127, 0.4))]
+    return DrumKit(pieces=[DrumPiece(note=42, name="Closed", layers=layers, stops=[46], **piece),
+                           DrumPiece(note=46, name="Open", layers=layers, stops=[42])])
+
+
+def test_layers_alternate_and_hats_choke(samples, tmp_path):
+    kit = kit_of(samples, tmp_path)
+    beat = play(kit, [note(42, 0, 1, 30), note(42, 1, 1, 30), note(42, 2, 1, 120), note(42, 3, 1, 30)], samples)
+    # 0.5 s per beat and 0.5 s long strokes: each beat holds exactly one level.
+    assert [round(float(beat[round((b + 0.5) * 0.5 * RATE)]), 3) for b in range(4)] == [0.1, 0.11, 0.4, 0.11]
+    # The closed hat cuts the open one, the open one is not cut by silence.
+    cut = play(kit, [note(46, 0, 1, 120), note(42, 0.5, 1, 30)], samples)
+    assert cut[round(0.24 * RATE)] == pytest.approx(0.4, abs=1e-3)
+    assert cut[round(0.3 * RATE)] == pytest.approx(0.1, abs=1e-3)
+    assert not play(kit, [note(60, 0, 1, 120)], samples).any()  # keys without a drum stay silent
+
+
+def test_tuning_damping_level_and_mics(samples, tmp_path):
+    kit = kit_of(samples, tmp_path, tune=12, gain_db=-6)
+    high = play(kit, [note(42, 0, 1, 30)], samples)
+    assert high[round(0.1 * RATE)] == pytest.approx(0.05, abs=1e-3) and not high[round(0.3 * RATE):].any()
+    damped = play(kit_of(samples, tmp_path, damp=0.8), [note(42, 0, 1, 30)], samples)
+    assert damped[round(0.2 * RATE)] < 0.01 < damped[round(0.01 * RATE)]
+    close, room = (samples.import_file(tone(tmp_path, name, level)) for name, level in (("c.wav", 0.2), ("r.wav", 0.1)))
+    layer = DrumLayer(track=0, mics=[0, 1], gains=[1, 0.5], hits=[DrumHit(samples=[close, room])])
+    both = DrumKit(mics=[{"name": "Close"}, {"name": "Room"}], pieces=[DrumPiece(note=36, layers=[layer])])
+    assert play(both, [note(36, 0, 1, 100)], samples)[1000] == pytest.approx(0.25, abs=1e-3)
+    dry = both.model_copy(update={"mics": [both.mics[0], both.mics[1].model_copy(update={"gain_db": -60})]})
+    assert play(dry, [note(36, 0, 1, 100)], samples)[1000] == pytest.approx(0.2, abs=1e-3)
+    with pytest.raises(ValueError):
+        DrumKit(pieces=[DrumPiece(note=36, layers=[layer])])  # the second microphone is missing
+
+
+def test_kit_travels_with_the_project_and_is_shared_by_undo(samples, tmp_path):
+    kit = kit_of(samples, tmp_path)
+    track = AudioTrack(name="Drums", kind="instrument", instrument=Instrument(kind="drums", drum_kit=kit))
+    project = Project(sound=SoundSpecification(name="Kit", layers=[NoiseLayer()]), arrangement=Arrangement(tracks=[track]))
+    assert set(sample_keys(project)) == set(samples.list_ids())
+    assert deepcopy(track).instrument.drum_kit is kit
+    assert Project.model_validate_json(project.model_dump_json()).arrangement.tracks[0].instrument.drum_kit == kit
+
+
+def test_live_hats_choke(desk, tmp_path):
+    view = desk.view
+    kit = kit_of(desk.window.workstation.samples, tmp_path)
+    view.set_model(Arrangement(tracks=[AudioTrack(name="Drums", kind="instrument", instrument=Instrument(
+        kind="drums", drum_kit=kit, volume_db=0))]))
+    view.select(0, -1)
+    view.play_note("a", 46, 120)
+    np.testing.assert_allclose(desk.pull(0.1)[-1], 0.4, atol=1e-3)
+    view.play_note("s", 42, 30)
+    np.testing.assert_allclose(desk.pull(0.1)[-1], 0.1, atol=2e-2)  # the open hat is gone
+
+
+SFZ = """// Test kit
+#define $SNARE 38
+<control> set_cc101=127 set_cc102=0 set_cc103=63.5 set_cc4=100
+<global> loop_mode=one_shot amplitude_oncc101=100
+#include "maps/close.sfz"
+<global> loop_mode=one_shot amplitude_oncc103=100
+#include "maps/room.sfz"
+<global> amplitude_oncc102=100
+<region> key=38 sample=../Samples/off/muted.wav
+<global>
+<group> key=42 group=1 off_by=2 locc4=90
+<region> sample=../Samples/close/hat closed.wav
+<region> sample=../Samples/close/never.wav hicc4=95
+<group> key=46 group=2
+<region> sample=../Samples/close/hat open.wav
+<region> key=20 trigger=release sample=../Samples/close/release.wav
+"""
+
+
+def write_kit(folder):
+    for mic, level in (("close", 0.4), ("room", 0.2)):
+        text = ["<group> key=$SNARE"]
+        for layer, (low, high) in enumerate(((1, 63), (64, 127)), 1):
+            for turn in (1, 2):
+                name = f"snare vl{layer}_rr{turn}.wav"
+                tone(folder / "Samples" / mic, name, level * layer / 2 + turn / 100)
+                text.append(f"<region> sample=..\\Samples\\{mic}\\{name} lovel={low} hivel={high} "
+                            f"seq_length=2 seq_position={turn} amp_velcurve_{high}=1")
+        (folder / "Programs/maps").mkdir(parents=True, exist_ok=True)
+        (folder / f"Programs/maps/{mic}.sfz").write_text("\n".join(text))
+    for name in ("hat closed", "hat open"):
+        tone(folder / "Samples/close", f"{name}.wav", 0.3 if "open" in name else 0.1)
+    file = folder / "Programs/kit.sfz"
+    file.write_text(SFZ)
+    return file
+
+
+def test_sfz_import(samples, tmp_path):
+    file = write_kit(tmp_path / "kit")
+    kit = read_sfz(file, samples)
+    assert [piece.note for piece in kit.pieces] == [38, 42, 46] and [mic.name for mic in kit.mics] == ["close", "room"]
+    snare, closed, opened = kit.pieces
+    assert [(layer.high, layer.full, len(layer.hits)) for layer in snare.layers] == [(63, 63, 2), (127, 127, 2)]
+    assert snare.layers[0].gains == pytest.approx([1, 0.5]) and closed.stops == [46] and opened.stops == []
+    beat = play(kit, [note(38, 0, 1, 127), note(38, 1, 1, 127)], samples)
+    assert beat[1000] == pytest.approx(0.41 + 0.21 / 2, abs=1e-3)
+    assert beat[round(0.5 * RATE) + 1000] == pytest.approx(0.42 + 0.22 / 2, abs=1e-3)
+    (tmp_path / "kit/Samples/close/hat open.wav").unlink()
+    with pytest.raises(ValueError, match="missing"):
+        read_sfz(file, samples)
+    for path in (r"\\server\share\a.wav", "C:/a.wav", "/a.wav"):
+        file.write_text(f"<region> key=36 sample={path}")
+        with pytest.raises(ValueError, match="outside"):
+            read_sfz(file, samples)
+
+
+def test_numbered_files_become_layers(samples, tmp_path):
+    files = [tone(tmp_path, f"snare_v{layer}_r{turn}.wav", layer / 10 + turn / 100, 0.1)
+             for layer in (10, 2) for turn in (2, 1)]
+    layers = layers_from(files, samples)
+    assert [layer.high for layer in layers] == [64, 127] and [len(layer.hits) for layer in layers] == [2, 2]
+    assert samples.load(layers[0].hits[0].samples[0])[0][0, 0] == pytest.approx(0.21)
+
+
+def test_designer_records_and_edits_a_kit(desk, monkeypatch, tmp_path):
+    opened = []
+    monkeypatch.setattr(DrumDesigner, "exec", lambda self: opened.append(self) or QDialog.DialogCode.Accepted)
+    monkeypatch.setattr("audio.drum_kit.VARIANTS", 1)
+    view = desk.view
+    view.insert_tracks([instrument_track(instrument=Instrument(kind="drums", kit="studio", patch="Studio Kit"),
+                                         clips=[MidiClip(name="Beat", beats=4, notes=[note(38, 0, 1)])])])
+    assert view.smart.kit.isVisibleTo(view.smart)
+    drum_designer.edit_drum_kit(view, 0)
+    desk.wait(lambda: opened)
+    designer, track = opened[0], view.model.tracks[0]
+    assert track.instrument.recorded and len(designer.pads) == 23
+    synthetic, recorded = (Instrument(kind="drums", kit="studio", drum_kit=kit, volume_db=0)
+                           for kit in (None, track.instrument.drum_kit))
+    first, second = (render_region(MidiClip(name="M", beats=4, notes=[note(38, 0, 1, 127)]), instrument, 0.5, RATE,
+                                   desk.window.workstation.samples) for instrument in (synthetic, recorded))
+    assert np.abs(first[:RATE // 2] - second[:RATE // 2]).max() < 2e-3  # the loudest stroke is the synthetic drum
+    designer.strike(38, 100)
+    designer.knobs.edited.emit({"tune": 3.0})
+    assert track.instrument.drum_kit.piece(38).tune == 3
+    designer.replace_drum(38, [tone(tmp_path, "Mine.wav", 0.3)])
+    assert len(track.instrument.drum_kit.piece(38).layers) == 1 and "1 velocity layer," in designer.about.text()
+    designer.strike(39, 90)
+    designer.hats.click()
+    assert track.instrument.drum_kit.piece(39).stops == [42, 44, 46] and 39 in track.instrument.drum_kit.piece(46).stops
+    designer.save_patch()
+    assert "Studio Kit" in view.library.user_names()
+    designer.remove_drum()
+    assert track.instrument.drum_kit.piece(39) is None
+    desk.window.undo()
+    assert view.model.tracks[0].instrument.drum_kit.piece(39) is not None
+    assert view.piano.drum_names == {} or 38 in view.piano.drum_names
+
+
+def test_recorded_kits_in_the_library(desk, tmp_path, monkeypatch):
+    monkeypatch.setenv("AETHERFORGE_SOUNDS", str(tmp_path / "sounds"))
+    asked = []
+    monkeypatch.setattr("gui.library_panel.QMessageBox.question", lambda *args: asked.append(args[2]))
+    library, panel = SoundLibrary(), desk.view.library
+    kit = kit_of(library.samples, tmp_path).model_copy(update={"name": "Virtuosity Drums"})
+    patch = Patch(instrument=Instrument(kind="drums", patch="Virtuosity Drums", drum_kit=kit))
+    library.patches.mkdir(parents=True)
+    (library.patches / "Virtuosity Drums.json").write_text(patch.model_dump_json(), encoding="utf-8")
+    desk.view.add_instrument_track()
+    panel.instrument = None
+    panel.show_track(0, desk.view.track())
+    panel.categories.setCurrentRow(next(i for i in range(panel.categories.count())
+                                        if panel.categories.item(i).text() == "Drum Kit"))
+    names = [panel.entries.item(i).text() for i in range(panel.entries.count())]
+    assert names[0] == "Virtuosity Drums" and names[-1] == "Big Rusty Drums  ·  418 MB"
+    panel.choose(panel.entries.item(len(names) - 1))
+    assert "418 MB" in asked[0] and "CC0" in asked[0] and desk.window.worker is None  # nothing without a yes
+    panel.choose(panel.entries.item(0))
+    assert desk.view.track().instrument.drum_kit == kit
+    desk.view.play_note("a", 42, 120)
+    assert desk.pull(0.1)[-1, 0] > 0.1  # its recordings come from the shared folder

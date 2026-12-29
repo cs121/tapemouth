@@ -1,0 +1,377 @@
+{
+  "schema_version": 1,
+  "sound": {
+    "name": "Vault Resonance Demo",
+    "category": "Ambience",
+    "generator_type": "vault-resonance",
+    "duration": 24.0,
+    "layers": [
+      {
+        "name": "Stone pressure",
+        "gain_db": -18.0,
+        "pan": 0.0,
+        "offset": 0.0,
+        "pitch": 0.0,
+        "enabled": true,
+        "mute": false,
+        "solo": false,
+        "envelope": {
+          "attack": 4.0,
+          "decay": 2.5,
+          "sustain": 0.8,
+          "release": 4.0
+        },
+        "filter": {
+          "mode": "lowpass",
+          "cutoff": 420.0,
+          "resonance": 0.707,
+          "modulation_depth": 0.46499999999999997,
+          "modulation_rate": 0.11
+        },
+        "effects": [],
+        "modulation": {
+          "motion": "off",
+          "tremolo": 0.0,
+          "rate": 4.0
+        },
+        "kind": "additive",
+        "frequency": 36.70809598967594,
+        "partials": [
+          {
+            "harmonic": 1,
+            "amplitude": 1.0,
+            "phase": 0.0,
+            "detune": 0.0,
+            "decay_seconds": 0.0
+          },
+          {
+            "harmonic": 2,
+            "amplitude": 0.28,
+            "phase": 0.0,
+            "detune": 0.0,
+            "decay_seconds": 0.0
+          },
+          {
+            "harmonic": 3,
+            "amplitude": 0.16,
+            "phase": 0.0,
+            "detune": 4.0,
+            "decay_seconds": 0.0
+          },
+          {
+            "harmonic": 5,
+            "amplitude": 0.07,
+            "phase": 0.0,
+            "detune": -8.0,
+            "decay_seconds": 0.0
+          }
+        ]
+      },
+      {
+        "name": "Upper reflections",
+        "gain_db": -22.5,
+        "pan": 0.0,
+        "offset": 0.0,
+        "pitch": 0.0,
+        "enabled": true,
+        "mute": false,
+        "solo": false,
+        "envelope": {
+          "attack": 4.0,
+          "decay": 2.5,
+          "sustain": 0.8,
+          "release": 4.0
+        },
+        "filter": {
+          "mode": "off",
+          "cutoff": 4000.0,
+          "resonance": 0.707,
+          "modulation_depth": 0.0,
+          "modulation_rate": 3.0
+        },
+        "effects": [
+          {
+            "kind": "chorus",
+            "mix": 0.2976,
+            "amount": 0.62,
+            "rate": 0.18,
+            "frequency": 1800.0,
+            "time": 0.16,
+            "enabled": true,
+            "oversample": 1,
+            "ir_sample_id": "",
+            "room_part": "full"
+          },
+          {
+            "kind": "delay",
+            "mix": 0.17279999999999998,
+            "amount": 0.52,
+            "rate": 1.4,
+            "frequency": 1800.0,
+            "time": 0.6818181818181818,
+            "enabled": true,
+            "oversample": 1,
+            "ir_sample_id": "",
+            "room_part": "full"
+          },
+          {
+            "kind": "reverb",
+            "mix": 0.34559999999999996,
+            "amount": 0.76,
+            "rate": 1.4,
+            "frequency": 1800.0,
+            "time": 1.476,
+            "enabled": true,
+            "oversample": 1,
+            "ir_sample_id": "",
+            "room_part": "full"
+          }
+        ],
+        "modulation": {
+          "motion": "off",
+          "tremolo": 0.22319999999999998,
+          "rate": 0.19
+        },
+        "kind": "additive",
+        "frequency": 146.83238395870376,
+        "partials": [
+          {
+            "harmonic": 1,
+            "amplitude": 0.51,
+            "phase": 0.0,
+            "detune": 0.0,
+            "decay_seconds": 0.0
+          },
+          {
+            "harmonic": 1,
+            "amplitude": 0.38,
+            "phase": 0.0,
+            "detune": 18.259999999999998,
+            "decay_seconds": 0.0
+          },
+          {
+            "harmonic": 2,
+            "amplitude": 0.19,
+            "phase": 0.0,
+            "detune": -19.0,
+            "decay_seconds": 0.0
+          },
+          {
+            "harmonic": 3,
+            "amplitude": 0.1,
+            "phase": 0.0,
+            "detune": 11.0,
+            "decay_seconds": 0.0
+          }
+        ]
+      },
+      {
+        "name": "Mineral haze",
+        "gain_db": -19.36,
+        "pan": 0.0,
+        "offset": 0.0,
+        "pitch": 0.0,
+        "enabled": true,
+        "mute": false,
+        "solo": false,
+        "envelope": {
+          "attack": 4.0,
+          "decay": 2.5,
+          "sustain": 0.8,
+          "release": 4.0
+        },
+        "filter": {
+          "mode": "lowpass",
+          "cutoff": 800.0,
+          "resonance": 0.707,
+          "modulation_depth": 0.0,
+          "modulation_rate": 3.0
+        },
+        "effects": [
+          {
+            "kind": "reverb",
+            "mix": 0.34559999999999996,
+            "amount": 0.76,
+            "rate": 1.4,
+            "frequency": 1800.0,
+            "time": 1.476,
+            "enabled": true,
+            "oversample": 1,
+            "ir_sample_id": "",
+            "room_part": "full"
+          }
+        ],
+        "modulation": {
+          "motion": "off",
+          "tremolo": 0.0,
+          "rate": 4.0
+        },
+        "kind": "euclidean_drone",
+        "sample_id": "",
+        "sample_pool": [],
+        "generated_source": null,
+        "frequency": 73.41619197935188,
+        "start": 0.0,
+        "end": 1.0,
+        "reverse": false,
+        "crossfade": 1.0,
+        "grain_size": 0.5731999999999999,
+        "density": 19.240000000000002,
+        "position": 0.0,
+        "position_spread": 0.692,
+        "pitch_spread": 1.922,
+        "pan_spread": 0.645,
+        "grain_envelope": "hann",
+        "filter_depth": 3.321928,
+        "texture_depth": 0.72,
+        "bend_depth": 2.232,
+        "intervals": [
+          0.0,
+          -12.0,
+          7.0,
+          -5.0
+        ],
+        "rhythms": {
+          "filter": {
+            "steps": 8,
+            "hits": 4,
+            "rotation": 0
+          },
+          "texture": {
+            "steps": 7,
+            "hits": 2,
+            "rotation": 1
+          },
+          "bend": {
+            "steps": 4,
+            "hits": 2,
+            "rotation": 1
+          },
+          "transpose": {
+            "steps": 9,
+            "hits": 3,
+            "rotation": 1
+          }
+        }
+      },
+      {
+        "name": "Distant voices",
+        "gain_db": -16.0,
+        "pan": 0.0,
+        "offset": 0.0,
+        "pitch": -10.0,
+        "enabled": true,
+        "mute": false,
+        "solo": false,
+        "envelope": {
+          "attack": 0.0,
+          "decay": 0.0,
+          "sustain": 1.0,
+          "release": 0.0
+        },
+        "filter": {
+          "mode": "off",
+          "cutoff": 4000.0,
+          "resonance": 0.707,
+          "modulation_depth": 0.0,
+          "modulation_rate": 3.0
+        },
+        "effects": [],
+        "modulation": {
+          "motion": "off",
+          "tremolo": 0.0,
+          "rate": 4.0
+        },
+        "kind": "ambient_calls",
+        "sample_id": "",
+        "sample_pool": [],
+        "mode": "raw",
+        "events_per_minute": 25.2,
+        "event_length": 2.6,
+        "event_detune": 3.0,
+        "grain_size": 0.115,
+        "grain_density": 28.0,
+        "grain_spray": 0.33,
+        "lfo_rate": 0.18,
+        "filter_lfo": 0.8,
+        "grain_lfo": 0.0,
+        "pan_lfo": 0.5,
+        "frequency": 115.0,
+        "distance": 0.7
+      }
+    ],
+    "elevenlabs": {
+      "prompt": "A short dark fantasy magical impact, no music, no speech",
+      "model_id": "eleven_text_to_sound_v3",
+      "prompt_influence": 0.3,
+      "loop": false
+    },
+    "seed": 0,
+    "randomization": {
+      "locks": [],
+      "rules": []
+    },
+    "effects": [],
+    "modulation": {
+      "motion": "off",
+      "tremolo": 0.0,
+      "rate": 4.0
+    },
+    "event_motion": {
+      "kind": "off",
+      "peak": 0.42,
+      "edge_hz": 2200.0,
+      "edge_tone": 0.012
+    },
+    "vault_parameters": {
+      "duration": 24.0,
+      "note": 38,
+      "movement": 0.62,
+      "overtone": 0.5,
+      "texture": 0.72,
+      "activity": 0.35,
+      "distance": 0.7,
+      "call_length": 2.6,
+      "call_detune": 3.0,
+      "granular_calls": false,
+      "grain_size": 0.115,
+      "grain_density": 28.0,
+      "grain_spray": 0.33,
+      "space": 0.72,
+      "bpm": 66.0,
+      "attack": 0.38,
+      "hold": 0.22,
+      "decay": 1.55,
+      "sustain": 0.78,
+      "release": 1.6,
+      "call_probability": 0.65,
+      "call_min_gap": 0.65,
+      "shimmer": 0.25,
+      "call_lfo_rate": 0.18,
+      "call_filter_lfo": 0.8,
+      "call_grain_lfo": 0.0,
+      "call_pan_lfo": 0.5
+    },
+    "vault_notes": null
+  },
+  "export_settings": {
+    "sample_rate": 48000,
+    "bit_depth": 24,
+    "channels": 2,
+    "normalize": true,
+    "metadata": false,
+    "fade_in": 0.0,
+    "fade_out": 1.5,
+    "dither": false,
+    "lufs": false,
+    "lufs_target": -18.0,
+    "tail_seconds": 0.0,
+    "godot": false
+  },
+  "arrangement": {
+    "bpm": 120.0,
+    "snap": "beat",
+    "master_db": 0.0,
+    "tracks": []
+  }
+}

@@ -1,0 +1,181 @@
+"""Knob rows generated from the fields of a pydantic model, shared by plug-in windows and Smart Controls."""
+
+from typing import Literal, get_args, get_origin
+
+from PySide6.QtCore import QSignalBlocker, Qt, Signal
+from PySide6.QtWidgets import QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+
+from gui.chrome import clear
+from gui.controls import LabelledKnob
+from models.processing import RACK_MACROS
+
+
+def percent(value):
+    return f"{value * 100:.0f} %"
+
+
+def hertz(value):
+    return f"{value / 1000:.2f} kHz" if value >= 1000 else f"{value:.0f} Hz"
+
+
+def rate_text(value):
+    return f"{value:.2f} Hz"
+
+
+def seconds(value):
+    return f"{value * 1000:.0f} ms" if value < 1 else f"{value:.2f} s"
+
+
+def decibels(value):
+    return f"{value:+.1f} dB"
+
+
+def semitones(value):
+    return f"{value:+.2f} st" if value % 1 else f"{value:+.0f} st"
+
+
+def milliseconds(value):
+    return f"{value:.1f} ms" if value < 100 else f"{value:.0f} ms"
+
+
+def pan_text(value):
+    return "C" if abs(value) < 0.005 else f"{'L' if value < 0 else 'R'} {abs(value) * 64:.0f}"
+
+
+# field: (label, value text, response curve)
+FIELDS = {
+    "mix": ("Mix", percent, "linear"), "amount": ("Amount", percent, "linear"), "rate": ("Rate", rate_text, "log"),
+    "frequency": ("Frequency", hertz, "log"), "time": ("Time", seconds, "log"), "tone": ("Tone", percent, "linear"),
+    "motion": ("Motion", percent, "linear"), "threshold": ("Threshold", decibels, "linear"),
+    "ratio": ("Ratio", lambda value: f"{value:.1f} : 1", "log"), "knee": ("Knee", lambda value: f"{value:.1f} dB", "linear"),
+    "attack_ms": ("Attack", milliseconds, "log"), "release_ms": ("Release", milliseconds, "log"),
+    "makeup_db": ("Gain", decibels, "linear"), "pan": ("Balance", pan_text, "linear"),
+    "semitones": ("Pitch", semitones, "linear"), "phase_invert": ("Phase Invert", None, None),
+    "oversample": ("Oversampling", None, None), "room_part": ("Response", None, None),
+    # MIDI effects
+    "arp_rate": ("Rate", None, None), "arp_order": ("Order", None, None), "octaves": ("Octaves", str, "linear"),
+    "gate": ("Note Length", percent, "linear"), "chord": ("Chord", None, None), "shift": ("Transpose", semitones, "linear"),
+    "velocity_offset": ("Velocity", lambda value: f"{value:+d}", "linear"), "velocity_random": ("Random", str, "linear"),
+    "scale": ("Scale", None, None), "tonic": ("Key", None, None), "repeats": ("Repeats", str, "linear"),
+    "echo_velocity": ("Velocity Ramp", percent, "linear"), "echo_shift": ("Transpose", semitones, "linear"),
+    "pitch_random": ("Range", semitones, "linear"),
+    # instruments
+    "volume_db": ("Volume", decibels, "linear"), "osc1": ("Oscillator 1", None, None),
+    "osc2": ("Oscillator 2", None, None), "osc_mix": ("Osc Mix", percent, "linear"),
+    "osc2_pitch": ("Osc 2 Pitch", semitones, "linear"), "detune": ("Detune", lambda value: f"{value:.1f} ct", "linear"),
+    "voices": ("Voices", str, "linear"), "width": ("Width", percent, "linear"), "sub": ("Sub", percent, "linear"),
+    "noise": ("Noise", percent, "linear"), "fm": ("FM", lambda value: f"{value:.2f}", "linear"),
+    "fm_ratio": ("FM Ratio", lambda value: f"{value:.2f}", "log"), "fm_decay": ("FM Decay", seconds, "log"),
+    "cutoff": ("Cutoff", hertz, "log"), "resonance": ("Resonance", lambda value: f"{value:.2f}", "log"),
+    "env_amount": ("Env Depth", lambda value: f"{value:+.1f} oct", "linear"), "filter_decay": ("Env Decay", seconds, "log"),
+    "vibrato": ("Vibrato", percent, "linear"), "vibrato_rate": ("Vib Rate", rate_text, "log"),
+    "drive": ("Drive", percent, "linear"), "attack": ("Attack", seconds, "cubic"), "decay": ("Decay", seconds, "log"),
+    "sustain": ("Sustain", percent, "linear"), "release": ("Release", seconds, "log"),
+    "root": ("Root Key", None, "linear"), "one_shot": ("One Shot", None, None), "kit": ("Kit", None, None),
+    "gain_db": ("Gain", decibels, "linear"), "damp": ("Damping", percent, "linear"),
+    "tune": ("Tune", semitones, "linear"), "kit_decay": ("Decay", lambda value: f"{value * 100:.0f} %", "linear"),
+}
+BIPOLAR = {"makeup_db", "gain_db", "pan", "semitones", "osc2_pitch", "env_amount", "tune", "shift", "velocity_offset", "echo_shift"}
+
+
+def field_label(model, name):
+    kind = getattr(model, "kind", None)
+    if name in ("amount", "tone", "motion") and kind in RACK_MACROS:
+        return RACK_MACROS[kind][("amount", "tone", "motion").index(name)]
+    if kind == "material_resonator" and name in ("amount", "tone", "motion"):
+        return {"amount": "Material", "tone": "Damping", "motion": "Size"}[name]
+    if kind == "limiter":
+        return {"makeup_db": "Input Gain", "threshold": "Ceiling"}.get(name, FIELDS[name][0])
+    if kind in ("delay", "filtered_delay") and name == "amount":
+        return "Feedback"
+    return FIELDS[name][0]
+
+
+def limits(model, name):
+    low = high = None
+    for item in type(model).model_fields[name].metadata:
+        low = getattr(item, "ge", low)
+        high = getattr(item, "le", high)
+    return low, high
+
+
+class ModelKnobs(QFrame):
+    """One titled group of controls for some fields of a model. `edited` carries {field: value}."""
+
+    edited = Signal(object)
+    pressed = Signal()
+    released = Signal()
+
+    def __init__(self, title, model, fields, *, size=42, color=None, texts=None):
+        super().__init__()
+        self.setObjectName("KnobGroup")
+        self.setProperty("clear", True)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 6, 8, 6)
+        layout.setSpacing(4)
+        if title:
+            name = QLabel(title.upper())
+            name.setProperty("knobGroup", True)
+            name.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            layout.addWidget(name)
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        layout.addLayout(row)
+        layout.addStretch()
+        self.controls = {}
+        for field in fields:
+            _, text, curve = FIELDS[field]
+            text = (texts or {}).get(field, text)
+            annotation = type(model).model_fields[field].annotation
+            label, value = field_label(model, field), getattr(model, field)
+            if isinstance(value, bool) or get_origin(annotation) is Literal:
+                row.addWidget(self.choice(field, label, annotation, value), 0, Qt.AlignmentFlag.AlignTop)
+                continue
+            low, high = limits(model, field)
+            options = {"color": color} if color else {}
+            control = LabelledKnob(label, low, high, type(model).model_fields[field].default, text or str, size=size,
+                                   curve=curve, bipolar=field in BIPOLAR, integer=annotation is int, **options)
+            control.show_value(value)
+            control.knob.pressed.connect(self.pressed)
+            control.knob.released.connect(self.released)
+            control.knob.changed.connect(lambda value, field=field: self.edited.emit({field: value}))
+            row.addWidget(control)
+            self.controls[field] = control
+
+    def choice(self, field, label, annotation, value):
+        box = clear(QWidget())
+        column = QVBoxLayout(box)
+        column.setContentsMargins(2, 0, 2, 0)
+        column.setSpacing(6)
+        name = QLabel(label)
+        name.setProperty("knob", True)
+        name.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        column.addWidget(name)
+        if isinstance(value, bool):
+            control = QCheckBox()
+            control.setChecked(value)
+            control.toggled.connect(lambda state: self.edited.emit({field: state}))
+            column.addWidget(control, 0, Qt.AlignmentFlag.AlignHCenter)
+        else:
+            control = QComboBox()
+            for option in get_args(annotation):
+                control.addItem(f"{option}×" if field == "oversample" else str(option).title(), option)
+            control.setCurrentIndex(control.findData(value))
+            control.currentIndexChanged.connect(lambda _: self.edited.emit({field: control.currentData()}))
+            column.addWidget(control)
+        control.setAccessibleName(label)
+        self.controls[field] = control
+        return box
+
+    def show_model(self, model):
+        for field, control in self.controls.items():
+            value = getattr(model, field)
+            if isinstance(control, LabelledKnob):
+                if control.knob.grip is None:
+                    control.show_value(value)
+                continue
+            with QSignalBlocker(control):
+                if isinstance(control, QCheckBox):
+                    control.setChecked(value)
+                else:
+                    control.setCurrentIndex(control.findData(value))

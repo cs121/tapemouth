@@ -1,0 +1,104 @@
+"""Mixer: one channel strip per track, followed by the buses in use, the shared hall, VCA faders and the stereo output."""
+
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
+
+from gui.channel_strip import ChannelStrip, strip_rows
+from gui.chrome import discard
+from models.arrangement import BUSES
+
+
+class ArrangementMixer(QFrame):
+    def __init__(self, view):
+        super().__init__()
+        self.setObjectName("ArrangementMixer")
+        self.view = view
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.scroll = QScrollArea()
+        self.scroll.setObjectName("MixerScroll")
+        self.scroll.setWidgetResizable(True)
+        self.channels = QWidget()
+        self.channels.setObjectName("MixerChannels")
+        self.strips = QHBoxLayout(self.channels)
+        self.strips.setContentsMargins(0, 0, 0, 0)
+        self.strips.setSpacing(0)
+        self.scroll.setWidget(self.channels)
+        outer.addWidget(self.scroll)
+        self.tracks = []
+        self.buses = {}
+        self.vcas = {}
+        self.hall = ChannelStrip(view, ("hall", None))
+        self.master = ChannelStrip(view, ("master", None))
+        self.strips.addWidget(self.hall)
+        self.strips.addWidget(self.master)
+        self.strips.addStretch()
+        self.at_bottom = False
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self.at_bottom:
+            # Faders matter most, so a low mixer opens scrolled to its lower half.
+            self.at_bottom = True
+            self.channels.adjustSize()
+            self.scroll.verticalScrollBar().setValue(self.scroll.verticalScrollBar().maximum())
+
+    def used_buses(self, model):
+        used = {track.group for track in model.tracks} | {bus for track in model.tracks for bus in track.sends}
+        used |= {bus for bus, config in model.groups.items() if config.effects or config.name}
+        return [bus for bus in BUSES if bus in used]
+
+    def refresh(self, model, selection):
+        while len(self.tracks) < len(model.tracks):
+            strip = ChannelStrip(self.view, ("track", len(self.tracks)))
+            self.strips.insertWidget(len(self.tracks), strip)
+            self.tracks.append(strip)
+        while len(self.tracks) > len(model.tracks):
+            discard(self.tracks.pop())
+        used = self.used_buses(model)
+        for bus in [bus for bus in self.buses if bus not in used]:
+            discard(self.buses.pop(bus))
+        for position, bus in enumerate(used):
+            if bus not in self.buses:
+                self.buses[bus] = ChannelStrip(self.view, ("bus", bus))
+                self.strips.insertWidget(len(self.tracks) + position, self.buses[bus])
+        vcas = sorted({track.vca for track in model.tracks} - {0})
+        for number in [number for number in self.vcas if number not in vcas]:
+            discard(self.vcas.pop(number))
+        for position, number in enumerate(vcas):
+            if number not in self.vcas:
+                self.vcas[number] = ChannelStrip(self.view, ("vca", number))
+                self.strips.insertWidget(self.strips.indexOf(self.hall) + 1 + position, self.vcas[number])
+        self.hall.setVisible(any(track.reverb_send for track in model.tracks))
+        rows = strip_rows(model, [model.master_effects, *(track.effects for track in model.tracks),
+                                  *(config.effects for config in model.groups.values())])
+        for row, strip in enumerate(self.tracks):
+            strip.refresh(*rows, selected=row == selection)
+            strip.setVisible(self.view.timeline.row_shown(row))
+        for strip in (*self.buses.values(), self.hall, *self.vcas.values(), self.master):
+            strip.refresh(*rows)
+
+    def reveal(self, row):
+        if 0 <= row < len(self.tracks):
+            bar = self.scroll.horizontalScrollBar()
+            strip = self.tracks[row]
+            if strip.x() < bar.value():
+                bar.setValue(strip.x())
+            elif strip.x() + strip.width() > bar.value() + self.scroll.viewport().width():
+                bar.setValue(strip.x() + strip.width() - self.scroll.viewport().width())
+
+    def set_levels(self, level_of):
+        for strip in (*self.tracks, *self.buses.values(), self.hall, self.master):
+            strip.set_level(level_of(strip.target))
+            strip.follow_automation()
+
+
+def channel_level(playback, target):
+    """Current peaks of a channel strip during playback."""
+    kind, key = target
+    if playback is None:
+        return 0, 0
+    if kind == "master":
+        return tuple(playback.levels[-1])
+    if kind == "track":
+        return tuple(playback.levels[key]) if key < len(playback.levels) - 1 else (0, 0)
+    return playback.bus_level(key)

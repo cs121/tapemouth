@@ -1,0 +1,24 @@
+$ErrorActionPreference = 'Stop'
+Push-Location $PSScriptRoot
+$originalPath = $env:Path
+$python = if ($env:AETHERFORGE_PYTHON) { $env:AETHERFORGE_PYTHON } else { "$PSScriptRoot\.venv\Scripts\python.exe" }
+try {
+    & $python native/build.py
+    if ($LASTEXITCODE -ne 0) { throw "Audio engine build failed" }
+    # Resolve Windows and wheel DLLs without inheriting unrelated tools' DLL directories.
+    $env:Path = "$(Split-Path $python);$env:WINDIR\System32;$env:WINDIR"
+    & $python -m PyInstaller --noconfirm --onedir --name Tapemouth --collect-submodules uvicorn `
+        --add-binary "build/engine/aether-engine_artefacts/Release/aether-engine.exe;native" `
+        --add-data "LICENSE;." --add-data "THIRD_PARTY.md;." `
+        --collect-all _soundfile_data --additional-hooks-dir packaging_hooks main.py
+    if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed with exit code $LASTEXITCODE" }
+
+    # Qt links to Windows ICU. Remove any foreign ICU copied by a cached analysis.
+    $internal = Join-Path $PSScriptRoot 'dist\Tapemouth\_internal'
+    Get-ChildItem -LiteralPath $internal -File |
+        Where-Object { $_.Name -match '^icu(?:uc|in|dt)[0-9]*\.dll$' } |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName }
+} finally {
+    $env:Path = $originalPath
+    Pop-Location
+}

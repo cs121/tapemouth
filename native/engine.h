@@ -1,0 +1,669 @@
+// Transport, tracks, buses and stereo output. `process` runs on the audio thread: no allocation, no locks, no files.
+#pragma once
+#include <atomic>
+#include <cfenv>
+#include "effects.h"
+#include "synth.h"
+#if defined(__SSE2__) || defined(_M_X64)
+#include <xmmintrin.h>
+#endif
+
+constexpr int kMaxTracks = 64, kMaxBuses = 10, kVoices = 48, kLiveSamples = 32;
+constexpr int kLevels = 2 * (kMaxTracks + kMaxBuses);
+constexpr int kScope = 65536;
+
+struct Silence {  // decaying filters must not slow the processor down with denormal numbers
+#if defined(__SSE2__) || defined(_M_X64)
+    unsigned int before = _mm_getcsr();
+    Silence() { _mm_setcsr(before | 0x8040); }
+    ~Silence() { _mm_setcsr(before); }
+#endif
+};
+
+struct NoteSink {  // a plug-in instrument
+    virtual ~NoteSink() = default;
+    virtual void note(int offset, int pitch, double velocity) = 0;  // velocity 0 ends the note
+    virtual void wheel(int offset, double bend, double depth) = 0;
+    virtual void silence() = 0;
+};
+
+struct LiveSample {
+    std::shared_ptr<void> keep;
+    const float* audio = nullptr;
+    int64_t frames = 0, wait = 0, key = 0;
+    double position = 0, gain = 0, right = 0, release = -1, level = 1;
+    int pitch = -1;
+    bool released = false, bends = false;
+};
+
+struct Command {
+    enum Type { NoteOn, NoteOff, AllOff, Wheel, SampleOn } type = NoteOn;
+    Strip* strip = nullptr;
+    int pitch = 0;
+    int64_t key = 0, frames = 0, wait = 0;
+    double velocity = 0, gain = 1, right = 1, release = -1, bend = 0, depth = 0;
+    const float* audio = nullptr;
+    uint64_t stops[2]{};
+};
+
+struct Strip;
+
+struct Monitor {  // an input that is heard through the inserts of a track
+    std::shared_ptr<Strip> strip;
+    int left, right;
+    float gain;
+};
+
+struct PendingNote {
+    int64_t end;
+    int pitch;
+};
+
+struct Strip {
+    double rate;
+    Ring output, key;  // after the fader for buses, before it for side chains
+    Voice voices[kVoices];
+    LiveSample samples[kLiveSamples];
+    PendingNote pending[128]{};
+    int waiting = 0;
+    int64_t order = 0, quiet = 0;
+    double left = 0, right = 0, bend = 0, depth = 0, to_bend = 0, to_depth = 0, wheel_phase = 0;
+    float level = 1;  // fades the chain out and in when its effects are exchanged
+    bool fresh = true;
+
+    explicit Strip(double rate) : rate(rate) { output.resize(16384), key.resize(16384); }
+
+    Voice& free_voice() {
+        Voice* oldest = voices;
+        for (Voice& v : voices) {
+            if (!v.active) return v;
+            if (v.order < oldest->order) oldest = &v;
+        }
+        return *oldest;
+    }
+};
+
+struct Reading {
+    uint64_t version, calls, underruns;
+    int64_t position, preroll, first, last, processed;
+    int loop, finished, playing;
+    float load, levels[kLevels];
+};
+
+inline double beat_at(const Graph& g, double seconds) {
+    auto entry = std::upper_bound(g.tempos.begin() + 1, g.tempos.end(), seconds,
+                                  [](double value, const Tempo& t) { return value < t.seconds; }) - 1;
+    return entry->beat + (seconds - entry->seconds) * entry->bpm / 60.0;
+}
+
+inline double time_at(const Graph& g, double beat) {
+    auto entry = std::upper_bound(g.tempos.begin() + 1, g.tempos.end(), beat,
+                                  [](double value, const Tempo& t) { return value < t.beat; }) - 1;
+    return entry->seconds + (beat - entry->beat) * 60.0 / entry->bpm;
+}
+
+inline int64_t rounded(double value) { return static_cast<int64_t>(std::nearbyint(value)); }
+
+// Single producer (guarded by the session), single consumer.
+template <typename T, int Size>
+struct Fifo {
+    T items[Size];
+    std::atomic<unsigned> head{0}, tail{0};
+    bool push(const T& item) {
+        const unsigned h = head.load(std::memory_order_relaxed);
+        if (h - tail.load(std::memory_order_acquire) == Size) return false;
+        items[h % Size] = item;
+        head.store(h + 1, std::memory_order_release);
+        return true;
+    }
+    bool pop(T& item) {
+        const unsigned t = tail.load(std::memory_order_relaxed);
+        if (t == head.load(std::memory_order_acquire)) return false;
+        item = items[t % Size];
+        tail.store(t + 1, std::memory_order_release);
+        return true;
+    }
+};
+
+struct Engine {
+    int rate;
+    std::vector<float> accent, normal;
+    const Graph* current;
+    const Graph* next = nullptr;
+    std::atomic<const Graph*> pending{nullptr};
+    std::atomic<uint64_t> reached{0};
+    Fifo<Command, 1024> commands;
+    struct { int64_t position, preroll, first, last; bool loop, playing; } cursor;
+    int64_t ghost = -1;       // where the timeline was before a jump
+    bool jumped = true;
+    uint64_t calls = 0;
+    int64_t processed = 0;
+    std::atomic<uint64_t> underruns{0};
+    std::atomic<float> load{0};
+    float levels[kLevels]{}, peaks[kLevels]{};
+    std::vector<std::array<float, 2 * kQuantum>> mixes = std::vector<std::array<float, 2 * kQuantum>>(kMaxBuses);
+    float keys[2 * kQuantum]{}, work[2 * kQuantum]{};
+    std::atomic<float> scope[2 * kScope]{};
+    std::atomic<int64_t> scope_head{0};
+    const std::vector<Monitor>* monitors = nullptr;
+    const float* const* inputs = nullptr;
+    int input_count = 0;
+    int64_t input_at = 0;
+    int solo = -1;             // renders one track before its fader
+
+    std::atomic<uint64_t> sequence{0};
+    struct {
+        std::atomic<uint64_t> version{0}, calls{0};
+        std::atomic<int64_t> position{0}, preroll{0}, first{0}, last{0}, processed{0};
+        std::atomic<int> loop{0}, finished{0}, playing{0};
+        std::atomic<float> levels[kLevels]{};
+    } report;
+
+    Engine(int hz, std::vector<float> high, std::vector<float> low, const Graph* initial)
+        : rate(hz), accent(std::move(high)), normal(std::move(low)), current(initial),
+          cursor{initial->target, initial->preroll, initial->first, initial->last, initial->loop, initial->playing} {
+        sine(0);
+        publish(false);
+    }
+
+    uint64_t send(const Graph* graph) {  // returns the version of a graph that was never used
+        auto* skipped = pending.exchange(graph, std::memory_order_acq_rel);
+        return skipped ? skipped->version : 0;
+    }
+
+    void read(Reading& r) const {
+        for (;;) {
+            const auto seq = sequence.load(std::memory_order_acquire);
+            if (seq & 1) continue;
+            r.version = report.version.load(std::memory_order_relaxed), r.calls = report.calls.load(std::memory_order_relaxed);
+            r.position = report.position.load(std::memory_order_relaxed), r.preroll = report.preroll.load(std::memory_order_relaxed);
+            r.first = report.first.load(std::memory_order_relaxed), r.last = report.last.load(std::memory_order_relaxed);
+            r.processed = report.processed.load(std::memory_order_relaxed);
+            r.loop = report.loop.load(std::memory_order_relaxed), r.finished = report.finished.load(std::memory_order_relaxed);
+            r.playing = report.playing.load(std::memory_order_relaxed);
+            for (int i = 0; i < kLevels; ++i) r.levels[i] = report.levels[i].load(std::memory_order_relaxed);
+            std::atomic_thread_fence(std::memory_order_acquire);
+            if (seq == sequence.load(std::memory_order_relaxed)) break;
+        }
+        r.underruns = underruns.load(std::memory_order_relaxed), r.load = load.load(std::memory_order_relaxed);
+    }
+
+    // Adds nothing to a block that is not playing except live notes and the tails of effects.
+    bool process(float* output, int64_t frames) {
+        const Silence denormals;
+        if (!next) next = pending.exchange(nullptr, std::memory_order_acquire);
+        Command command;
+        while (commands.pop(command)) play(command);
+        std::fill_n(peaks, kLevels, 0.f);
+        input_at = 0;
+        for (int64_t done = 0; done < frames;) {
+            const int n = step(output + 2 * done, static_cast<int>(std::min<int64_t>(kQuantum, frames - done)));
+            done += n, input_at += n;
+        }
+        const auto decay = static_cast<float>(std::pow(0.03, static_cast<double>(frames) / rate));
+        for (int i = 0; i < kLevels; ++i) levels[i] = std::max(levels[i] * decay, peaks[i]);
+        ++calls, processed += frames;
+        const Graph& g = *current;
+        const bool finished = cursor.playing && (cursor.loop ? cursor.last <= cursor.first :
+                                                 !g.endless && cursor.position - g.latency >= cursor.last);
+        publish(finished);
+        return finished;
+    }
+
+private:
+    void publish(bool finished) {
+        sequence.fetch_add(1, std::memory_order_acq_rel);
+        report.version.store(current->version, std::memory_order_relaxed), report.calls.store(calls, std::memory_order_relaxed);
+        report.position.store(cursor.position, std::memory_order_relaxed), report.preroll.store(cursor.preroll, std::memory_order_relaxed);
+        report.first.store(cursor.first, std::memory_order_relaxed), report.last.store(cursor.last, std::memory_order_relaxed);
+        report.processed.store(processed, std::memory_order_relaxed);
+        report.loop.store(cursor.loop, std::memory_order_relaxed), report.finished.store(finished, std::memory_order_relaxed);
+        report.playing.store(cursor.playing, std::memory_order_relaxed);
+        for (int i = 0; i < kLevels; ++i) report.levels[i].store(levels[i], std::memory_order_relaxed);
+        sequence.fetch_add(1, std::memory_order_release);
+        reached.store(current->version, std::memory_order_release);
+    }
+
+    static const Channel* channel_of(const Graph& g, const Strip* strip) {
+        for (const auto& t : g.tracks) if (t.strip == strip) return &t;
+        for (const auto& b : g.buses) if (b.strip == strip) return &b;
+        return nullptr;
+    }
+
+    // ------------------------------------------------------------------ transport
+    void accept(const Graph& g) {
+        const Graph& old = *current;
+        if (old.mix != g.mix) {
+            const bool same = old.tempos.size() == g.tempos.size() &&
+                std::equal(old.tempos.begin(), old.tempos.end(), g.tempos.begin(), [](const Tempo& a, const Tempo& b) {
+                    return a.beat == b.beat && a.seconds == b.seconds && a.bpm == b.bpm; });
+            if (!same) {
+                auto remap = [&](int64_t frame) {
+                    return rounded(time_at(g, beat_at(old, static_cast<double>(frame) / rate)) * rate);
+                };
+                cursor.position = remap(cursor.position), cursor.first = remap(cursor.first), cursor.last = remap(cursor.last);
+                jumped = true;
+            }
+            if (!cursor.loop) cursor.last = g.frames;
+        }
+        const auto before = cursor.position;
+        if (old.cycle != g.cycle) {
+            cursor.loop = g.loop;
+            if (cursor.loop) cursor.first = g.first;
+            cursor.last = cursor.loop ? g.last : g.frames;
+        }
+        if (cursor.loop && cursor.last > cursor.first && cursor.position >= cursor.last) cursor.position = cursor.first;
+        if (old.seek != g.seek) {
+            cursor.position = g.target, cursor.preroll = g.preroll;
+            if (cursor.loop && cursor.position >= cursor.last) cursor.loop = false, cursor.last = g.frames;
+        }
+        if (cursor.playing != g.playing) {
+            if (!g.playing) stop_notes(g, false), ghost = before;
+            cursor.playing = g.playing, jumped = true;
+        } else if (old.seek != g.seek || before != cursor.position) {
+            if (cursor.playing) ghost = before, stop_notes(g, true);
+            jumped = true;
+        }
+        for (const auto& t : g.tracks)
+            if (const Channel* was = channel_of(old, t.strip); !was || was->structure != t.structure) t.strip->fresh = true;
+        for (const auto& b : g.buses)
+            if (const Channel* was = channel_of(old, b.strip); !was || was->structure != b.structure) b.strip->fresh = true;
+        current = &g;
+    }
+
+    void stop_notes(const Graph& g, bool quickly) {
+        for (const auto& t : g.tracks) {
+            for (Voice& v : t.strip->voices)
+                if (v.active && !v.live) quickly ? v.kill(rate) : v.release();
+            t.strip->waiting = 0;
+            if (auto* sink = dynamic_cast<NoteSink*>(t.plugin)) sink->silence();
+        }
+    }
+
+    // How a strip leaves the old graph: anything whose chain changes fades out before the exchange.
+    bool leaves(const Channel& c) const {
+        const Channel* will = channel_of(*next, c.strip);
+        return !will || will->structure != c.structure;
+    }
+
+    int step(float* output, int limit) {
+        if (next) {
+            bool wait = false;
+            for (const auto& t : current->tracks) wait |= t.strip->level > 0 && leaves(t);
+            for (const auto& b : current->buses) wait |= b.strip->level > 0 && leaves(b);
+            if (!wait) {
+                const Graph* was = current;
+                accept(*next);
+                next = nullptr;
+                return render(output, limit, was);
+            }
+        }
+        return render(output, limit, nullptr);
+    }
+
+    int render(float* output, int limit, const Graph* was) {
+        const Graph& g = *current;
+        const bool before = cursor.playing && cursor.preroll > 0;
+        const bool rolling = cursor.playing && !before;
+        int n = limit;
+        if (before) n = static_cast<int>(std::min<int64_t>(n, cursor.preroll));
+        else if (rolling && cursor.loop && cursor.last > cursor.first) n = static_cast<int>(std::min<int64_t>(n, cursor.last - cursor.position));
+        const int64_t position = cursor.position;
+        for (size_t b = 0; b < g.buses.size(); ++b) std::fill_n(mixes[b].data(), 2 * n, 0.f);
+
+        for (int row : g.order) {
+            const Channel& t = g.tracks[row];
+            const Channel* old = was ? channel_of(*was, t.strip) : &t;
+            std::fill_n(work, 2 * n, 0.f);
+            bool heard = source(t, old, position, n, rolling, work);
+            heard |= live(t, n, work);
+            strip(g, t, work, n, position, heard, row);
+        }
+        for (size_t b = 0; b < g.buses.size(); ++b) {
+            const Channel& bus = g.buses[b];
+            strip(g, bus, mixes[b].data(), n, position, true, b + 1 == g.buses.size() ? static_cast<int>(g.tracks.size())
+                                                                              : kMaxTracks + 1 + static_cast<int>(b));
+        }
+        if (solo >= 0) {
+            const Strip& s = *g.tracks[solo].strip;
+            s.key.copy(output, n, 0);
+        } else {
+            finish(g, output, n, position, rolling);
+        }
+        if ((before || (rolling && g.click))) clicks(position - cursor.preroll - g.latency, n, output);
+        const int64_t at = scope_head.load(std::memory_order_relaxed);
+        for (int i = 0; i < n; ++i)
+            for (int c = 0; c < 2; ++c) scope[2 * ((at + i) % kScope) + c].store(output[2 * i + c], std::memory_order_relaxed);
+        scope_head.store(at + n, std::memory_order_release);
+
+        ghost = -1, jumped = false;
+        if (before) {
+            cursor.preroll -= n;
+            jumped = cursor.preroll == 0;
+        } else if (rolling) {
+            cursor.position += n;
+            if (cursor.loop && cursor.position == cursor.last && cursor.last > cursor.first) {
+                ghost = cursor.last, cursor.position = cursor.first, jumped = true;
+                stop_notes(g, false);
+            }
+        }
+        return n;
+    }
+
+    // ------------------------------------------------------------------ sources
+    static double fade(double length, double at, double power) {
+        const double x = std::clamp(at / length, 0.0, 1.0);
+        return power == 1 ? x : std::pow(x, power);
+    }
+
+    // Recordings are a function of the timeline position, so a jump or an edit can fade between two readings.
+    // `slope` 0 plays them plainly, 1 fades in and -1 out; `reference` leaves notes alone that begin after it.
+    bool recordings(const Channel& t, int64_t position, int n, int slope, int64_t reference, float* out) const {
+        if (!t.events) return false;
+        const auto& list = t.events->list;
+        const auto end = std::lower_bound(list.begin(), list.end(), position + n, [](const Event& e, int64_t at) { return e.start < at; });
+        auto e = std::upper_bound(list.begin(), end, position, [](int64_t at, const Event& e) { return at < e.reach; });
+        bool heard = false;
+        for (; e != end; ++e) {
+            const int64_t first = std::max(position, e->start), last = std::min(position + n, e->start + e->frames);
+            if (!e->audio || first >= last || (slope < 0 && e->start >= reference)) continue;
+            heard = true;
+            const float* x = e->audio + 2 * (first - e->start);
+            float* y = out + 2 * (first - position);
+            const auto level_l = static_cast<float>(e->left * t.synth.gain), level_r = static_cast<float>(e->right * t.synth.gain);
+            const int64_t at = first - e->start, count = last - first;
+            const bool fading = slope && !(slope > 0 && e->start >= reference);
+            const bool plain = !fading && !e->envelope && (!e->in_length || e->in_at + at >= e->in_length) &&
+                (!e->out_length || e->out_at - (at + count) >= e->out_length) && at + count <= e->frames - e->cut;
+            if (plain) {
+                for (int64_t i = 0; i < count; ++i) y[2 * i] += x[2 * i] * level_l, y[2 * i + 1] += x[2 * i + 1] * level_r;
+                continue;
+            }
+            for (int64_t i = 0; i < count; ++i) {
+                double gain = 1;
+                const auto k = static_cast<double>(at + i);
+                if (e->in_length) gain *= fade(e->in_length, e->in_at + k, e->in_power);
+                if (e->out_length) gain *= fade(e->out_length, e->out_at - k, e->out_power);
+                if (e->envelope) gain *= envelope(*e, t.synth, at + i);
+                if (const int64_t left = e->frames - 1 - (at + i); e->cut && left < e->cut)
+                    gain *= e->cut > 1 ? static_cast<double>(left) / static_cast<double>(e->cut - 1) : 0;
+                if (fading) {
+                    const double p = static_cast<double>(first - position + i) / n;
+                    gain *= slope > 0 ? p : 1 - p;
+                }
+                y[2 * i] += static_cast<float>(x[2 * i] * gain * level_l), y[2 * i + 1] += static_cast<float>(x[2 * i + 1] * gain * level_r);
+            }
+        }
+        return heard;
+    }
+
+    double envelope(const Event& e, const Synth& s, int64_t frame) const {
+        Synth shape = s;
+        if (e.envelope == 2) shape.sustain = 1, shape.attack = 0;
+        const double held = Voice::shape(std::min(frame, e.gate), shape, rate);
+        return frame < e.gate ? held : held * std::exp(-5 * static_cast<double>(frame - e.gate) / (s.release * rate));
+    }
+
+    bool source(const Channel& t, const Channel* old, int64_t position, int n, bool rolling, float* out) {
+        bool heard = false;
+        if (ghost >= 0 && old) heard |= recordings(*old, ghost, n, -1, ghost, out);
+        if (rolling) {
+            const bool edited = old && old->events != t.events && ghost < 0 && !jumped;
+            if (edited) {
+                heard |= recordings(*old, position, n, -1, position, out);
+                heard |= recordings(t, position, n, 1, position, out);
+            } else {
+                heard |= recordings(t, position, n, jumped ? 1 : 0, position, out);
+            }
+        }
+        if (t.source && t.events && rolling) start_notes(t, position, n);
+        if (t.source == 2) return plugin_notes(t, position, n, rolling, out) || heard;
+        Strip& s = *t.strip;
+        for (Voice& v : s.voices) {
+            if (!v.active || v.live) continue;
+            heard = true;
+            double from = 0, to = 0;
+            if (v.key && t.events && v.key <= static_cast<int64_t>(t.events->controls.size()) && rolling) {
+                const Control& c = t.events->controls[v.key - 1];
+                from = bend_of(c, static_cast<double>(position)), to = bend_of(c, static_cast<double>(position + n));
+            }
+            const int skip = static_cast<int>(std::max<int64_t>(0, -v.age));
+            v.age += skip;
+            if (skip < n) v.render(t.synth, rate, out + 2 * skip, n - skip, from, to);
+        }
+        return heard;
+    }
+
+    double bend_of(const Control& c, double frame) const {
+        double b = c.bend.empty() ? 0 : curve_at(c.bend, frame);
+        if (!c.depth.empty()) b += kWheelDepth * curve_at(c.depth, frame) * sine(kWheelHz * (frame - static_cast<double>(c.origin)) / rate);
+        return b;
+    }
+
+    void start_notes(const Channel& t, int64_t position, int n) {
+        const auto& list = t.events->list;
+        const auto end = std::lower_bound(list.begin(), list.end(), position + n, [](const Event& e, int64_t at) { return e.start < at; });
+        auto e = jumped ? std::upper_bound(list.begin(), end, position, [](int64_t at, const Event& e) { return at < e.reach; })
+                        : std::lower_bound(list.begin(), end, position, [](const Event& e, int64_t at) { return e.start < at; });
+        for (; e != end; ++e) {
+            const int64_t age = position - e->start;
+            if (e->audio || age >= e->gate) continue;
+            if (t.source == 2) {
+                auto* sink = dynamic_cast<NoteSink*>(t.plugin);
+                Strip& s = *t.strip;
+                if (!sink || s.waiting == 128) continue;
+                sink->note(static_cast<int>(std::max<int64_t>(0, -age)), static_cast<int>(e->pitch), e->velocity);
+                s.pending[s.waiting++] = {e->start + e->gate, static_cast<int>(e->pitch)};
+                continue;
+            }
+            Voice& v = t.strip->free_voice();
+            v.begin(static_cast<int>(e->pitch), e->velocity, e->left, e->gate, std::max<int64_t>(0, age), rate, t.synth);
+            v.age = age, v.key = e->control, v.order = ++t.strip->order;
+        }
+    }
+
+    bool plugin_notes(const Channel& t, int64_t position, int n, bool rolling, float* out) {
+        Strip& s = *t.strip;
+        auto* sink = dynamic_cast<NoteSink*>(t.plugin);
+        if (!t.plugin || !sink) return false;
+        for (int i = 0; rolling && i < s.waiting;) {
+            if (s.pending[i].end < position + n) {
+                sink->note(static_cast<int>(std::max<int64_t>(0, s.pending[i].end - position)), s.pending[i].pitch, 0);
+                s.pending[i] = s.pending[--s.waiting];
+            } else ++i;
+        }
+        if (rolling && t.events)
+            for (const Control& c : t.events->controls) {
+                const auto at = static_cast<double>(position);
+                const double end = std::max(c.bend.empty() ? 0 : c.bend.back().frame, c.depth.empty() ? 0 : c.depth.back().frame);
+                if (at >= static_cast<double>(c.origin) && at <= end + kQuantum)
+                    sink->wheel(0, (c.bend.empty() ? 0 : curve_at(c.bend, at)) / kBendRange, c.depth.empty() ? 0 : curve_at(c.depth, at));
+            }
+        float sound[2 * kQuantum]{};
+        t.plugin->run(sound, n, nullptr);
+        for (int i = 0; i < 2 * n; ++i) out[i] += static_cast<float>(sound[i] * t.synth.gain);
+        return true;
+    }
+
+    // ------------------------------------------------------------------ live notes
+    void play(const Command& c) {
+        const Channel* t = channel_of(*current, c.strip);
+        if (!t) return;
+        Strip& s = *c.strip;
+        auto* sink = t->source == 2 ? dynamic_cast<NoteSink*>(t->plugin) : nullptr;
+        if (c.type == Command::Wheel) {
+            s.to_bend = c.bend, s.to_depth = c.depth;
+            if (sink) sink->wheel(0, c.bend / kBendRange, c.depth);
+        } else if (c.type == Command::NoteOn) {
+            if (sink) { sink->note(0, c.pitch, c.velocity); return; }
+            Voice& v = s.free_voice();
+            v.begin(c.pitch, c.velocity, c.gain, c.frames > 0 ? c.frames : kHeld, 0, rate, t->synth);
+            v.live = true, v.key = c.key, v.order = ++s.order, v.age = -c.wait;
+        } else if (c.type == Command::SampleOn) {
+            for (LiveSample& other : s.samples)
+                if (other.audio && other.pitch >= 0 && (c.stops[other.pitch / 64] >> (other.pitch % 64) & 1)) other.released = true, other.release = 0.025;
+            LiveSample* free = s.samples;
+            for (LiveSample& x : s.samples) {
+                if (!x.audio) { free = &x; break; }
+                if (x.position > free->position) free = &x;
+            }
+            free->audio = c.audio, free->frames = c.frames, free->wait = c.wait, free->key = c.key, free->position = 0;
+            free->gain = c.gain, free->right = c.right, free->release = c.release, free->level = 1, free->pitch = c.pitch, free->released = false;
+            free->bends = c.release >= 0;
+        } else {
+            for (Voice& v : s.voices)
+                if (v.active && v.live && (c.type == Command::AllOff || v.key == c.key)) v.release();
+            for (LiveSample& x : s.samples)
+                if (x.audio && (c.type == Command::AllOff || x.key == c.key)) {
+                    if (x.wait > 0 && c.type == Command::AllOff) x.audio = nullptr;
+                    else if (x.release >= 0) x.released = true;
+                }
+            if (sink) c.type == Command::AllOff ? sink->silence() : sink->note(0, c.pitch, 0);
+        }
+    }
+
+    bool live(const Channel& t, int n, float* out) {
+        Strip& s = *t.strip;
+        const double b0 = s.bend, d0 = s.depth, p0 = s.wheel_phase;
+        s.bend = s.to_bend, s.depth = s.to_depth, s.wheel_phase += kWheelHz * n / rate;
+        s.wheel_phase -= std::floor(s.wheel_phase);
+        const double from = b0 + kWheelDepth * d0 * sine(p0), to = s.bend + kWheelDepth * s.depth * sine(s.wheel_phase);
+        bool heard = false;
+        if (monitors && inputs)
+            for (const Monitor& m : *monitors) {
+                if (m.strip.get() != t.strip || m.left >= input_count || m.right >= input_count) continue;
+                heard = true;
+                const float *l = inputs[m.left] + input_at, *r = inputs[m.right] + input_at;
+                for (int i = 0; i < n; ++i) out[2 * i] += l[i] * m.gain, out[2 * i + 1] += r[i] * m.gain;
+            }
+        for (Voice& v : s.voices) {
+            if (!v.active || !v.live) continue;
+            heard = true;
+            const int skip = static_cast<int>(std::min<int64_t>(n, std::max<int64_t>(0, -v.age)));
+            v.age += skip;
+            if (skip < n) v.render(t.synth, rate, out + 2 * skip, n - skip, from, to);
+        }
+        for (LiveSample& x : s.samples) {
+            if (!x.audio) continue;
+            heard = true;
+            const int skip = static_cast<int>(std::min<int64_t>(n, x.wait));
+            x.wait -= skip;
+            const double speed = x.bends && (from != 0 || to != 0) ? std::exp2((from + to) / 24) : 1;
+            const double fall = x.released ? std::exp(-5 / (rate * std::max(0.01, x.release))) : 1;
+            for (int i = skip; i < n; ++i) {
+                const auto at = static_cast<int64_t>(x.position);
+                if (at + 1 >= x.frames || x.level < 1e-4) { x.audio = nullptr; break; }
+                const auto part = static_cast<float>(x.position - static_cast<double>(at));
+                const float* a = x.audio + 2 * at;
+                const float gains[] = {static_cast<float>(x.gain * x.level * t.synth.gain), static_cast<float>(x.right * x.level * t.synth.gain)};
+                for (int c = 0; c < 2; ++c) out[2 * i + c] += (a[c] + (a[2 + c] - a[c]) * part) * gains[c];
+                x.position += speed, x.level *= fall;
+            }
+        }
+        return heard;
+    }
+
+    // ------------------------------------------------------------------ mixer
+    void strip(const Graph& g, const Channel& t, float* data, int n, int64_t position, bool heard, int meter) {
+        Strip& s = *t.strip;
+        const bool leaving = next && leaves(t);
+        // A chain that has heard nothing for ten seconds rests.
+        s.quiet = heard && peak(data, n) > 0 ? 0 : s.quiet + n;
+        const bool sleeping = s.quiet > 10 * rate;
+        double frame = static_cast<double>(position - t.latency);
+        if (!sleeping) {
+            for (const Effect& e : t.effects) {
+                const float* key = nullptr;
+                if (e.key >= 0) g.tracks[e.key].strip->key.copy(keys, n, e.key_delay), key = keys;
+                run_effect(e, data, n, frame, jumped, key);
+                frame -= e.latency + e.delay;
+            }
+        }
+        for (int i = 0; i < n; ++i) s.key.push(data + 2 * i);
+        const float level_to = leaving ? 0.f : 1.f, level_from = s.level;
+        s.level = level_to;
+        if (s.fresh) s.left = t.left, s.right = t.right, s.fresh = false;
+        const double left0 = s.left, right0 = s.right;
+        const double smooth = 1 - std::exp(-n / (0.004 * rate));
+        s.left = std::abs(t.left - left0) < 1e-6 ? t.left : left0 + (t.left - left0) * smooth;
+        s.right = std::abs(t.right - right0) < 1e-6 ? t.right : right0 + (t.right - right0) * smooth;
+        float peak_l = 0, peak_r = 0;
+        const bool curved = !t.volume.empty() || !t.pan.empty();
+        for (int first = 0; first < n;) {
+            const int count = curved ? std::min(kBlock, n - first) : n;
+            double a0 = 1, a1 = 1, b0 = 1, b1 = 1;
+            if (curved) {
+                fader(t, frame + first, a0, b0);
+                fader(t, frame + first + count, a1, b1);
+            }
+            for (int i = 0; i < count; ++i) {
+                const double p = static_cast<double>(first + i) / n, q = static_cast<double>(i) / count;
+                const double level = level_from + (level_to - level_from) * p;
+                float* x = data + 2 * (first + i);
+                x[0] = static_cast<float>(x[0] * (left0 + (s.left - left0) * p) * (a0 + (a1 - a0) * q) * level);
+                x[1] = static_cast<float>(x[1] * (right0 + (s.right - right0) * p) * (b0 + (b1 - b0) * q) * level);
+                peak_l = std::max(peak_l, std::abs(x[0])), peak_r = std::max(peak_r, std::abs(x[1]));
+            }
+            first += count;
+        }
+        peaks[2 * meter] = std::max(peaks[2 * meter], peak_l), peaks[2 * meter + 1] = std::max(peaks[2 * meter + 1], peak_r);
+        for (int i = 0; i < n; ++i) s.output.push(data + 2 * i);
+        for (const Route& r : t.routes) {
+            float* mix = mixes[r.bus].data();
+            const auto level = static_cast<float>(r.level);
+            for (int i = 0; i < n; ++i) {
+                const float* x = s.output.back(r.delay + n - 1 - i);
+                mix[2 * i] += x[0] * level, mix[2 * i + 1] += x[1] * level;
+            }
+        }
+    }
+
+    static float peak(const float* data, int n) {
+        float top = 0;
+        for (int i = 0; i < 2 * n; ++i) top = std::max(top, std::abs(data[i]));
+        return top;
+    }
+
+    static void fader(const Channel& t, double frame, double& left, double& right) {
+        const double gain = t.volume.empty() ? 1 : from_db(curve_at(t.volume, frame));
+        left = right = gain;
+        if (t.pan.empty()) return;
+        const double angle = (curve_at(t.pan, frame) + 1) * kPi / 4;
+        left *= std::min(1.0, std::sqrt(2.0) * std::cos(angle)), right *= std::min(1.0, std::sqrt(2.0) * std::sin(angle));
+    }
+
+    void finish(const Graph& g, float* output, int n, int64_t position, bool rolling) {
+        const float* mix = mixes[g.buses.size() - 1].data();
+        const int64_t start = position - g.latency;
+        for (int i = 0; i < n; ++i) {
+            const int64_t frame = start + i;
+            double gain = 1;
+            if (rolling && frame < g.fade_in) gain *= std::max(0.0, static_cast<double>(frame) / static_cast<double>(g.fade_in));
+            if (rolling && g.fade_out && frame >= g.frames - g.fade_out)
+                gain *= std::max(0.0, static_cast<double>(g.frames - 1 - frame) / static_cast<double>(g.fade_out));
+            output[2 * i] = static_cast<float>(mix[2 * i] * gain), output[2 * i + 1] = static_cast<float>(mix[2 * i + 1] * gain);
+        }
+    }
+
+    void clicks(int64_t start, int frames, float* output) const {
+        const Graph& g = *current;
+        const auto length = static_cast<int64_t>(accent.size());
+        const double left = beat_at(g, static_cast<double>(start - length - 1) / rate);
+        const double right = beat_at(g, static_cast<double>(start + frames + 1) / rate);
+        auto section = std::upper_bound(g.meters.begin() + 1, g.meters.end(), left,
+                                        [](double beat, const Meter& m) { return beat < m.beat; }) - 1;
+        for (; section < g.meters.end() && section->beat <= std::max(0.0, right); ++section) {
+            auto pulse = static_cast<int64_t>(std::floor((left - section->beat) / section->step));
+            if (section != g.meters.begin()) pulse = std::max<int64_t>(0, pulse);
+            for (;; ++pulse) {
+                const double beat = section->beat + static_cast<double>(pulse) * section->step;
+                if (beat > right || (section + 1 < g.meters.end() && beat >= section[1].beat)) break;
+                const auto onset = rounded(time_at(g, beat) * rate);
+                const float* sound = (pulse % static_cast<int64_t>(section->count) == 0 ? accent : normal).data();
+                const auto stop = std::min(start + frames, onset + length);
+                for (auto k = std::max(start, onset); k < stop; ++k)
+                    for (int c = 0; c < 2; ++c) output[(k - start) * 2 + c] += sound[k - onset];
+            }
+        }
+    }
+};

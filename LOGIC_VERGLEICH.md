@@ -1,0 +1,96 @@
+# Vergleich mit Logic Pro
+
+Stand 29.12.2026. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide für Mac](https://support.apple.com/guide/logicpro/welcome/mac) zu Version 13. Beide Programme wurden nicht nebeneinander getestet. „Teilweise“ heißt: Der übliche Arbeitsablauf geht, einzelne Möglichkeiten fehlen.
+
+## Bedienung und Optik
+
+| Logic Pro | Tapemouth | Stand |
+| --- | --- | --- |
+| Control Bar mit Transport und LCD | gleich aufgebaut, passt sich der Fensterbreite an | ja |
+| Library, Inspector, Smart Controls, Mixer, Editoren, Browser | an gleicher Stelle, Tasten Y, I, B, X, E, O | ja |
+| Spurköpfe mit M, S, R, Lautstärke, Panorama, Icon, Farbe | vorhanden | ja |
+| Werkzeugmenü und zweites Werkzeug auf Command | neun Werkzeuge, zweites auf Strg | ja |
+| Key Commands frei belegbar | Alt+K, mit Suche | ja |
+| Screensets | neun, Tasten 1 bis 9 | ja |
+| Touch Bar, Logic Remote | – | nein |
+
+## Arrangement
+
+| Logic Pro | Tapemouth | Stand |
+| --- | --- | --- |
+| Regionen teilen, verbinden, loopen, kopieren, dehnen, Fades | vorhanden | ja |
+| Bounce in Place | Region und Spur | ja |
+| Cycle, Marker, Snap | vorhanden | ja |
+| Take-Ordner und Quick Swipe Comping | aufklappbare Takes, Ziehen über einen Take übernimmt den Abschnitt | ja |
+| Automation Read, Touch, Latch | Lautstärke, Panorama und alle Plug-in-Regler, keine Regionsautomation | ja |
+| Tempospur, Taktwechsel | Tempo- und Taktpunkte, gleitende Tempoänderungen, wechselndes Raster, MIDI-Import und -Export | ja |
+| Spuren ausblenden | Strg+H und H | ja |
+| Spuralternativen | bis zu 16 Fassungen je Spur | ja |
+| Track Stacks | aufklappbare Summenstapel mit eigener Hauptspur über acht Busse, keine verschachtelten Ordner | teilweise |
+| Live Loops | acht Szenen, Zellen kombinieren, Zykluswechsel und Übernahme in die Spuren | teilweise |
+
+## Aufnahme
+
+| Logic Pro | Tapemouth | Stand |
+| --- | --- | --- |
+| Audio- und MIDI-Aufnahme mit Count-in | vorhanden | ja |
+| Cycle-Aufnahme | Audio: ein Take je Durchlauf, MIDI: alle Durchläufe in eine Region | ja |
+| Capture as Recording | für MIDI | ja |
+| Autopunch | eigener Punch-Bereich im Lineal | ja |
+| Step Input | mit Musical Typing, Klaviatur im Piano Roll oder MIDI-Eingang | ja |
+| Mehrere Audiospuren gleichzeitig aufnehmen | Bis zu 16 Mono- oder Stereosignale eines Geräts mit gemeinsamer Aufnahme und separaten Pegeln | teilweise |
+| Monitoring und Latenz | Mithören durch Plug-ins und Fader der Spur, wählbarer Puffer, Korrektur mit eingebauter Messung | ja |
+| Note Repeat | mit wählbarem Notenwert, wird mit aufgenommen | ja |
+
+## MIDI und Instrumente
+
+| Logic Pro | Tapemouth | Stand |
+| --- | --- | --- |
+| Piano Roll, Step Sequencer, Quantisierung, Musical Typing | vorhanden | ja |
+| Spielen mit Keyboard | Anschlag, Haltepedal, Pitch Bend, Modulationsrad und Aftertouch, kein MPE | teilweise |
+| MIDI FX | sechs Effekte, bis zu acht je Spur, auch beim Live-Spiel; kein Scripter oder Modulator | teilweise |
+| Alchemy, Sampler, Drum Machine Designer | Synthesizer, Sampler und Drum Kit Designer mit Anschlagstufen, Wechselsamples, Mikrofonen und SFZ-Import, insgesamt kleinerer Umfang | teilweise |
+| Session Players | regelbasierte MIDI-Begleitung für Drums, Bass und Keys nach Akkordstufen oder Akkordspur | teilweise |
+| Notensatz | Vorschau für eine MIDI-Region, Bearbeitung im Piano Roll, MusicXML und PDF | teilweise |
+| Akkordspur | Akkorde setzen, verschieben, aus MIDI erkennen, Noten anpassen | ja |
+| MIDI Transform | Auswahl nach Tonhöhe, Velocity und Position, Regeln je Eigenschaft, Voreinstellungen | ja |
+| Klangbibliothek | 45 eigene Patches in sieben Kategorien, zwei aufgenommene Drum Kits zum Nachladen | teilweise |
+
+## Mischen und Plug-ins
+
+| Logic Pro | Tapemouth | Stand |
+| --- | --- | --- |
+| Kanalzüge, Sends, Busse, Stereo-Ausgang | acht Busse und ein gemeinsamer Hall | ja |
+| Channel EQ, Compressor, Limiter, Noise Gate, Hall, Delay, Modulation | vorhanden, je Typ ein Modell | teilweise |
+| Gruppen | acht Gruppen für Volume, Mute und Solo, dazu VCA-Fader | ja |
+| Side Chain | Compressor und Noise Gate, Quelle ist jede andere Spur | teilweise |
+| Audio Units und VST | VST3 je Spur als Instrument und Insert, eigenes Fenster, Zustand im Projekt, Latenzausgleich, getrennter Prozess; kein Plug-in-Manager | teilweise |
+| Level Meter, Loudness Meter, Correlation, Tuner | Spektrum, LUFS, True Peak, Korrelation, Stimmgerät | ja |
+| Smart Tempo | Tempo einer Region erkennen, Projekt oder Region anpassen; nur gleichmäßiges Tempo | teilweise |
+| Stem Splitter, Varispeed | – | nein |
+| Flex Time, Flex Pitch | Schläge mit Markern verschieben und quantisieren, einzelne Tonhöhen in einstimmigen Aufnahmen bearbeiten | teilweise |
+| Dolby Atmos | 3D-Panner mit festen Objekten, ADM-BWF-Austausch und 7.1.4-Export, kein Dolby-Encoder | teilweise |
+| Video | – | nein |
+
+Die Bedienung der neuen Funktionen steht im [Abschnitt Studio](README.md#studio). Der ADM-Export wurde mit dem EBU ADM Renderer auf Kanal- und Objektzuordnung geprüft. Eine Prüfung im Dolby Renderer und mit Plug-ins anderer Hersteller steht aus, getestet sind zwei eigene VST3-Test-Plug-ins.
+
+## Bewusst ausgelassen
+
+Der Aufwand steht hier in keinem Verhältnis zum Nutzen für dieses Werkzeug: Stem Splitter, Video, vollständige Notenbearbeitung, ein Synthesizer im Umfang von Alchemy mit großer Sample-Bibliothek, Dolby-Encoder, MPE, verschachtelte Ordner, Regionsautomation, Varispeed, Touch Bar und Logic Remote.
+
+## Leistung
+
+Seit dem 29.12.2026 rechnet eine eigene Engine in Echtzeit. Messung auf einem Intel Core Ultra 7 165H bei 48 kHz mit vier Minuten langen Instrumentenspuren, jede mit Compressor, jede zweite zusätzlich mit Hall:
+
+| | vorher, 24 Spuren | jetzt, 24 Spuren | jetzt, 64 Spuren |
+| --- | --- | --- | --- |
+| erstes Abspielen | 88,5 s | 0,87 s | 0,87 s |
+| Compressor-Regler bewegt | 4,3 s | 11 ms | 39 ms |
+| Speicher | 2,1 GiB | 140 MB | 287 MB |
+| Last eines Prozessorkerns | – | 29 % | 76 % |
+
+Alle Spuren teilen sich noch einen Kern. Bei sehr großen Projekten mit vielen Plug-ins ist das die nächste Grenze.
+
+## Nur mit echten Geräten prüfbar
+
+Automatische Tests treiben die echte Engine mit einem simulierten Gerät an. Der Ausgang des Testgeräts (WASAPI, niedrige Latenz) lief mit stillem Signal je drei Sekunden bei 96, 128 und 256 Samples, der Treiber meldete 2 bis 5,3 ms Verzögerung. Eine Messung mit der alten Engine am Testgerät (Surface, MME, 48 kHz, 512 Samples) am 29.12.2026 ergab ohne Korrektur einen Versatz von 57 bis 64 ms. Offen sind der Höreindruck, längerer Betrieb, ein ASIO-Interface, eine Aufnahme mit eingestellter Korrektur, das Stimmgerät mit einem Instrument und das Spiel mit einem MIDI-Keyboard.

@@ -1,0 +1,102 @@
+# Changelog
+
+## Unreleased
+
+- Neuer Name: Tapemouth, bisher AetherForge Audio.
+- Open Source unter AGPLv3 in eigenem Repository.
+- Neue Audio-Engine in Echtzeit als eigener Prozess (C++ mit JUCE). Wiedergabe beginnt ohne Vorberechnung, Regler wirken beim nächsten Gerätepuffer, Projekte brauchen nur einen Bruchteil des Arbeitsspeichers.
+- Ein Gerätestrom für Wiedergabe, Aufnahme und Live-Spiel: ASIO, WASAPI mit niedriger Latenz, ALSA und JACK. Live gespielte Noten und Mithören laufen durch Plug-ins und Fader der Spur.
+- VST3-Plug-ins mit eigenem Fenster, vollständig gespeichertem Zustand und Latenzausgleich. Nach einem Absturz der Engine startet **Play** sie neu.
+- Aufgenommene Drum Kits Virtuosity Drums und Big Rusty Drums in der Library, Download auf Nachfrage.
+- Grenze für Quelldateien und Aufnahmen von 5 auf 30 Minuten angehoben.
+- PortAudio, Pedalboard und der alte Mixer sind entfallen.
+- Drum Kits aus Audiodateien mit Anschlagstufen, Wechselsamples, Mikrofonen und Hi-Hats, die sich gegenseitig abschneiden. Dazu Drum Kit Designer und Import von SFZ-Kits.
+
+- Aufklappbare Takes mit Quick Swipe Comping, eigener Autopunch-Bereich, Track Stacks mit Hauptspur, Screensets.
+- Flex Time mit Markern, Tempoerkennung für Audioregionen, gleitende Tempoänderungen.
+- Akkordspur mit Erkennung aus MIDI, MIDI Transform, Note Repeat, Aftertouch, MIDI FX Note Repeater und Randomizer.
+- **Measure…** in den Audioeinstellungen bestimmt die Aufnahmekorrektur über Lautsprecher und Mikrofon.
+- VCA-Fader, Pegel- und Lautheitsanzeige, Stimmgerät und 18 weitere Patches.
+
+- Schnellere Wiedergabe nach Änderungen und blockweises Lesen geeigneter Aufnahmeausschnitte.
+- Lokale Audiogeräte-Einstellungen, ASIO-fähige Windows-Bibliothek, Monitoring und synchrone Mehrspuraufnahme.
+- Projektpakete mit geprüften Audioquellen sowie erneute Zuordnung lokal installierter Plug-ins.
+
+- Studio in Tracks mit Tempospur, Taktwechseln, Session Players, Live Loops und aufklappbaren Track Stacks.
+- Flex Pitch für einstimmige Audioregionen und Notensatz mit MusicXML- und PDF-Ausgabe.
+- VST3 und Audio Units über Pedalboard sowie Raumklangexport als ADM BWF und 7.1.4-WAV.
+
+- Tracks workspace rebuilt after Logic Pro: control bar with LCD, library, inspector with channel strips, mixer, smart controls, editors, browser, lists and notes.
+- Software instrument tracks (synth, sampler, drum kit) with patches, MIDI regions, piano roll, step sequencer, Musical Typing, MIDI recording and MIDI file import/export.
+- Nine timeline tools with a second tool on Ctrl, region loops, non-destructive quantize, markers, pan automation, cycle changes during playback, bounce in place.
+- Touch and latch automation for volume and pan, MIDI FX (arpeggiator, chord trigger, transposer, velocity), Capture as Recording, tap tempo and Go to Position.
+- Step input and track alternatives. The arpeggiator and the velocity processor work while playing live.
+- Pitch bend and modulation wheel: live, recorded, drawn in the piano roll and kept in MIDI files. Tracks can be hidden.
+- Automation of every plug-in control including touch and latch, mixer groups, autopunch and sustain pedal.
+- Take folders with comping by marquee range, one take per cycle run, and side chains for compressor and noise gate.
+- Eight buses with sends, master inserts and plug-in windows, including channel EQ, compressor, limiter, noise gate and pitch shift.
+- Reassignable key commands, Save/Save As, recent projects, autosave with crash recovery, bounce to WAV, FLAC or Ogg and track stems.
+- Optional ElevenLabs SFX v3/v2 generator shared by desktop and REST jobs.
+- Prompt, duration, loop and influence controls, per-user Windows DPAPI credentials and environment override.
+- Persistent source cache and provider provenance; preview/export reuse the same take, with no automatic retry after uncertain submissions.
+- Explicit cue selection, prompt JSON and dry-run support for game asset exports.
+- DAW-style interface: neutral dark theme, control bar with workspace switch, centred transport and LCD, and panel toggles (Inspector I, Mixer X, Automation A, Library Y, Space play/stop, Ctrl+1/2 views).
+- Menus reorganised into File, Edit, Sound, Samples, View and Settings. The arrangement's tool strip sits above the tracks and its inspector moves to the left.
+- Sound Designer library groups generators by category with search. Inspector values drop trailing zeros and show units (dB, Hz, s, st, ct).
+
+## 1.3.0
+
+- Layers driven by time-varying curves: partial banks, shaped noise bands and Chebyshev waveshapers.
+- `audio/imitation.py` measures a sound and rebuilds it from those layers, with adjustable detail, averaging of several sources and a render-compare-correct loop. No source audio enters the result.
+
+## 1.2.0
+
+- Seeded sample pools for sample and granular layers, with all source hashes retained in presets.
+- Shared swing and impact motion with per-layer bindings.
+- Inharmonic damped modes for impact layers and optional oversampling for FM and waveshaping.
+- Imported impulse responses with full or early-reflections convolution.
+- Spectrogram view using the render worker's FFT frames.
+
+## 1.1.0
+
+- ARPG-Rezepte mit getrennten Reglern für Bassgewicht, Körnung und Verzerrung.
+- Separat editierbarer dumpfer Swoosh und kurzer heller Swish bei Schwert- und Dolchbewegungen.
+- Zusätzliche Druck- und Geräuschlayer mit eigenen Hüllkurven und Filtern.
+
+## 1.0.0
+
+- Zeitabhängiges Wiedergabespektrum mit FFT-Fenstern aus dem Render-Worker.
+- Konfigurierbare Ausklingzeit für Layer-Filter, Layer-Effekte und Master-Effekte.
+- Persistente Desktop- und API-Jobhistorie mit Erkennung unterbrochener Aufträge nach einem Neustart.
+- Windows-Standalone-Build mit Desktop- und API-Smoke-Test.
+
+## 0.9.0
+
+- Ausbau von Layer-Editor, Sample-Bibliothek, Time-Stretching, Vorschau, Playhead, A/B, Undo/Redo und Preset-Vergleich.
+- Additive, subtraktive und granulare Synthese, Filtermodulation, Tremolo und zwölf Layer-/Master-Effekte.
+- 34 ARPG-Rezepte mit eigenen Defaults und maschinenlesbaren Grenzen.
+- API-Revisionen, erneute Renderings und Variationen mit begrenzter, gewichteter Randomisierung und Locks.
+- Desktop-Batch-Export, Jobübersicht, sichere Abbruchpunkte, Godot-PCM-Export und optionale LUFS-Normalisierung.
+- Windows-Standalone-Build und automatisierte DSP-, API-, Desktop- und Godot-Importprüfungen.
+
+## 0.2.0
+
+- FM-Feedback und konfigurierbare Pitch-Hüllkurve mit unverändertem Klang für bisherige Presets.
+- Master-Fades im gemeinsamen Renderpfad für Vorschau und Export.
+- Reproduzierbares TPDF-Dither beim 16- und 24-Bit-PCM-Export.
+- Regressionstests für FM, Fades und Dither sowie API-/Render-Parität mit den neuen Optionen.
+
+## 0.1.0
+
+- Phase 1 mit dunkler PySide6-Workstation und lokalem FastAPI-Server.
+- Gemeinsame, validierte Sound-, Layer-, Preset-, Asset- und Jobmodelle.
+- Reproduzierbare FM- und Noise-Synthese, nichtdestruktive Sample-Layer und Vier-Layer-Startpreset.
+- Wellenform, SoundDevice-Wiedergabe und WAV-Ausgabe in drei Auflösungen.
+- JSON-Projekte, unveränderliche Preset-Revisionen und Asset-Verknüpfung.
+- REST-Generator-Schemata, Sample-Import und asynchrone Batch-Aufträge.
+- Automatisierte DSP-, Export-, Desktop-, Preset-, API- und Jobtests.
+
+
+
+
+

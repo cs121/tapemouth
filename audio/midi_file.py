@@ -1,0 +1,220 @@
+"""Standard MIDI file import and export for MIDI regions."""
+
+from dataclasses import dataclass, field
+
+from models.musical_time import MAX_EVENTS, TempoChange, MeterChange
+from audio.midi import decode_wheel, wheel_message
+from models.arrangement import CONTROLS, MAX_AUTOMATION_BEAT, MAX_NOTES, MidiNote, control_points
+
+DIVISION = 480
+MAX_BYTES = 16 * 1024 * 1024
+
+
+@dataclass
+class MidiPart:
+    name: str
+    channel: int
+    notes: list = field(default_factory=list)
+    wheels: dict = field(default_factory=dict)
+
+    def curves(self):
+        return {name: control_points(pairs) for name, pairs in self.wheels.items()}
+
+
+@dataclass
+class MidiSong:
+    parts: list
+    bpm: float | None = None
+    signature: tuple | None = None
+    markers: list = field(default_factory=list)
+    tempos: dict = field(default_factory=dict)
+    meters: dict = field(default_factory=dict)
+
+    def apply_time(self, model, offset=0):
+        def bounded(bpm):
+            return round(max(40, min(300, bpm)), 3)
+
+        if self.bpm:
+            model.bpm = bounded(self.bpm)
+        model.bpm_ramp = False
+        if self.signature:
+            model.numerator, model.denominator = self.signature
+        model.tempos = [TempoChange(beat=beat + offset, bpm=bounded(bpm))
+                        for beat, bpm in sorted(self.tempos.items()) if beat + offset <= MAX_AUTOMATION_BEAT][:MAX_EVENTS]
+        model.meters = [MeterChange(beat=beat + offset, numerator=n, denominator=d)
+                        for beat, (n, d) in sorted(self.meters.items()) if beat + offset <= MAX_AUTOMATION_BEAT][:MAX_EVENTS]
+
+
+class Reader:
+    def __init__(self, data):
+        self.data = data
+        self.position = 0
+
+    def take(self, count):
+        if self.position + count > len(self.data):
+            raise ValueError("The MIDI file ends unexpectedly.")
+        chunk = self.data[self.position:self.position + count]
+        self.position += count
+        return chunk
+
+    def number(self, count):
+        return int.from_bytes(self.take(count), "big")
+
+    def variable(self):
+        value = 0
+        for _ in range(4):
+            byte = self.number(1)
+            value = value << 7 | byte & 127
+            if byte < 128:
+                return value
+        raise ValueError("The MIDI file contains an invalid length.")
+
+
+def read_midi(data):
+    if len(data) > MAX_BYTES:
+        raise ValueError("The MIDI file exceeds 16 MiB.")
+    reader = Reader(data)
+    if reader.take(4) != b"MThd":
+        raise ValueError("This is not a standard MIDI file.")
+    header = Reader(reader.take(reader.number(4)))
+    header.number(2)
+    tracks, division = header.number(2), header.number(2)
+    if division & 0x8000 or not division:
+        raise ValueError("MIDI files with SMPTE time are not supported.")
+    song = MidiSong([])
+    for _ in range(tracks):
+        if reader.position >= len(data):
+            break
+        kind, length = reader.take(4), reader.number(4)
+        body = reader.take(length)
+        if kind == b"MTrk":
+            read_track(Reader(body), division, song)
+    song.parts = [part for part in song.parts if part.notes]
+    return song
+
+
+def read_track(reader, division, song):
+    time, status, name = 0, 0, ""
+    held, parts = {}, {}
+
+    def release(channel, pitch, end):
+        start, velocity = held.pop((channel, pitch))
+        part = parts.setdefault(channel, MidiPart("", channel))
+        beat = start / division
+        if len(part.notes) < MAX_NOTES and beat < MAX_AUTOMATION_BEAT:
+            part.notes.append(MidiNote(pitch=pitch, start=beat, length=max(1 / 64, (end - start) / division),
+                                       velocity=velocity))
+
+    while reader.position < len(reader.data):
+        time += reader.variable()
+        byte = reader.number(1)
+        if byte >= 0x80:
+            status = byte
+        else:
+            reader.position -= 1
+        if status == 0xFF:
+            kind = reader.number(1)
+            content = reader.take(reader.variable())
+            if kind == 3 and not name:
+                name = content.decode("utf-8", "replace").strip()
+            elif kind == 6:
+                song.markers.append((time / division, content.decode("utf-8", "replace").strip()))
+            elif kind == 0x51 and len(content) == 3:
+                bpm = 60_000_000 / max(1, int.from_bytes(content, "big"))
+                if time:
+                    song.tempos[time / division] = bpm
+                else:
+                    song.bpm = bpm
+            elif kind == 0x58 and len(content) >= 2 and 1 <= content[0] <= 16 and 1 <= content[1] <= 4:
+                meter = content[0], 2 ** content[1]
+                if time:
+                    song.meters[time / division] = meter
+                else:
+                    song.signature = meter
+            elif kind == 0x2F:
+                break
+        elif status in (0xF0, 0xF7):
+            reader.take(reader.variable())
+        elif status >= 0x80:
+            command, channel = status & 0xF0, status & 15
+            first = reader.number(1) & 127
+            second = reader.number(1) & 127 if command not in (0xC0, 0xD0) else 0
+            if command in (0x80, 0x90):
+                if (channel, first) in held:
+                    release(channel, first, time)
+                if command == 0x90 and second:
+                    held[channel, first] = time, second
+            elif (wheel := decode_wheel(command, first, second)) is not None and time / division < MAX_AUTOMATION_BEAT:
+                name_of_wheel, value = wheel
+                part = parts.setdefault(channel, MidiPart("", channel))
+                part.wheels.setdefault(name_of_wheel, []).append((time / division, value))
+        else:
+            raise ValueError("The MIDI file contains an event without a status.")
+    for channel, pitch in tuple(held):
+        release(channel, pitch, time)
+    for channel, part in sorted(parts.items()):
+        part.name = name or f"MIDI Channel {channel + 1}"
+        part.notes.sort(key=lambda note: (note.start, note.pitch))
+        song.parts.append(part)
+
+
+def encode_variable(value):
+    groups = [value & 127]
+    while value := value >> 7:
+        groups.append(value & 127 | 128)
+    return bytes(reversed(groups))
+
+
+def encode_track(events):
+    """Events are (tick, order, bytes); releases sort before attacks on the same tick."""
+    body, time = bytearray(), 0
+    for tick, _, message in sorted(events, key=lambda event: event[:2]):
+        body += encode_variable(tick - time) + message
+        time = tick
+    body += b"\x00\xff\x2f\x00"
+    return b"MTrk" + len(body).to_bytes(4, "big") + bytes(body)
+
+
+def meta(kind, content):
+    return b"\xff" + bytes([kind]) + encode_variable(len(content)) + content
+
+
+def write_midi(arrangement, rows=None):
+    """Export the MIDI regions of a project (or of some track rows) with loops, tempo and markers."""
+    clock = arrangement.clock
+    tempo = round(60_000_000 / clock.bpms[0])
+    conductor = [(0, 0, meta(0x51, tempo.to_bytes(3, "big"))),
+                 (0, 0, meta(0x58, bytes([arrangement.numerator, arrangement.denominator.bit_length() - 1, 24, 8])))]
+    conductor += [(round(beat * DIVISION), 0, meta(0x51, round(60_000_000 / bpm).to_bytes(3, "big")))
+                  for beat, bpm in zip(clock.beats[1:], clock.bpms[1:])]
+    conductor += [(round(p.beat * DIVISION), 0, meta(0x58, bytes((p.numerator, p.denominator.bit_length() - 1, 24, 8))))
+                  for p in arrangement.meters]
+    conductor += [(round(marker.beat * DIVISION), 1, meta(6, marker.name.encode())) for marker in arrangement.markers]
+    chunks = [encode_track(conductor)]
+    for row, track in enumerate(arrangement.tracks):
+        if track.kind != "instrument" or (rows is not None and row not in rows):
+            continue
+        channel = 9 if track.instrument.kind == "drums" else (len(chunks) - 1) % 9
+        events = [(0, 0, meta(3, track.name.encode()))]
+        for clip in track.clips:
+            if clip.mute:
+                continue
+            total = arrangement.region_beats(clip)
+            repeat = 0.0
+            while repeat < total - 1e-6:
+                for start, length, pitch, velocity in clip.played_notes():
+                    if repeat + start < total:
+                        first = round((clip.beat + repeat + start) * DIVISION)
+                        last = max(first + 1, round((clip.beat + min(total, repeat + start + length)) * DIVISION))
+                        events.append((first, 3, bytes([0x90 | channel, pitch, velocity])))
+                        events.append((last, 1, bytes([0x80 | channel, pitch, 0])))
+                for control in CONTROLS:
+                    changes = [(beat, value) for beat, value in clip.played_controls(control) if repeat + beat < total]
+                    if changes:
+                        changes.append((min(clip.beats, total - repeat), 0))
+                    events += [(round((clip.beat + repeat + beat) * DIVISION), 2, wheel_message(control, channel, value))
+                               for beat, value in changes]
+                repeat += clip.beats
+        chunks.append(encode_track(events))
+    header = b"MThd" + (6).to_bytes(4, "big") + (1).to_bytes(2, "big") + len(chunks).to_bytes(2, "big")
+    return header + DIVISION.to_bytes(2, "big") + b"".join(chunks)

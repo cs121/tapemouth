@@ -1,0 +1,376 @@
+// Turns messages of the application into graphs and keeps everything alive that the audio thread may still read.
+#pragma once
+#include <map>
+#include <mutex>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <juce_audio_processors/juce_audio_processors.h>
+#include "engine.h"
+
+struct Reader {
+    const uint8_t* at;
+    size_t left;
+
+    Reader(const void* data, size_t size) : at(static_cast<const uint8_t*>(data)), left(size) {}
+    const uint8_t* bytes(size_t count) {
+        if (count > left) throw std::runtime_error("Truncated message");
+        const auto* start = at;
+        at += count, left -= count;
+        return start;
+    }
+    template <typename T> T get() {
+        T value;
+        std::memcpy(&value, bytes(sizeof(T)), sizeof(T));
+        return value;
+    }
+    int integer() { return static_cast<int>(get<int64_t>()); }
+    int64_t whole() { return get<int64_t>(); }
+    uint64_t id() { return get<uint64_t>(); }
+    double real() { return get<double>(); }
+    bool flag() { return get<int64_t>() != 0; }
+    size_t count(size_t item) {
+        const auto n = get<int64_t>();
+        if (n < 0 || static_cast<uint64_t>(n) > left / std::max<size_t>(1, item)) throw std::runtime_error("Invalid length");
+        return static_cast<size_t>(n);
+    }
+    std::string text() {
+        const auto n = count(1);
+        const auto* start = bytes(n);
+        return {reinterpret_cast<const char*>(start), n};
+    }
+    template <typename T> std::vector<T> list() {
+        const auto n = count(sizeof(T));
+        std::vector<T> values(n);
+        if (n) std::memcpy(static_cast<void*>(values.data()), bytes(n * sizeof(T)), n * sizeof(T));
+        return values;
+    }
+    Curve curve() {
+        auto points = list<Point>();
+        for (size_t i = 1; i < points.size(); ++i)
+            if (!(points[i - 1].frame <= points[i].frame)) throw std::runtime_error("Unordered curve");
+        return points;
+    }
+    Param param() { Param p; p.value = real(), p.curve = curve(); return p; }
+};
+
+struct Recording {
+    juce::MemoryMappedFile file;
+    explicit Recording(const std::string& path)
+        : file(juce::File(juce::String::fromUTF8(path.c_str())), juce::MemoryMappedFile::readOnly) {
+        if (!file.getData()) throw std::runtime_error("Cannot open " + path);
+    }
+    const float* data() const { return static_cast<const float*>(file.getData()); }
+    int64_t frames() const { return static_cast<int64_t>(file.getSize() / (2 * sizeof(float))); }
+};
+
+struct Recordings {  // every file is mapped once
+    std::mutex lock;
+    std::map<std::string, std::weak_ptr<Recording>> files;
+    std::shared_ptr<Recording> open(const std::string& path) {
+        const std::scoped_lock guard(lock);
+        auto found = files[path].lock();
+        if (!found) files[path] = found = std::make_shared<Recording>(path);
+        return found;
+    }
+};
+
+struct PluginNode : Node, NoteSink {
+    std::shared_ptr<juce::AudioPluginInstance> plugin;
+    juce::AudioBuffer<float> buffer;
+    juce::MidiBuffer midi;
+
+    PluginNode(std::shared_ptr<juce::AudioPluginInstance> instance, double hz, bool instrument)
+        : Node(kPlugin, hz, instrument ? 0 : instance->getLatencySamples()), plugin(std::move(instance)) {
+        buffer.setSize(std::max({2, plugin->getTotalNumInputChannels(), plugin->getTotalNumOutputChannels()}), kQuantum);
+        midi.ensureSize(4096);
+    }
+    void run(float* x, int n, const float*) override {
+        juce::AudioBuffer<float> part(buffer.getArrayOfWritePointers(), buffer.getNumChannels(), n);
+        part.clear();
+        for (int c = 0; c < 2; ++c) {
+            float* y = part.getWritePointer(c);
+            for (int i = 0; i < n; ++i) y[i] = x[2 * i + c];
+        }
+        const juce::ScopedTryLock guard(plugin->getCallbackLock());
+        if (guard.isLocked()) plugin->processBlock(part, midi);
+        midi.clear();
+        const int right = plugin->getTotalNumOutputChannels() > 1 ? 1 : 0;
+        for (int c = 0; c < 2; ++c) {
+            const float* y = part.getReadPointer(c ? right : 0);
+            for (int i = 0; i < n; ++i) x[2 * i + c] = std::isfinite(y[i]) ? y[i] : 0.f;
+        }
+    }
+    void note(int offset, int pitch, double velocity) override {
+        midi.addEvent(velocity > 0 ? juce::MidiMessage::noteOn(1, pitch, static_cast<float>(velocity))
+                                   : juce::MidiMessage::noteOff(1, pitch), offset);
+    }
+    void wheel(int offset, double bend, double depth) override {
+        midi.addEvent(juce::MidiMessage::pitchWheel(1, std::clamp(static_cast<int>(8192 + 8191 * bend), 0, 16383)), offset);
+        midi.addEvent(juce::MidiMessage::controllerEvent(1, 1, std::clamp(static_cast<int>(127 * depth), 0, 127)), offset);
+    }
+    void silence() override { midi.addEvent(juce::MidiMessage::allNotesOff(1), 0); }
+};
+
+struct Plugins {  // loaded on the message thread
+    std::mutex lock;
+    std::map<uint64_t, std::shared_ptr<juce::AudioPluginInstance>> loaded;
+    std::shared_ptr<juce::AudioPluginInstance> get(uint64_t id) {
+        const std::scoped_lock guard(lock);
+        auto found = loaded.find(id);
+        if (found == loaded.end()) throw std::runtime_error("The plug-in is not loaded");
+        return found->second;
+    }
+};
+
+struct Instance {
+    int rate;
+    Recordings& recordings;
+    Plugins& plugins;
+    std::vector<float> accent, normal;
+    std::unique_ptr<Engine> engine;
+    std::mutex lock, producer;
+    std::map<uint64_t, std::shared_ptr<Events>> events;
+    std::map<uint64_t, std::shared_ptr<Ir>> irs;
+    std::map<uint64_t, std::weak_ptr<Node>> nodes;
+    std::map<uint64_t, std::weak_ptr<Strip>> strips;
+    std::map<int64_t, std::shared_ptr<Recording>> live;
+    struct Kept { std::shared_ptr<Graph> graph; int64_t released = -1; };
+    std::map<uint64_t, Kept> graphs;
+    std::shared_ptr<Graph> latest;
+    uint64_t version = 0;
+
+    Instance(int hz, std::vector<float> high, std::vector<float> low, Recordings& r, Plugins& p)
+        : rate(hz), recordings(r), plugins(p), accent(std::move(high)), normal(std::move(low)) {
+        if (rate < 8000 || rate > 192000 || accent.empty() || accent.size() != normal.size())
+            throw std::runtime_error("Invalid engine settings");
+    }
+
+    void read_events(Reader& in) {
+        const auto id = in.id();
+        auto result = std::make_shared<Events>();
+        std::vector<std::shared_ptr<Recording>> files;
+        for (auto n = in.count(8); n--;) files.push_back(recordings.open(in.text()));
+        auto list = in.list<Event>();
+        for (size_t n = in.count(24); n--;) {
+            Control c;
+            c.origin = in.whole(), c.bend = in.curve(), c.depth = in.curve();
+            result->controls.push_back(std::move(c));
+        }
+        int64_t start = INT64_MIN, reach = INT64_MIN;
+        for (Event& e : list) {
+            int64_t index;  // travels in the place of the pointer: file number and first frame
+            std::memcpy(&index, &e.audio, sizeof(index));
+            if (e.start < start || e.frames < 0 || e.gate < 0 || e.pitch < 0 || e.pitch > 127 ||
+                e.control < 0 || e.control > static_cast<int64_t>(result->controls.size()) || e.cut < 0)
+                throw std::runtime_error("Invalid event");
+            start = e.start, reach = e.reach = std::max(reach, e.start + e.frames);
+            e.audio = nullptr;
+            if (index < 0) continue;
+            const auto file = static_cast<size_t>(index >> 40);
+            const int64_t first = index & ((int64_t(1) << 40) - 1);
+            if (file >= files.size() || first + e.frames > files[file]->frames()) throw std::runtime_error("Event leaves its recording");
+            e.audio = files[file]->data() + 2 * first;
+        }
+        result->list = std::move(list);
+        for (auto& f : files) result->keep.push_back(std::move(f));
+        const std::scoped_lock guard(lock);
+        events[id] = std::move(result);
+    }
+
+    void read_ir(Reader& in) {
+        const auto id = in.id();
+        const auto audio = in.list<float>();
+        const auto frames = std::min<size_t>(audio.size() / 2, static_cast<size_t>(8 * rate));
+        if (!frames) throw std::runtime_error("Empty impulse response");
+        auto ir = std::make_shared<Ir>(audio.data(), static_cast<int>(frames));
+        const std::scoped_lock guard(lock);
+        irs[id] = std::move(ir);
+    }
+
+    void read_drop(Reader& in) {
+        const std::scoped_lock guard(lock);
+        for (auto id : in.list<uint64_t>()) events.erase(id), irs.erase(id);
+    }
+
+    std::shared_ptr<Node> node(uint64_t id, int kind, int option, uint64_t plugin) {
+        auto found = nodes[id].lock();
+        if (found) {
+            if (found->kind != kind) throw std::runtime_error("A node changed its kind");
+            return found;
+        }
+        if (kind == kPlugin) found = std::make_shared<PluginNode>(plugins.get(plugin), rate, option != 0);
+        else found = make_node(kind, rate, option);
+        if (!found) throw std::runtime_error("Unknown effect");
+        nodes[id] = found;
+        return found;
+    }
+
+    Effect read_effect(Reader& in, Graph& g, size_t tracks, int depth = 0) {
+        if (depth > 2) throw std::runtime_error("Effects are nested too deeply");
+        Effect e;
+        const auto id = in.id();
+        e.kind = in.integer();
+        const int option = in.integer();
+        const auto plugin = in.id();
+        e.key = in.integer(), e.delay = in.integer(), e.key_delay = in.integer(), e.latency = in.integer();
+        if (e.key >= static_cast<int>(tracks) || e.key < -1 || e.delay < 0 || e.delay > 8000 || e.key_delay < 0 ||
+            e.key_delay > 16000 || option < 0 || option > 65536) throw std::runtime_error("Invalid effect");
+        e.mix = in.param();
+        for (auto n = in.count(16); n--;) e.params.push_back(in.param());
+        if (e.params.size() > kMaxParams) throw std::runtime_error("Too many parameters");
+        for (auto n = in.count(16); n--;) {
+            IrStep step;
+            step.frame = in.real();
+            const auto found = irs.find(in.id());
+            if (found == irs.end()) throw std::runtime_error("Missing impulse response");
+            step.ir = found->second.get();
+            g.keep.push_back(found->second);
+            e.irs.push_back(step);
+        }
+        for (auto n = in.count(16); n--;) e.children.push_back(read_effect(in, g, tracks, depth + 1));
+        static constexpr int kNeeded[] = {3, 4, 41, 6, 6, 3, 2, 3, 2, 1, 3, 3, 1, 1, 1, 1, 0, 0};
+        if (e.kind < 0 || e.kind > kPlugin || static_cast<int>(e.params.size()) < kNeeded[e.kind] ||
+            (e.kind == kDrive && option != 1 && option != 2 && option != 4 && option != 8)) throw std::runtime_error("Invalid effect settings");
+        auto owned = node(id, e.kind, option, plugin);
+        e.node = owned.get();
+        g.keep.push_back(std::move(owned));
+        return e;
+    }
+
+    Channel read_channel(Reader& in, Graph& g, size_t tracks, size_t buses) {
+        Channel c;
+        const auto id = in.id();
+        auto strip = strips[id].lock();
+        if (!strip) strips[id] = strip = std::make_shared<Strip>(rate);
+        c.strip = strip.get();
+        g.keep.push_back(std::move(strip));
+        c.structure = in.id();
+        if (const auto source = in.id()) {
+            const auto found = events.find(source);
+            if (found == events.end()) throw std::runtime_error("Missing events");
+            c.events = found->second;
+        }
+        c.source = in.integer();
+        const auto synth = in.list<double>();
+        if (synth.size() == kSynthFields) std::memcpy(&c.synth, synth.data(), sizeof(Synth));
+        else throw std::runtime_error("Invalid instrument");
+        if (c.source == 1 && !(c.synth.voices >= 1 && c.synth.voices <= 7)) throw std::runtime_error("Invalid instrument");
+        if (c.source == 2) {
+            const auto key = in.id();
+            const auto plugin = in.id();
+            auto owned = node(key, kPlugin, 1, plugin);
+            c.plugin = owned.get();
+            g.keep.push_back(std::move(owned));
+        }
+        for (auto n = in.count(16); n--;) c.effects.push_back(read_effect(in, g, tracks));
+        for (auto n = in.count(24); n--;) {
+            Route r{};
+            r.bus = in.integer(), r.delay = in.integer(), r.level = in.real();
+            if (r.bus < 0 || r.bus >= static_cast<int>(buses) || r.delay < 0 || r.delay > 16000) throw std::runtime_error("Invalid route");
+            c.routes.push_back(r);
+        }
+        c.latency = in.whole(), c.left = in.real(), c.right = in.real();
+        c.volume = in.curve(), c.pan = in.curve();
+        return c;
+    }
+
+    void read_graph(Reader& in) {
+        const std::scoped_lock guard(lock);
+        auto g = std::make_shared<Graph>();
+        g->version = ++version;
+        g->mix = in.id(), g->seek = in.id(), g->cycle = in.id();
+        g->frames = in.whole(), g->target = in.whole(), g->first = in.whole(), g->last = in.whole();
+        g->fade_in = in.whole(), g->fade_out = in.whole(), g->latency = in.whole(), g->preroll = in.whole();
+        g->loop = in.flag(), g->endless = in.flag(), g->click = in.flag(), g->playing = in.flag();
+        g->tempos = in.list<Tempo>(), g->meters = in.list<Meter>();
+        if (g->tempos.empty() || g->meters.empty()) throw std::runtime_error("The graph has no tempo");
+        const auto tracks = in.count(64), buses = in.count(64);
+        if (tracks > kMaxTracks || !buses || buses > kMaxBuses) throw std::runtime_error("Too many channels");
+        for (size_t i = 0; i < tracks; ++i) g->tracks.push_back(read_channel(in, *g, tracks, buses));
+        for (size_t i = 0; i < buses; ++i) g->buses.push_back(read_channel(in, *g, tracks, buses));
+        std::set<int> seen;
+        for (auto row : in.list<int64_t>()) {
+            if (row < 0 || row >= static_cast<int64_t>(tracks) || !seen.insert(static_cast<int>(row)).second) throw std::runtime_error("Invalid order");
+            g->order.push_back(static_cast<int>(row));
+        }
+        prefetch(*g, g->target, rate / 2);
+        latest = g;
+        graphs[g->version] = {g, -1};
+        if (!engine) engine = std::make_unique<Engine>(rate, accent, normal, g.get());
+        else if (const auto skipped = engine->send(g.get())) graphs.erase(skipped);
+        collect();
+    }
+
+    void collect() {
+        if (!engine) return;
+        const auto reached = engine->reached.load(std::memory_order_acquire);
+        Reading reading{};
+        engine->read(reading);
+        for (auto it = graphs.begin(); it != graphs.end();) {
+            if (it->first >= reached) break;
+            // Convolutions fade from their former response for a moment after the exchange.
+            if (it->second.released < 0) it->second.released = reading.processed;
+            if (reading.processed - it->second.released > 4 * kLarge) it = graphs.erase(it);
+            else ++it;
+        }
+    }
+
+    void command(Reader& in) {
+        const std::scoped_lock guard(lock);
+        Command c;
+        c.type = static_cast<Command::Type>(std::clamp(in.integer(), 0, 4));
+        const auto strip = strips[in.id()].lock();
+        c.pitch = std::clamp(in.integer(), 0, 127), c.key = in.whole(), c.frames = in.whole(), c.wait = std::max<int64_t>(0, in.whole());
+        c.velocity = in.real(), c.gain = in.real(), c.right = in.real(), c.release = in.real(), c.bend = in.real(), c.depth = in.real();
+        c.stops[0] = in.id(), c.stops[1] = in.id();
+        const auto path = in.text();
+        c.strip = strip.get();
+        if (c.type == Command::SampleOn) {
+            auto file = recordings.open(path);
+            c.audio = file->data(), c.frames = file->frames();
+            for (int64_t i = 0; i < 2 * c.frames; i += 1024) touched += c.audio[i];
+            Reading reading{};
+            if (engine) engine->read(reading);
+            for (auto it = live.begin(); it != live.end();)  // nothing rings longer than a minute
+                it = it->first < reading.processed - 60 * int64_t(rate) ? live.erase(it) : std::next(it);
+            int64_t slot = reading.processed;
+            while (live.count(slot)) ++slot;
+            live[slot] = std::move(file);
+        }
+        if (engine && strip) engine->commands.push(c);
+    }
+
+    volatile float touched = 0;
+
+    // Read what sounds soon, so that the audio thread never waits for the disk.
+    void prefetch(const Graph& g, int64_t position, int64_t length) {
+        float sum = 0;
+        for (const auto& t : g.tracks) {
+            if (!t.events) continue;
+            const auto& list = t.events->list;
+            auto e = std::upper_bound(list.begin(), list.end(), position, [](int64_t at, const Event& x) { return at < x.reach; });
+            for (; e != list.end() && e->start < position + length; ++e) {
+                if (!e->audio) continue;
+                const auto first = std::max(position, e->start) - e->start, last = std::min(position + length, e->start + e->frames) - e->start;
+                for (auto i = first; i < last; i += 512) sum += e->audio[2 * i];
+            }
+        }
+        touched = sum;
+    }
+
+    void look_ahead() {
+        std::shared_ptr<Graph> g;
+        Reading reading{};
+        {
+            const std::scoped_lock guard(lock);
+            if (!engine) return;
+            g = latest;
+            engine->read(reading);
+            collect();
+        }
+        if (!g || !reading.playing) return;
+        prefetch(*g, reading.position, 3 * rate);
+        if (reading.loop) prefetch(*g, reading.first, rate);
+    }
+};
