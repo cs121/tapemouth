@@ -5,7 +5,7 @@ from math import log
 from pathlib import Path
 from time import monotonic
 
-from PySide6.QtCore import QPoint, QSignalBlocker, QSize, Qt, Signal
+from PySide6.QtCore import QPoint, QSignalBlocker, QSize, Qt, QThreadPool, Signal
 from PySide6.QtWidgets import (
     QComboBox, QFileDialog, QInputDialog, QLabel, QMenu, QMessageBox, QPushButton, QSlider, QSplitter, QStackedWidget, QToolButton,
     QVBoxLayout, QWidget,
@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 from app.theme import COLORS
 from audio.engine_playback import EnginePlayback, ProjectSound
 from audio.engine_plugins import culprit
-from audio.engine_process import device_loss, last_crash
+from audio.engine_process import EngineError, device_loss, last_crash
 from audio.plugin_catalog import PluginCatalog
 from audio.engine_session import render_arrangement
 from audio.flex_time import warp_peaks
@@ -54,6 +54,7 @@ from gui.start_page import StartPage
 from gui.step_sequencer import StepSequencer
 from gui.takes import TakeEditing
 from gui.studio import Studio
+from gui.worker import Worker
 from models.arrangement import (
     MAX_CLIPS, MAX_MARKERS, MAX_NOTES, MAX_START_BEAT, MAX_TRACKS, Arrangement, AudioClip, AudioTrack, Marker, MidiClip,
 )
@@ -1138,8 +1139,31 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
 
     def attach_sound(self):
         """Open the output for live notes and monitoring while the project is stopped."""
+        if self.preparing_sound is not None:  # the window must not wait for it
+            raise EngineError("The audio device and the plug-ins are not ready yet.")
         _, settings = self.window.current()
         return self.project_sound.attach(self.sounding_model(), settings)
+
+    def prepare_sound(self, failed):
+        """Do the same in the background. A driver takes a second to open, a large plug-in much longer to load."""
+        if self.preparing_sound is not None:
+            return
+        _, settings = self.window.current()
+        model = self.sounding_model().model_copy(deep=True)
+        worker = self.preparing_sound = Worker(lambda: self.project_sound.attach(model, settings))
+
+        def finish(message=None):
+            self.preparing_sound = None
+            if message is None:
+                self.update_playing_effects()  # what was changed in the meantime
+                self.sound(self.live.open)
+            else:
+                self.awaited = None
+                failed(message)
+
+        worker.signals.result.connect(lambda _: finish(), Qt.ConnectionType.QueuedConnection)
+        worker.signals.error.connect(finish, Qt.ConnectionType.QueuedConnection)
+        QThreadPool.globalInstance().start(worker)
 
     def tick(self):
         if self.live.error:

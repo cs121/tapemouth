@@ -128,6 +128,13 @@ class MidiRecording:
         except (OSError, ValueError) as exc:
             self.window.statusBar().showMessage(f"No sound: {exc}")
 
+    def open_sound(self):
+        """Have the device ready before the first note."""
+        if self.project_sound.ready:
+            self.sound(self.live.open)
+        else:
+            self.prepare_sound(lambda message: self.window.statusBar().showMessage(f"No sound: {message}"))
+
     def audition_note(self, pitch, velocity=96):
         if self.playback is None:
             self.sound(lambda: self.live.play_note(pitch, velocity))
@@ -279,7 +286,7 @@ class MidiRecording:
             self.typing.played.connect(self.play_note)
         self.typing.setVisible(not self.typing.isVisible())
         if self.typing.isVisible():
-            self.sound(self.live.open)
+            self.open_sound()
             self.show_live_instrument()
             if self.live_track() is None:
                 self.window.statusBar().showMessage("Select an instrument track to play it.")
@@ -293,7 +300,7 @@ class MidiRecording:
             if name is None:
                 return
             device = resolve_port(name, input_ports())
-            self.live.open()
+            self.open_sound()
             self.midi_input = MidiInput(device, self.play_note, self.play_control)
         except (OSError, ValueError) as exc:
             self.window.statusBar().showMessage(f"MIDI input: {exc}")

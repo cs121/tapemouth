@@ -30,6 +30,11 @@ class ProjectSound:
     def active(self):
         return self.session is not None and self.session.process.alive and self.session.mix is not None
 
+    @property
+    def ready(self):
+        """Whether live notes can start at once: the device is open and the plug-ins of the project are loaded."""
+        return self.active and self.session.process.device is not None
+
     def compile(self, model, settings, cancelled=None, drafts=None):
         """Return (session, mix) for the device's sample rate."""
         with self.lock:
@@ -71,7 +76,11 @@ class ProjectSound:
     def attach(self, model, settings):
         """Make the tracks sound while the transport stands still, for live playing and monitoring."""
         with self.lock:
-            settings = self.preview.arrangement_settings(settings)
+            self.preview.attaching = True
+            try:
+                settings = self.preview.arrangement_settings(settings)
+            finally:
+                self.preview.attaching = False
             if not self.active or self.session.rate != settings.sample_rate:
                 self.sync(model, settings)
             if not self.session.attached:

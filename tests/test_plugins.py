@@ -10,9 +10,10 @@ import pytest
 from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox
 
 from audio.engine_plugins import Loaded, PluginRack, register
-from audio.engine_process import PLUGIN_PARAMETERS, EngineError, EngineProcess, Message
+from audio.engine_process import PLUGIN_LOAD, PLUGIN_PARAMETERS, EngineError, EngineProcess, Message
 from audio.engine_session import render_mix
 from audio.plugin_catalog import PluginCatalog
+from audio.preview_manager import PreviewManager
 from gui.automation_writing import INSTRUMENT
 from gui.plugin_manager import PluginManager, PluginPicker
 from models.arrangement import Arrangement, AudioTrack, GroupBus, MidiClip
@@ -114,6 +115,70 @@ def test_manager_scans_and_blocks(desk, folder, monkeypatch):
     manager.grid.item(index, 0).setCheckState(Qt.CheckState.Unchecked)
     assert not PluginCatalog(catalog.file.parent).usable(False)  # it is stored
     manager.reject()
+
+
+@pytest.mark.parametrize("way", ("insert", "keys"))
+def test_the_window_stays_alive_while_driver_and_plugin_take_their_time(desk, tmp_path, monkeypatch, way):
+    view, samples = desk.view, desk.window.workstation.samples
+    spec, _ = register(samples, BUILT["gain"])
+    ask, open_device, shown = EngineProcess.ask, PreviewManager.open, []
+
+    def slow_ask(self, request, *args):
+        sleep(0.8 if request == PLUGIN_LOAD else 0)
+        return ask(self, request, *args)
+
+    def slow_open(self, rate=48000):
+        sleep(0 if view.project_sound.ready else 0.8)
+        return open_device(self, rate)
+
+    monkeypatch.setattr(EngineProcess, "ask", slow_ask)
+    monkeypatch.setattr(PreviewManager, "open", slow_open)
+    monkeypatch.setattr(Loaded, "show_editor", lambda self: shown.append(self.key))
+    effects = [] if way == "insert" else [insert(spec)]
+    view.set_model(Arrangement(tracks=[instrument_track(effects=effects)]))
+    view.select(0, -1)
+    longest, last, begin = 0, monotonic(), monotonic()
+    if way == "insert":
+        view.insert_hosted(("track", 0), 0, spec)
+    else:
+        view.toggle_typing()
+    turned = False
+    while monotonic() < begin + 20 and (view.preparing_sound is not None or (way == "insert" and not shown)):
+        desk.app.processEvents()
+        if not turned and monotonic() > begin + 0.3:
+            turned = True
+            view.set_track_value(0, "gain_db", -6)
+            view.play_note("early", 60, 100)
+            view.play_note("early", 60, 0)
+        now = monotonic()
+        longest, last = max(longest, now - last), now
+        sleep(0.002)
+    assert turned and monotonic() - begin > 1.4 and longest < 0.5
+    desk.wait(lambda: view.live_render.worker is None and view.live_render.pending is None)
+    assert view.running_plugin(view.model.tracks[0].effects[0].plugin) is not None
+    assert view.project_sound.session.mix.tracks[0].left < 0.6  # the fader that moved in the meantime
+    view.play_note("a", 40, 100)
+    assert np.abs(desk.pull(0.3)).max() > 0.01
+
+
+def test_play_is_accepted_while_the_device_opens(desk, tmp_path, monkeypatch):
+    view, open_device = desk.view, PreviewManager.open
+
+    def slow_open(self, rate=48000):
+        with self.lock:
+            sleep(0 if view.project_sound.ready else 0.8)
+            return open_device(self, rate)
+
+    monkeypatch.setattr(PreviewManager, "open", slow_open)
+    view.set_model(Arrangement(tracks=[AudioTrack(name="A", clips=[constant(tmp_path, desk, seconds=2)]), instrument_track()]))
+    view.select(1, -1)
+    view.toggle_typing()
+    sleep(0.2)
+    begin = monotonic()
+    view.play()
+    assert monotonic() - begin < 0.4
+    desk.wait(lambda: view.playback is not None and view.preparing_sound is None)
+    assert np.abs(desk.pull(0.2)).max() > 0.2
 
 
 def test_scanned_plugin_is_added_and_a_crash_blocks_it(desk, folder, tmp_path, monkeypatch):

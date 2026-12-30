@@ -29,6 +29,7 @@
 - 112 Einstellungen für Effekte und 42 für ganze Kanalzüge, bisher 21 und 11.
 - Regions- und Klangeffekte öffnen dieselben Regler wie im Mixer, mit denselben Einstellungen.
 - Bis zu 128 Spuren (bisher 64) und 16 Busse (bisher acht), Sends auf Wunsch vor dem Fader.
+- Audiogerät und Plug-ins öffnen beim Einfügen eines Plug-ins und beim Musical Typing im Hintergrund. Das Fenster bleibt dabei bedienbar.
 - VST3-Plug-ins stehen jetzt in jedem Insert-Slot zwischen den eingebauten Effekten, auch auf Bussen, Trommelzügen und dem Stereo-Ausgang. Alte Projekte werden beim Öffnen übernommen.
 - Alle Regler von VST3-Plug-ins lassen sich automatisieren, auch mit Touch und Latch im Fenster des Plug-ins.
 - VST3-Plug-ins erhalten Tempo, Taktart und Position des Songs, nutzen Side Chain und bieten ihre Werkseinstellungen im Slot-Menü an. Ändert ein Plug-in seine Latenz, gleicht das Programm sie sofort aus.

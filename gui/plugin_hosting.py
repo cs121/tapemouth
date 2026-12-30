@@ -27,6 +27,7 @@ class PluginHosting:
     def init_hosting(self):
         self.awaited = None  # (plug-in, deadline) whose window opens as soon as it is loaded
         self.last_touched = None  # (track, parameter)
+        self.preparing_sound = None  # the worker that opens the device
 
     # ------------------------------------------------------------- places
     def hosted(self):
@@ -82,6 +83,11 @@ class PluginHosting:
         """Show the window of a plug-in. One that is still loading follows as soon as it is ready."""
         if not spec.enabled:
             self.window.fail(f"{spec.name} is off.")
+            return
+        if not self.project_sound.ready:
+            self.awaited = spec, monotonic() + LOAD_PATIENCE
+            self.window.statusBar().showMessage(f"Loading {spec.name}…")
+            self.prepare_sound(self.window.fail)
             return
         try:
             self.attach_sound()
