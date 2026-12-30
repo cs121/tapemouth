@@ -30,7 +30,7 @@ jobs:
       - run: python native/build.py --tests
       - name: Run the tests
         timeout-minutes: 10
-        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} python -m pytest -v -o faulthandler_timeout=90 tests  # names a test that hangs, and where
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} python -m pytest -v -x -o faulthandler_timeout=90 tests  # names a test that hangs, and where
 
   linux-midi:
     runs-on: ubuntu-24.04

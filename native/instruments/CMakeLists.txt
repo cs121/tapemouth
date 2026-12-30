@@ -1,6 +1,8 @@
 # Build the JUCE modules once. Each VST3 links them statically and has its own factory and class ID.
 add_library(instrument-runtime STATIC instrument.cpp editor.cpp)
-set_target_properties(instrument-runtime PROPERTIES POSITION_INDEPENDENT_CODE ON)
+# Hidden as in every JUCE plug-in: Linux would otherwise share JUCE's inline statics between the instruments of one host.
+set_target_properties(instrument-runtime PROPERTIES POSITION_INDEPENDENT_CODE ON
+    C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 target_link_libraries(instrument-runtime PRIVATE juce::juce_audio_plugin_client juce::juce_audio_formats
     juce::juce_recommended_config_flags)
 target_compile_definitions(instrument-runtime PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
