@@ -2,6 +2,8 @@
 
 from functools import partial
 
+from audio.generators.registry import GENERATORS
+from audio.sound_instruments import INSTRUMENTS
 from gui.audio_settings import configure_audio
 from gui.commands import CommandTable
 from gui.drum_designer import import_sfz
@@ -216,9 +218,15 @@ def build_menus(window):
 
     sound = bar.addMenu("&Sound")
     fill(sound, ("render", None))
-    plain(sound, (("Vault Resonance…", window.open_vault), ("Euclidean Drone…", window.open_euclidean_drone),
-                  ("Slice Sampler…", window.open_slice_sampler),
-                  ("Drum Kit from SFZ…", lambda: import_sfz(window.arrangement)), None))
+    for key, name in INSTRUMENTS.items():
+        action = sound.addAction(f"{name}…")
+        action.setStatusTip(f"Create a software instrument track with {name} (VST3)")
+        action.triggered.connect(lambda checked=False, key=key: window.open_sound_instrument(key))
+    plain(sound.addMenu("Offline Recipes"), (
+        ("Euclidean Drone…", window.open_euclidean_drone), ("Vault Resonance…", window.open_vault),
+        ("Slice Sampler…", window.open_slice_sampler),
+        ("Material Resonator…", lambda: window.configure_recipe(GENERATORS["material-resonator"]))))
+    plain(sound, (("Import SFZ Instrument…", lambda: import_sfz(window.arrangement)), None))
     fill(sound, ("randomize", "capture_a", "play_a", None, "save_preset", "duplicate_preset", "compare_versions"))
     sound.addSeparator()
     layer = sound.addMenu("Sample Library")

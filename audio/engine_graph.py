@@ -3,7 +3,9 @@ regions whose processing needs their whole recording, and those are kept in the 
 
 from collections import Counter
 from dataclasses import dataclass, field
+from fractions import Fraction
 from math import ceil, gcd
+from typing import get_args
 
 import numpy as np
 from scipy.signal import resample_poly
@@ -15,24 +17,37 @@ from audio.drum_kit import CHOKE_SECONDS, drum_level, drum_parts
 from audio.engine_effects import EffectSpec, PLUGIN, describe, identity
 from audio.engine_process import Message
 from audio.flex_time import warp
-from audio.instruments import BEND_RANGE, bend_curve, bent_note, drum_note, pitched_sample, render_note
+from audio.instruments import BEND_RANGE, drum_note
 from audio.midi_fx import apply_midi_fx
+from audio.sampler import MAPS
 from audio.samples.waveform_edit import apply_sample_edits
 from audio.stream_cache import cache_for
+from audio.wavetables import table_file
 from models.arrangement import GroupBus
+from models.instrument import FilterType, LfoShape, Source, Target, Warp, Waveform
 from models.musical_time import MusicalTime
 from models.processing import SIDECHAIN_KINDS, Effect
 
 EVENT = np.dtype([(name, "<i8") for name in ("start", "frames", "gate", "reach", "audio")]
                  + [(name, "<f8") for name in ("left", "right", "velocity", "in_length", "in_at", "in_power",
                                                "out_length", "out_at", "out_power")]
-                 + [(name, "<i8") for name in ("cut", "pitch", "envelope", "control")])
+                 + [(name, "<i8") for name in ("cut", "pitch", "turn", "control", "articulation", "tied")])
 RECORDINGS, SYNTH, INSTRUMENT_PLUGIN = range(3)
 MAX_CHANNELS = 128  # native/engine.h: kMaxTracks
 SYNTH_FIELDS = ("osc1", "osc2", "voices", "osc_mix", "osc2_pitch", "detune", "width", "sub", "noise", "fm", "fm_ratio",
                 "fm_decay", "cutoff", "resonance", "env_amount", "filter_decay", "vibrato", "vibrato_rate", "drive",
-                "attack", "decay", "sustain", "release")
-WAVES = {"sine": 0, "triangle": 1, "saw": 2, "square": 3, "noise": 4}
+                "attack", "decay", "sustain", "release", "shape1", "shape2", "warp1", "warp2", "warp_mode1", "warp_mode2",
+                "filter1", "filter2", "cutoff2", "resonance2", "parallel", "key_track", "velocity_track", "filter_attack",
+                "filter_sustain", "filter_release", "lfo1_shape", "lfo1_rate", "lfo1_fade", "lfo2_shape", "lfo2_rate",
+                "lfo2_fade", "mode", "glide", "layer", "articulation", "one_shot")  # native/graph.h: Synth
+CHOICES = {name: {value: float(number) for number, value in enumerate(values)} for names, values in (
+    (("osc1", "osc2"), get_args(Waveform)), (("warp_mode1", "warp_mode2"), get_args(Warp)),
+    (("filter1", "filter2"), get_args(FilterType)), (("lfo1_shape", "lfo2_shape"), get_args(LfoShape)),
+    (("mode",), ("poly", "mono", "legato"))) for name in names}
+SOURCES, TARGETS = get_args(Source), get_args(Target)
+REACH = {"fm": 10, "cutoff": 6, "cutoff 2": 6, "resonance": 10}  # of a full modulation, in the unit of its target
+MODULATIONS = 8
+SYNTH_SIZE = len(SYNTH_FIELDS) + 3 * MODULATIONS + 2
 MAX_DELAY = 8000
 LOOP_FADE = 0.004
 
@@ -72,11 +87,11 @@ class EventList:
         return self.numbers[path], frames
 
     def add(self, start, frames, *, audio=-1, first=0, gate=0, left=1.0, right=1.0, velocity=0.0,
-            fade_in=(0, 0, 1), fade_out=(0, 0, 1), cut=0, pitch=0, envelope=0, control=0):
+            fade_in=(0, 0, 1), fade_out=(0, 0, 1), cut=0, pitch=0, turn=0, control=0, articulation=-1, tied=0):
         if frames > 0:
             source = -1 if audio < 0 else audio << 40 | first
             self.rows.append((start, frames, gate, 0, source, left, right, velocity, *fade_in, *fade_out,
-                              min(cut, frames), pitch, envelope, control))
+                              min(cut, frames), pitch, turn, control, articulation, tied))
             self.end = max(self.end, start + frames)
 
     def finish(self, rate, rows=None):
@@ -198,43 +213,90 @@ def add_notes(events, track, clip, start, end, clock, rate, samples):
     def frame(beat):
         return round(clock.span(clip.beat, clip.beat + beat) * rate)
 
-    control, curve = 0, None
-    if hosted or instrument.kind == "synth":
+    if hosted or instrument.kind != "drums":
+        control = 0
         bend, depth = wheel_curves(clip, clock, rate, start - clock.seconds(clip.beat) * rate)
         if bend[0] or depth[0]:
             events.controls.append((start, bend, depth))
             control = len(events.controls)
-    elif instrument.kind == "sampler":
-        curve = bend_curve(clip, max(1, frame(clip.beats)), lambda beat: clock.span(clip.beat, clip.beat + beat), rate)
+        placed = []
+        for beat, length, pitch, velocity in notes:
+            at = start + frame(beat)
+            gate = max(1, start + frame(beat + length) - at)
+            gate = gate if end is None else min(gate, end - at)
+            if gate > 0:
+                placed.append((at, gate, pitch, velocity))
+        add_played_notes(events, instrument, placed, control, hosted, rate, samples)
+        return
     strokes, ringing = Counter(), {}
     for beat, length, pitch, velocity in notes:
-        first = frame(beat)
-        gate = max(1, frame(beat + length) - first)
-        at = start + first
+        at = start + frame(beat)
         loudness = (velocity / 127) ** 1.4
         room = None if end is None else end - at
         if room is not None and room <= 0:
             continue
-        if hosted or instrument.kind == "synth":
-            gate = gate if room is None else min(gate, room)
-            tail = max(1, round(instrument.release * rate * 1.2))
-            events.add(at, gate + tail, gate=gate, left=loudness, right=loudness, velocity=velocity / 127, pitch=pitch,
-                       control=control)
-        elif instrument.kind == "sampler":
-            add_sampler_note(events, instrument, pitch, velocity, gate, at, room, curve, first, rate, samples, loudness)
+        row = len(events.rows)
+        for stopped in ((instrument.drum_kit.piece(pitch).stops if instrument.drum_kit.piece(pitch) else ())
+                        if instrument.recorded else ()):
+            for index in ringing.pop(stopped, ()):
+                events.rows[index] = choked(events.rows[index], at, rate)
+        for audio, left, right in drum_files(events, instrument, pitch, velocity, strokes[pitch], rate, samples):
+            number, frames = audio
+            frames, cut = (frames, 0) if room is None or frames <= room else (room, round(LOOP_FADE * rate))
+            events.add(at, frames, audio=number, left=left * loudness if not instrument.recorded else left,
+                       right=right * loudness if not instrument.recorded else right, cut=cut, pitch=pitch)
+        strokes[pitch] += 1
+        ringing.setdefault(pitch, []).extend(range(row, len(events.rows)))
+
+
+def add_played_notes(events, instrument, notes, control, hosted, rate, samples):
+    """Notes for a plug-in, the synthesizer or the sampler, which all sound inside the engine."""
+    sampler = instrument.kind == "sampler" and not hosted
+    data = MAPS.load(instrument, samples) if sampler else None
+    switches = instrument.sample_map.switches if sampler and instrument.sample_map is not None else {}
+    style, strokes = -1, Counter()
+    notes = sorted(notes, key=lambda note: (note[0], note[2] not in switches))
+    if instrument.mode != "poly" and not hosted:
+        notes = one_at_a_time([note for note in notes if note[2] not in switches], [note for note in notes if note[2] in switches])
+    for at, gate, pitch, velocity, *tied in notes:
+        if pitch in switches:
+            style = switches[pitch]
+            continue
+        loudness = (velocity / 127) ** 1.4
+        tail = max(1, round(instrument.release * rate * 1.2))
+        length = gate + tail
+        if sampler:
+            whole, after, factor = data.ring(pitch, instrument.one_shot, rate)
+            length = max(gate + round(tail * factor), whole, gate + after)
+            gate = max(gate, whole) if instrument.one_shot else gate
+        events.add(at, length, gate=gate, left=loudness, right=loudness, velocity=velocity / 127, pitch=pitch,
+                   control=control, turn=strokes[pitch], articulation=style, tied=int(any(tied)))
+        strokes[pitch] += 1
+
+
+def one_at_a_time(notes, switches=()):
+    """Overlapping notes for one voice: the latest key wins, and when it comes up the one before sounds again."""
+    marks = sorted([(at, 1, index) for index, (at, *_) in enumerate(notes)] + [(note[0] + note[1], 0, index) for index, note in enumerate(notes)])
+    result, held, current = list(switches), [], None
+
+    def close(at):
+        if current is not None and at > current[0]:
+            begin, index, tied = current
+            result.append((begin, at - begin, *notes[index][2:4], tied))
+
+    for at, down, index in marks:
+        if down:
+            close(at)
+            tied = bool(held)
+            held.append(index)
+            current = at, index, tied
         else:
-            row = len(events.rows)
-            for stopped in ((instrument.drum_kit.piece(pitch).stops if instrument.drum_kit.piece(pitch) else ())
-                            if instrument.recorded else ()):
-                for index in ringing.pop(stopped, ()):
-                    events.rows[index] = choked(events.rows[index], at, rate)
-            for audio, left, right in drum_files(events, instrument, pitch, velocity, strokes[pitch], rate, samples):
-                number, frames = audio
-                frames, cut = (frames, 0) if room is None or frames <= room else (room, round(LOOP_FADE * rate))
-                events.add(at, frames, audio=number, left=left * loudness if not instrument.recorded else left,
-                           right=right * loudness if not instrument.recorded else right, cut=cut, pitch=pitch)
-            strokes[pitch] += 1
-            ringing.setdefault(pitch, []).extend(range(row, len(events.rows)))
+            top = held[-1] == index
+            held.remove(index)
+            if top:
+                close(at)
+                current = (at, held[-1], True) if held else None
+    return sorted(result, key=lambda note: (note[0], len(note)))
 
 
 def choked(row, at, rate):
@@ -245,26 +307,6 @@ def choked(row, at, rate):
     row = list(row)
     row[1], row[14] = frames, fade
     return tuple(row)
-
-
-def add_sampler_note(events, instrument, pitch, velocity, gate, at, room, curve, first, rate, samples, loudness):
-    if curve is not None and np.any(curve[min(first, len(curve) - 1):]):
-        # The recording is read along the pitch curve, so this one note is written out.
-        part = curve[min(first, len(curve) - 1):]
-        key = "bent", instrument.model_dump_json(exclude={"patch", "volume_db", "drum_kit"}), pitch, gate, rate, identity(part.tobytes())
-        number, frames = events.number(key, lambda _: bent_note(
-            lambda held: render_note(instrument, pitch, velocity, held, rate, samples), curve, first, gate))
-        envelope, cut = 0, 0
-    else:
-        number, frames = events.number(("sampler", instrument.sample_id, pitch - instrument.root, rate),
-                                       lambda _: pitched_sample(instrument, pitch, rate, samples))
-        if not instrument.one_shot:
-            frames = min(frames, gate + max(1, round(instrument.release * rate * 1.2)))
-        gate = frames if instrument.one_shot else min(gate, frames)
-        envelope, cut = 2 if instrument.one_shot else 1, max(2, round(0.004 * rate))
-    if room is not None and frames > room:
-        frames, cut = room, round(LOOP_FADE * rate)
-    events.add(at, frames, audio=number, gate=gate, left=loudness, right=loudness, envelope=envelope, cut=cut, pitch=pitch)
 
 
 def drum_files(events, instrument, pitch, velocity, stroke, rate, samples):
@@ -283,7 +325,9 @@ class ChannelSpec:
     strip: int
     events: Events | None = None
     source: int = RECORDINGS
-    synth: tuple = (0.0,) * 24
+    synth: tuple = (0.0,) * SYNTH_SIZE
+    samples: object = None  # SampleData
+    tables: tuple = (0, 0)  # wavetables of the two oscillators
     plugin: tuple = (0, 0)  # node, loaded instance
     effects: list = field(default_factory=list)
     routes: list = field(default_factory=list)  # [bus, delay, level]
@@ -298,7 +342,7 @@ class ChannelSpec:
     def write(self, message):
         structure = identity(self.strip, self.source, self.plugin, [effect.node for effect in self.effects])
         message.key(self.strip, structure, self.events.key if self.events else 0).whole(self.source)
-        message.array(self.synth, "<f8")
+        message.array(self.synth, "<f8").key(self.samples.key if self.samples else 0, *self.tables)
         if self.source == INSTRUMENT_PLUGIN:
             message.key(*self.plugin)
         message.whole(len(self.effects))
@@ -328,16 +372,34 @@ class EngineMix:
     controls: tuple
     responses: dict
     drums: dict = field(default_factory=dict)  # (row, group): index of its channel
+    tables: dict = field(default_factory=dict)  # key: file of the wavetable
 
     def events(self):
         return {track.events.key: track.events for track in self.tracks if track.events}
 
+    def sample_maps(self):
+        return {track.samples.key: track.samples for track in self.tracks if track.samples}
 
-def synth_values(instrument):
+
+def synth_values(instrument, bpm=120):
     if instrument is None:
-        return (0.0,) * 23 + (1.0,)
-    values = [float(WAVES.get(value, value)) for value in (getattr(instrument, name) for name in SYNTH_FIELDS)]
-    return (*values, 10 ** (instrument.volume_db / 20))
+        return (0.0,) * (SYNTH_SIZE - 1) + (1.0,)
+    values = {name: getattr(instrument, name) for name in SYNTH_FIELDS}
+    for name in ("lfo1", "lfo2"):
+        if (beats := getattr(instrument, f"{name}_sync")) != "off":
+            values[f"{name}_rate"] = bpm / 60 / Fraction(beats)
+    numbers = [CHOICES[name][value] if name in CHOICES else float(value) for name, value in values.items()]
+    wheel = False
+    for number in range(MODULATIONS):
+        if number < len(instrument.modulations):
+            item = instrument.modulations[number]
+            # A pitch amount grows with its cube, so that both a fine vibrato and two octaves can be set.
+            amount = 24 * item.amount ** 3 if item.target.startswith("pitch") else item.amount * REACH.get(item.target, 1)
+            numbers += [SOURCES.index(item.source), TARGETS.index(item.target), amount]
+            wheel |= item.source == "wheel" and item.amount != 0
+        else:
+            numbers += [0, 0, 0]
+    return (*map(float, numbers), float(not wheel), 10 ** (instrument.volume_db / 20))
 
 
 def drum_strip(track, row, group):
@@ -348,8 +410,13 @@ def playable(track):
     """The fields that decide what a track plays, without the ones the engine applies while it plays."""
     instrument = track.instrument
     if instrument is not None and track.kind == "instrument":
-        if instrument.kind == "synth" or track.plugin_instrument is not None and track.plugin_instrument.enabled:
-            return "synth", instrument.release
+        if track.plugin_instrument is not None and track.plugin_instrument.enabled:
+            return "plug-in", instrument.release
+        if instrument.kind == "synth":
+            return "synth", instrument.release, instrument.mode
+        if instrument.kind == "sampler":
+            return ("sampler", instrument.release, instrument.mode, instrument.one_shot, instrument.sample_id, instrument.root,
+                    instrument.sample_map)
         return instrument.model_copy(update={"volume_db": 0, "patch": "Init"})
     return None
 
@@ -413,7 +480,7 @@ class Compiler:
         needed = {row for row, control in enumerate(controls) if any(control.gains)}
         for row in tuple(needed):
             needed |= sources[row]
-        channels, ends, drums = [], [], {}
+        channels, ends, drums, tables = [], [], {}, {}
         for row, (track, control) in enumerate(zip(arrangement.tracks, controls)):
             owner = "track", track.uid or row
             channel, events = ChannelSpec(identity(owner)), {}
@@ -424,14 +491,17 @@ class Compiler:
                     events = {}
                 channel.events = events.get(None)
             if track.kind == "instrument" and track.instrument is not None:
-                channel.synth = synth_values(track.instrument)
+                channel.synth = synth_values(track.instrument, clock.bpms[0])
                 if track.plugin_instrument is not None and track.plugin_instrument.enabled:
                     loaded = self.plugins.load(track.plugin_instrument, (owner, "instrument"), rate, True)
                     channel.source, channel.plugin = INSTRUMENT_PLUGIN, (identity(owner, "source", loaded.key), loaded.key)
                     channel.total = loaded.latency
                     channel.synth = (*channel.synth[:-1], 1.0)  # the volume belongs to the sound it replaces
-                elif track.instrument.kind == "synth":
+                elif track.instrument.kind != "drums":
                     channel.source = SYNTH
+                    channel.tables = self.wavetables(track.instrument, tables)
+                    if track.instrument.kind == "sampler":
+                        channel.samples = self.sample_map(track.instrument, keep)
             else:
                 channel.synth = synth_values(None)
             channel.effects = self.inserts(track.played_effects, track.plugins, owner, clock)
@@ -475,7 +545,22 @@ class Compiler:
             for effect in channel.effects:
                 responses.update((identity(*key), key) for key in effect.used_responses())
         places = {(row, group): number for row, strips in drums.items() for group, number in strips.items()}
-        return EngineMix(rate, frames, clock, channels, buses, order, names, output.total, (controls, master), responses, places)
+        return EngineMix(rate, frames, clock, channels, buses, order, names, output.total, (controls, master), responses, places, tables)
+
+    def sample_map(self, instrument, keep):
+        """The recordings of a sampler. A knob must not wait until those of a new patch are unpacked."""
+        if keep and MAPS.ready(instrument, self.samples) is None:
+            raise ValueError("The recordings of this instrument are still being loaded.")
+        return MAPS.load(instrument, self.samples)
+
+    def wavetables(self, instrument, tables):
+        keys = [0, 0]
+        for place, (shape, name) in enumerate(((instrument.osc1, instrument.table1), (instrument.osc2, instrument.table2))):
+            if shape == "wavetable":
+                path = table_file(name, self.samples)
+                keys[place] = identity("wavetable", path)
+                tables[keys[place]] = path
+        return tuple(keys)
 
     def drum_strips(self, track, row, events, clock):
         """[(group, effects of the model, channel)]"""

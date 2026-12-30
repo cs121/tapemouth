@@ -16,11 +16,11 @@ from services.sound_library import PACKS, SoundLibrary, available_patches
 from services.storage import atomic_write
 
 USER = "User"
-MISSING = "missing"  # category of recorded kits that can be downloaded
+MISSING = "missing"  # category of recorded instruments that can be downloaded
 
 
 class Download:
-    """A kit on its way. The worker writes `share`, the panel shows it."""
+    """An instrument on its way. The worker writes `share`, the panel shows it."""
 
     def __init__(self, pack):
         self.pack, self.share, self.cancelled = pack, None, Event()
@@ -136,22 +136,22 @@ class LibraryPanel(QFrame):
                 if needle in name.casefold():
                     self.entries.addItem(name)
                     self.entries.item(self.entries.count() - 1).setData(Qt.ItemDataRole.UserRole, category)
-            if category == "Drum Kit":
-                self.add_missing(needle)
+            if self.instrument:
+                self.add_missing(needle, category)
         self.delete_button.setEnabled(USER in categories)
         self.mark_current()
 
-    def add_missing(self, needle):
+    def add_missing(self, needle, category):
         library = SoundLibrary()
         for number, pack in enumerate(PACKS):
-            if needle in pack.name.casefold() and not library.installed(pack):
+            if pack.category == category and needle in pack.name.casefold() and not library.installed(pack):
                 self.entries.addItem(self.missing_text(pack))
                 item = self.entries.item(self.entries.count() - 1)
                 item.setData(Qt.ItemDataRole.UserRole, MISSING)
                 item.setData(Qt.ItemDataRole.UserRole + 1, number)
                 item.setForeground(self.palette().placeholderText())
                 item.setIcon(icon("download"))
-                item.setToolTip(f"Recorded drums. Click to download, click again to stop.\n{pack.credit}")
+                item.setToolTip(f"Recorded instrument. Click to download, click again to stop.\n{pack.credit}")
 
     def missing_text(self, pack):
         running = self.downloads.get(pack.name)
@@ -164,7 +164,7 @@ class LibraryPanel(QFrame):
                 item.setText(self.missing_text(PACKS[item.data(Qt.ItemDataRole.UserRole + 1)]))
 
     def download(self, pack):
-        """Fetch a kit in the background, or offer to stop it."""
+        """Fetch an instrument in the background, or offer to stop it."""
         if (running := self.downloads.get(pack.name)) is not None:
             answer = QMessageBox.question(self, "Download Sounds", (
                 f"Stop downloading {pack.name}?\n\nFinished files are kept, so that it can continue later."))

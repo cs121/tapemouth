@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QCheckBox, QFileDialog, QGridLayout, QHBoxLayout,
 
 from audio.drum_kit import recorded_kit
 from audio.patches import Patch
-from audio.sfz import read_sfz
+from audio.sfz import is_drum_kit, read_instrument, read_sfz
 from gui.chrome import clear
 from gui.knob_panel import ModelKnobs
 from gui.plugins import SettingsStore
@@ -318,23 +318,31 @@ def edit_drum_kit(view, row):
 
 
 def import_sfz(view, row=None):
-    """Load an SFZ drum kit with its recordings into the library and onto the track, or onto a new one."""
-    filename, _ = QFileDialog.getOpenFileName(view, "Import SFZ Drum Kit", "", "SFZ (*.sfz)")
+    """Load an SFZ instrument or drum kit with its recordings into the library and onto the track, or onto a new one."""
+    filename, _ = QFileDialog.getOpenFileName(view, "Import SFZ Instrument", "", "SFZ (*.sfz)")
     if not filename:
         return
     samples = view.window.workstation.samples
 
-    def finished(kit):
-        instrument = Instrument(kind="drums", patch=kit.name, drum_kit=kit, volume_db=-4)
+    def read():
+        if not is_drum_kit(filename):
+            return read_instrument(filename, samples)
+        kit = read_sfz(filename, samples)
+        return Instrument(kind="drums", patch=kit.name, drum_kit=kit, volume_db=-4)
+
+    def finished(instrument):
         if row is not None and row < len(view.model.tracks) and view.model.tracks[row].kind == "instrument":
             view.load_patch(row, instrument, ())
         else:
             view.add_instrument_track(instrument)
         try:
-            save_kit(view, SettingsStore.file_name(kit.name) or "Drum Kit", instrument)
+            save_kit(view, SettingsStore.file_name(instrument.patch) or "Instrument", instrument)
         except OSError as exc:
             view.window.fail(str(exc))
             return
-        view.window.statusBar().showMessage(f"Imported {kit.name}: {len(kit.pieces)} drums, {len(kit.mics)} microphones")
+        kit = instrument.drum_kit
+        found = (f"{len(kit.pieces)} drums, {len(kit.mics)} microphones" if kit
+                 else f"{len({zone.sample_id for zone in instrument.sample_map.zones})} recordings")
+        view.window.statusBar().showMessage(f"Imported {instrument.patch}: {found}")
 
-    view.window.start("Importing the drum kit…", lambda: read_sfz(filename, samples), finished)
+    view.window.start("Importing the instrument…", read, finished)

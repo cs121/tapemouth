@@ -115,6 +115,7 @@ class MidiRecording:
             row = next((row for row, other in enumerate(self.model.tracks) if other is track), 0)
             self.live.set_instrument(track.instrument, track_strip(track, row), track.plugin_instrument,
                                      {group: drum_strip(track, row, group) for group in track.drum_channels})
+        self.live.follow()
         playable = self.midi_input is not None or (self.typing is not None and self.typing.isVisible())
         if playable and track is not None and track.instrument != self.warmed:
             self.warmed = track.instrument

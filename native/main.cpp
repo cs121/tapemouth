@@ -17,7 +17,7 @@ namespace {
 enum Request {
     kCreate = 1, kClose, kEvents, kResponse, kDrop, kGraph, kCommand, kRender, kPlay, kHalt, kDevices, kDevice,
     kSound, kPluginScan, kPluginLoad, kPluginState, kPluginEditor, kPluginDrop, kLatency, kPluginParameters,
-    kFeed, kFeedStop, kInput, kDescribe, kPanel, kListen, kAdvance
+    kFeed, kFeedStop, kInput, kDescribe, kPanel, kListen, kAdvance, kSamples, kWavetableFile
 };
 constexpr uint32_t kMagic = 0x41455247;
 constexpr size_t kMaxMessage = size_t(1) << 30;
@@ -288,6 +288,8 @@ struct Host : juce::AudioIODeviceCallback {
             }
             case kEvents: { auto i = instance(in.id()); i->read_events(in); break; }
             case kResponse: { auto i = instance(in.id()); i->read_ir(in); break; }
+            case kSamples: { auto i = instance(in.id()); i->read_samples(in); break; }
+            case kWavetableFile: { auto i = instance(in.id()); i->read_table(in); break; }
             case kDrop: { auto i = instance(in.id()); i->read_drop(in); break; }
             case kGraph: { auto i = instance(in.id()); i->read_graph(in); break; }
             case kCommand: { auto i = instance(in.id()); i->command(in); break; }
@@ -384,7 +386,7 @@ struct Host : juce::AudioIODeviceCallback {
                     const std::scoped_lock guard(plugins.lock);
                     if (auto found = plugins.loaded.find(id); found != plugins.loaded.end()) gone = found->second, plugins.loaded.erase(found);
                 }
-                on_message_thread([&] { editors.erase(id); return 0; });
+                on_message_thread([&] { editors.erase(id); gone.reset(); return 0; });  // its library must not go while messages for it run
                 break;
             }
             case kListen: {  // the output since a frame count, for the meters

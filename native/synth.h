@@ -1,135 +1,348 @@
-// One voice of the synthesizer. audio/instruments.py describes the same sound offline.
+// One voice of the synthesizer or the sampler. Envelopes and LFOs are functions of its age, so it can start in mid-note.
 #pragma once
-#include "dsp.h"
+#include "oscillators.h"
 
 constexpr double kWheelHz = 5.5;
 constexpr double kWheelDepth = 0.5;
 constexpr double kBendRange = 2;
 constexpr int64_t kHeld = int64_t(1) << 60;
+constexpr int kSegment = 16;  // modulation moves once per segment
 
-inline double blep(double phase, double step) {
-    if (phase < step) { const double t = phase / step; return 2 * t - t * t - 1; }
-    if (phase > 1 - step) { const double t = (phase - 1) / step; return t * t + 2 * t + 1; }
-    return 0;
-}
+enum Oscillator { kSine, kTriangle, kSaw, kSquare, kNoise, kWavetable, kString, kBody };
+enum FilterType { kFilterOff, kLow12, kLow24, kBand, kHigh, kNotch };
+enum PlayMode { kPoly, kMono, kLegato };
+enum Source { kEnvelope2, kLfo1, kLfo2, kVelocity, kKey, kWheel, kRandom };
+enum Target { kNotePitch, kSecondPitch, kShape1, kShape2, kWarp1, kWarp2, kMix, kFm, kNoiseLevel, kCutoff, kCutoff2, kResonance, kDriveAmount,
+              kVolume, kPan, kTargets };
 
-struct Noise {
-    uint32_t state = 0x9e3779b9;
-    double next() {
-        state ^= state << 13, state ^= state >> 17, state ^= state << 5;
-        return state * (2.0 / 4294967296.0) - 1;
+struct Svf {  // stays calm while its frequency moves
+    double low[2]{}, band[2]{};
+
+    double tick(int type, double g, double k, int c, double x) {
+        const double a1 = 1 / (1 + g * (g + k)), a2 = g * a1, a3 = g * a2;
+        const double v3 = x - low[c], v1 = a1 * band[c] + a2 * v3, v2 = low[c] + a2 * band[c] + a3 * v3;
+        band[c] = 2 * v1 - band[c], low[c] = 2 * v2 - low[c];
+        if (type == kBand) return k * v1;
+        if (type == kHigh) return x - k * v1 - v2;
+        if (type == kNotch) return x - k * v1;
+        return v2;
     }
 };
 
-inline double wave(int shape, double cycles, double step, Noise& noise) {
-    if (shape == 4) return noise.next();
-    if (shape == 0) return sine(cycles);
-    const double phase = cycles - std::floor(cycles);
-    if (shape == 1) return 4 * std::abs(phase - 0.5) - 1;
+struct Filter {
+    Svf first, second;
+    double g = 0;
+    bool ready = false;
+
+    static double warped(double frequency, double rate) { return std::tan(kPi * std::clamp(frequency, 16.0, 0.47 * rate) / rate); }
+
+    double tick(int type, double at, double k, int c, double x) {
+        const double y = first.tick(type, at, k, c, x);
+        return type == kLow24 ? second.tick(type, at, 1.4142135623730951, c, y) : y;
+    }
+};
+
+inline double wave(int shape, double phase, double step, double width, Noise& noise) {
+    if (shape == kNoise) return noise.next();
+    if (shape == kSine) return sine(phase);
+    if (shape == kTriangle) return 4 * std::abs(phase - 0.5) - 1 + 8 * (blamp(phase < 0.5 ? phase + 0.5 : phase - 0.5, step) - blamp(phase, step));
     const double saw = 2 * phase - 1 - blep(phase, step);
-    if (shape == 2) return saw;
-    const double other = phase < 0.5 ? phase + 0.5 : phase - 0.5;
+    if (shape == kSaw) return saw;
+    const double half = 0.5 - 0.45 * width, other = phase < 1 - half ? phase + half : phase + half - 1;
     return saw - (2 * other - 1 - blep(other, step));
 }
 
-struct Voice {
-    bool active = false, live = false;
-    int64_t key = 0, age = 0, gate = 0, order = 0, cut = -1;
-    int pitch = 60;
-    double level = 0, gain = 0, held = 0, track = 0;
-    double carrier[7]{}, second[7]{}, start[7]{}, bend = 0;
-    Noise noise;
-    Biquad filter;
-    BiquadState state;
+inline double lfo(int shape, double cycles, uint32_t seed) {
+    const double cycle = whole(cycles), phase = cycles - cycle;
+    if (shape == 0) return sine(phase);
+    if (shape == 1) return 1 - 4 * std::abs(phase < 0.75 ? phase - 0.25 : phase - 1.25);
+    if (shape == 2) return 1 - 2 * phase;
+    if (shape == 3) return phase < 0.5 ? 1 : -1;
+    Noise steps;  // a new value every cycle
+    steps.state = (static_cast<uint32_t>(static_cast<int64_t>(cycle)) * 2654435761u ^ seed) | 1u;
+    steps.next(), steps.next();
+    return steps.next();
+}
 
-    void begin(int note, double velocity, double loudness, int64_t length, int64_t elapsed, double rate, const Synth& s) {
+struct Voice {
+    bool active = false, live = false, ringing = false;  // a ringing voice ignores the end of its note
+    int64_t key = 0, control = 0, age = 0, gate = 0, order = 0, cut = -1, cut_length = 1;
+    int pitch = 60, slot = 0;
+    double level = 0, gain = 0, held = 0, track = 0, track2 = 0, random = 0, length = 1;  // `length` scales the release
+    double start[7]{}, slide_from = 0, slide_to = 0;  // semitones above `pitch`
+    int64_t slide_at = 0, turn_at = -1, turn_gate = 0;
+    double turn_to = 0;
+    uint32_t seed = 1;
+    Noise noise;
+    Filter filters[2];
+    Drive drives[2];
+    bool driving = false;
+    double before[kTargets]{};
+    bool primed = false;
+    StringLine strings[2];
+    Body bodies[2];
+    const Zone* zone = nullptr;
+    Reader32 reader;
+
+    void begin(int note, double velocity, double loudness, int64_t frames, int64_t elapsed, double rate, uint32_t chance) {
+        const int place = slot;
         *this = Voice{};
-        active = true, pitch = note, level = velocity, gain = loudness, gate = length, age = elapsed;
-        noise.state = 0x9e3779b9u * static_cast<uint32_t>(note + 71);
-        const double base = 440 * std::exp2((note - 69) / 12.0), seconds = static_cast<double>(elapsed) / rate;
-        for (int v = 0; v < 7; ++v) start[v] = s.voices > 1 ? 0.5 + 0.5 * noise.next() : 0;
-        track = base * seconds;  // cycles of the played pitch so far
-        if (elapsed > length) held = shape(length, s, rate);
+        slot = place, active = true, pitch = note, level = velocity, gain = loudness, gate = frames, age = elapsed;
+        seed = chance * 2654435761u ^ static_cast<uint32_t>(note + 71) * 0x9e3779b9u;
+        noise.state = seed | 1u;
+        noise.next(), noise.next();
+        random = noise.next();
+        for (double& s : start) s = 0.5 + 0.5 * noise.next();
+        track = track2 = base(rate) * static_cast<double>(std::max<int64_t>(0, elapsed));  // cycles of the played pitch so far
     }
+
+    void sample(const Zone& z, double rate) {
+        zone = &z;
+        const double step = std::exp2((pitch - z.root) * z.key_track / 12) * z.rate / rate;
+        reader.at = z.start + static_cast<double>(std::max<int64_t>(0, age)) * step;
+        if (Reader32::looped(z, true)) reader.wrap(z);
+        else if (reader.at >= z.end - 1) active = false;
+    }
+
+    double base(double rate) const { return 440 * std::exp2((pitch - 69) / 12.0) / rate; }
 
     static double shape(int64_t frame, const Synth& s, double rate) {
         const double t = static_cast<double>(frame) / rate, attack = std::max(s.attack, 0.0015);
         return t < attack ? t / attack : s.sustain + (1 - s.sustain) * std::exp(-4 * (t - attack) / s.decay);
     }
 
-    void release() { gate = std::min(gate, age); }
-    void kill(double rate) { if (cut < 0) cut = static_cast<int64_t>(0.005 * rate); }
+    double loudness(int64_t frame, const Synth& s, double rate) const {
+        return ringing ? 1 : shape(frame, s, rate);
+    }
 
-    // `bend_from` and `bend_to` are semitones, `wheel` the depth of the vibrato from the modulation wheel.
-    void render(const Synth& s, double rate, float* out, int frames, double bend_from, double bend_to) {
-        const int64_t end = gate >= kHeld ? kHeld : gate + std::max<int64_t>(1, static_cast<int64_t>(s.release * rate * 1.2));
-        const int64_t fade = std::max<int64_t>(2, static_cast<int64_t>(0.004 * rate));
-        const int voices = static_cast<int>(s.voices), osc1 = static_cast<int>(s.osc1), osc2 = static_cast<int>(s.osc2);
-        const double base = 440 * std::exp2((pitch - 69) / 12.0) / rate;
-        double ratio1[7], ratio2[7], left[7], right[7];
-        for (int v = 0; v < voices; ++v) {
-            const double at = voices > 1 ? 2.0 * v / (voices - 1) - 1 : 0, cents = at * s.detune;
-            ratio1[v] = std::exp2(cents / 1200);
-            ratio2[v] = std::exp2((s.osc2_pitch + (s.detune - cents) / 100) / 12);
-            const double angle = (1 + at * s.width) * kPi / 4, scale = std::sqrt(2.0 / voices) * 0.5;
-            left[v] = std::cos(angle) * scale, right[v] = std::sin(angle) * scale;
-        }
-        const double cutoff = s.cutoff * std::exp2((pitch - 60) / 24.0 + 1.5 * (level - 0.8));
-        const bool filtered = s.env_amount != 0 || cutoff < 18000;
-        const double drive = 1 + 9 * s.drive, undrive = 1 / std::sqrt(drive);
-        const double fm_fall = std::exp(-1 / (rate * s.fm_decay)), loudness = gain * s.gain;
-        for (int done = 0; done < frames && active;) {
-            const int n = std::min(16, frames - done);
-            const double seconds = static_cast<double>(age) / rate;
-            if (filtered) {
-                double f = cutoff;
-                if (s.env_amount != 0) f *= std::exp2(s.env_amount * level * std::exp(-seconds / s.filter_decay));
-                filter = Biquad::design(Shape::Lowpass, std::clamp(f, 20.0, 20000.0), rate, s.resonance);
+    // Falls to its sustain level like the first version did, so that old sounds keep their character.
+    double envelope(const Synth& s, double t, double held_for) const {
+        const double attack = s.filter_attack;
+        double value = t < attack ? t / attack : s.filter_sustain + (1 - s.filter_sustain) * std::exp(-(t - attack) / s.filter_decay);
+        if (t > held_for) value -= std::min(value, s.filter_sustain) * (1 - std::exp(-5 * (t - held_for) / s.filter_release));
+        return value;
+    }
+
+    void release() {
+        if (age < 0 && !live) active = false;
+        gate = std::min(gate, std::max<int64_t>(0, age));
+    }
+    void kill(double rate, double seconds = 0.005) {
+        if (age < 0) active = false;
+        if (cut < 0) cut = cut_length = std::max<int64_t>(1, static_cast<int64_t>(seconds * rate));
+    }
+
+    double slide(double rate, double glide, int64_t at) const {
+        if (slide_from == slide_to) return slide_to;
+        const double p = glide <= 0 ? 1 : std::clamp(static_cast<double>(at - slide_at) / (glide * rate), 0.0, 1.0);
+        return slide_from + (slide_to - slide_from) * p;
+    }
+
+    void modulate(const Synth& s, double rate, int64_t at, double wheel, double* m) const {
+        std::fill_n(m, kTargets, 0.0);
+        const double t = static_cast<double>(at) / rate, held_for = static_cast<double>(gate) / rate;
+        for (const Modulation& x : s.modulations) {
+            if (x.amount == 0) continue;
+            double value = 0;
+            switch (static_cast<int>(x.source)) {
+                case kEnvelope2: value = envelope(s, t, held_for); break;
+                case kLfo1: value = lfo(static_cast<int>(s.lfo1_shape), t * s.lfo1_rate, seed) * (s.lfo1_fade > 0 ? std::min(1.0, t / s.lfo1_fade) : 1); break;
+                case kLfo2: value = lfo(static_cast<int>(s.lfo2_shape), t * s.lfo2_rate, seed * 7u) * (s.lfo2_fade > 0 ? std::min(1.0, t / s.lfo2_fade) : 1); break;
+                case kVelocity: value = level; break;
+                case kKey: value = (pitch - 60) / 60.0; break;
+                case kWheel: value = wheel; break;
+                case kRandom: value = random; break;
             }
-            auto semitones = [&](int at) {
-                const double t = seconds + at / rate;
-                double b = bend_from + (bend_to - bend_from) * (done + at) / frames;
-                if (s.vibrato > 0) b += s.vibrato * std::min(1.0, t / 0.35) * sine(s.vibrato_rate * t);
-                return b;
+            m[std::clamp(static_cast<int>(x.target), 0, kTargets - 1)] += value * x.amount;
+        }
+        if (s.env_amount != 0) m[kCutoff] += s.env_amount * level * envelope(s, t, held_for);
+        m[kNotePitch] += slide(rate, s.glide, at);
+        if (s.vibrato > 0) m[kNotePitch] += s.vibrato * std::min(1.0, t / 0.35) * sine(s.vibrato_rate * t);
+    }
+
+    // `bend_from` and `bend_to` are semitones, `wheel` is the position of the modulation wheel.
+    void render(const Channel& c, double rate, float* out, int frames, double bend_from, double bend_to, double wheel) {
+        const Synth& s = c.synth;
+        auto finish = [&] {
+            return gate >= kHeld ? kHeld : gate + std::max<int64_t>(1, static_cast<int64_t>(s.release * length * rate * 1.2));
+        };
+        const int64_t fade = std::max<int64_t>(2, static_cast<int64_t>(0.004 * rate));
+        const int voices = static_cast<int>(s.voices), osc[2] = {static_cast<int>(s.osc1), static_cast<int>(s.osc2)};
+        const int warps[2] = {static_cast<int>(s.warp_mode1), static_cast<int>(s.warp_mode2)};
+        const double base = this->base(rate);
+        double ratio[2][7]{}, left[7]{}, right[7]{};
+        if (!zone)
+            for (int v = 0; v < voices; ++v) {
+                const double at = voices > 1 ? 2.0 * v / (voices - 1) - 1 : 0, cents = at * s.detune;
+                ratio[0][v] = std::exp2(cents / 1200);
+                ratio[1][v] = std::exp2((s.osc2_pitch + (s.detune - cents) / 100) / 12);
+                const double angle = (1 + at * s.width) * kPi / 4, scale = std::sqrt(2.0 / voices) * 0.5;
+                left[v] = std::cos(angle) * scale, right[v] = std::sin(angle) * scale;
+            }
+        const int filter1 = static_cast<int>(s.filter1), filter2 = static_cast<int>(s.filter2);
+        const double fm_fall = std::exp(-1 / (rate * s.fm_decay)), loud = gain * s.gain;
+        const double tracked = (pitch - 60) / 12.0 * s.key_track + s.velocity_track * (level - 0.8);
+        const double zone_step = zone ? std::exp2((pitch - zone->root) * zone->key_track / 12) * zone->rate / rate : 0;
+        for (int done = 0; done < frames && active;) {
+            int n = std::min(kSegment, frames - done);
+            if (turn_at >= 0) {  // a tied note begins
+                if (age >= turn_at) {
+                    slide_from = slide(rate, s.glide, age), slide_to = turn_to, slide_at = age, gate = turn_gate, turn_at = -1;
+                } else n = static_cast<int>(std::min<int64_t>(n, turn_at - age));
+            }
+            const int64_t end = finish();
+            const double seconds = static_cast<double>(age) / rate;
+            if (!primed) modulate(s, rate, age, wheel, before);
+            double after[kTargets], now[kTargets], step[kTargets];
+            modulate(s, rate, age + n, wheel, after);
+            for (int k = 0; k < kTargets; ++k) now[k] = before[k], step[k] = (after[k] - before[k]) / n;
+            const double bend0 = bend_from + (bend_to - bend_from) * done / frames + before[kNotePitch];
+            const double bend1 = bend_from + (bend_to - bend_from) * (done + n) / frames + after[kNotePitch];
+            double speed = bend0 == 0 && bend1 == 0 ? 1 : std::exp2(bend0 / 12);
+            const double faster = bend0 == bend1 ? 1 : std::exp2((bend1 - bend0) / 12 / n);
+            const double second = before[kSecondPitch] == 0 && after[kSecondPitch] == 0 ? 1 : std::exp2((before[kSecondPitch] + after[kSecondPitch]) / 24);
+
+            // Filters. An open low-pass costs nothing.
+            auto tune = [&](Filter& f, int type, double cutoff, double extra0, double extra1, double& g, double& dg) {
+                if (type == kFilterOff || (type <= kLow24 && cutoff >= 18000 && extra0 == 0 && extra1 == 0)) return false;
+                const double to = Filter::warped(std::min(20000.0, cutoff * std::exp2(extra1)), rate);
+                if (!f.ready) f.g = Filter::warped(std::min(20000.0, cutoff * std::exp2(extra0)), rate), f.ready = true;
+                g = f.g, dg = (to - f.g) / n, f.g = to;
+                return true;
             };
-            const double b0 = semitones(0), b1 = semitones(n);
-            double speed = b0 == 0 && b1 == 0 ? 1 : std::exp2(b0 / 12);
-            const double faster = b0 == b1 ? 1 : std::exp2((b1 - b0) / 12 / n);
-            double index = s.fm > 0 ? s.fm * level * std::exp(-seconds / s.fm_decay) / (2 * kPi) : 0;
+            double g1 = 0, dg1 = 0, g2 = 0, dg2 = 0;
+            const bool one = tune(filters[0], filter1, s.cutoff * std::exp2(tracked), before[kCutoff], after[kCutoff], g1, dg1);
+            const bool two = tune(filters[1], filter2, s.cutoff2 * std::exp2(tracked), before[kCutoff2], after[kCutoff2], g2, dg2);
+            const double k1 = 1 / std::clamp(s.resonance + after[kResonance], 0.3, 20.0), k2 = 1 / std::max(0.3, s.resonance2);
+            const bool beside = s.parallel != 0 && one && two;
+            const bool driven = s.drive + before[kDriveAmount] > 0 || s.drive + after[kDriveAmount] > 0;
+
+            const double block = 1 - 2 * kPi * 4 / rate;  // 4 Hz
+            float sound[2 * kSegment]{};
+            int count = n;
+            if (zone) count = play_zone(zone_step * speed, faster, n, rate, sound);
+            else play_oscillators(c, osc, warps, ratio, left, right, voices, base, second, fm_fall, seconds, n, rate, now, step, speed, faster, sound);
+
             for (int i = 0; i < n; ++i, ++age) {
-                if (age >= end) { active = false; break; }
-                double l = 0, r = 0;
-                for (int v = 0; v < voices; ++v) {
-                    double sum = 0;
-                    if (s.osc_mix < 1) {
-                        double cycles = track * ratio1[v] + start[v];
-                        if (index > 0) cycles += index * sine(track * ratio1[v] * s.fm_ratio);
-                        sum += (1 - s.osc_mix) * wave(osc1, cycles, base * ratio1[v] * speed, noise);
-                    }
-                    if (s.osc_mix > 0) sum += s.osc_mix * wave(osc2, track * ratio2[v] + start[v] * 0.7, base * ratio2[v] * speed, noise);
-                    l += sum * left[v], r += sum * right[v];
+                if (age >= end || i >= count) { active = false; break; }
+                double x[2] = {sound[2 * i], sound[2 * i + 1]};
+                const double drive = driven ? 1 + 9 * std::clamp(s.drive + now[kDriveAmount] + step[kDriveAmount] * i, 0.0, 1.5) : 1;
+                const double undrive = driven ? 1 / std::sqrt(drive) : 1;
+                const bool fresh = driven && !driving;
+                driving = driven;
+                for (int ch = 0; ch < 2; ++ch) {
+                    const double dry = x[ch];
+                    if (one) x[ch] = filters[0].tick(filter1, g1, k1, ch, dry);
+                    if (beside) x[ch] = 0.7 * (x[ch] + filters[1].tick(filter2, g2, k2, ch, dry));
+                    if (fresh) drives[ch].begin(x[ch] * drive);
+                    if (driven) x[ch] = drives[ch].tick(x[ch] * drive, block) * undrive;
+                    if (two && !beside) x[ch] = filters[1].tick(filter2, g2, k2, ch, x[ch]);
                 }
-                if (s.sub > 0) { const double low = 0.5 * s.sub * sine(0.5 * track); l += low, r += low; }
-                if (s.noise > 0) l += 0.35 * s.noise * noise.next(), r += 0.35 * s.noise * noise.next();
-                if (filtered) l = state.tick(filter, 0, l), r = state.tick(filter, 1, r);
-                if (s.drive > 0) l = std::tanh(l * drive) * undrive, r = std::tanh(r * drive) * undrive;
+                g1 += dg1, g2 += dg2;
                 double amp;
-                if (age < gate) {
-                    amp = held = shape(age, s, rate);
-                } else {
-                    if (age == gate) held = shape(gate, s, rate);
-                    amp = held * std::exp(-5 * static_cast<double>(age - gate) / (s.release * rate));
+                if (age < gate) amp = held = loudness(age, s, rate);
+                else {
+                    if (age == gate || held == 0) held = loudness(gate, s, rate);
+                    amp = held * std::exp(-5 * static_cast<double>(age - gate) / (s.release * length * rate));
                 }
                 if (end - age <= fade) amp *= static_cast<double>(end - age - 1) / static_cast<double>(fade - 1);
                 if (cut >= 0) {
-                    amp *= static_cast<double>(cut) / (0.005 * rate);
-                    if (cut-- == 0) active = false;
+                    amp *= std::min(1.0, static_cast<double>(cut) / static_cast<double>(cut_length));
+                    if (cut-- == 0) { active = false; break; }
                 }
-                amp *= loudness;
-                out[2 * (done + i)] += static_cast<float>(l * amp), out[2 * (done + i) + 1] += static_cast<float>(r * amp);
-                track += base * speed, speed *= faster, index *= fm_fall;
+                amp *= loud * std::max(0.0, 1 + now[kVolume] + step[kVolume] * i);
+                const double pan = std::clamp(now[kPan] + step[kPan] * i, -1.0, 1.0);
+                out[2 * (done + i)] += static_cast<float>(x[0] * amp * std::min(1.0, 1 - pan));
+                out[2 * (done + i) + 1] += static_cast<float>(x[1] * amp * std::min(1.0, 1 + pan));
             }
+            std::copy_n(after, kTargets, before), primed = true;
             done += n;
+        }
+        // A note that has faded away while its key is still down needs no work.
+        if (!ringing && s.sustain == 0 && static_cast<double>(age) / rate > s.attack + 4 * s.decay) active = false;
+    }
+
+private:
+    int play_zone(double speed, double faster, int n, double rate, float* out) {
+        const float* band = Sinc::get().band(speed);
+        const bool down = age < gate;
+        for (int i = 0; i < n; ++i, speed *= faster) {
+            if (!reader.next(*zone, band, speed, down, 0.003 * rate, out + 2 * i)) return i;
+            out[2 * i] *= static_cast<float>(zone->left), out[2 * i + 1] *= static_cast<float>(zone->right);
+        }
+        return n;
+    }
+
+    void play_oscillators(const Channel& c, const int* osc, const int* warps, const double (*ratio)[7], const double* left, const double* right,
+                          int voices, double base, double second, double fm_fall, double seconds, int n, double rate, const double* now,
+                          const double* step, double speed, double faster, float* out) {
+        const Synth& s = c.synth;
+        const double shapes[2] = {s.shape1, s.shape2}, amounts[2] = {s.warp1, s.warp2};
+        double mix = std::clamp(s.osc_mix + now[kMix], 0.0, 1.0);
+        const double mix_step = (std::clamp(s.osc_mix + now[kMix] + step[kMix] * n, 0.0, 1.0) - mix) / n;
+        const bool used[2] = {mix < 1 || mix_step != 0, mix > 0 || mix_step != 0};
+        const double noisy = std::clamp(s.noise + now[kNoiseLevel], 0.0, 2.0);
+        const double depth = s.fm + now[kFm];
+        double index = depth > 0 ? depth * level * std::exp(-seconds / s.fm_decay) / (2 * kPi) : 0;
+        if (s.fm_decay >= 8) index = depth > 0 ? depth * level / (2 * kPi) : 0;
+        const double first2 = std::exp2((s.osc2_pitch + s.detune / 100) / 12);
+        for (int o = 0; o < 2; ++o) {
+            if (!used[o]) continue;
+            const double turn = o ? track2 : track, above = o ? second : 1, shape = std::clamp(shapes[o] + now[kShape1 + o], 0.0, 1.0);
+            const double shape_step = (std::clamp(shapes[o] + now[kShape1 + o] + step[kShape1 + o] * n, 0.0, 1.0) - shape) / n;
+            const double amount = std::clamp(amounts[o] + now[kWarp1 + o], 0.0, 1.0);
+            const double amount_step = (std::clamp(amounts[o] + now[kWarp1 + o] + step[kWarp1 + o] * n, 0.0, 1.0) - amount) / n;
+            auto level_of = [&](int i) { return o ? mix + mix_step * i : 1 - mix - mix_step * i; };
+            if (osc[o] == kString || osc[o] == kBody) {
+                const double pitched = base * (o ? first2 : 1) * above;
+                if (osc[o] == kString) {
+                    if (!c.strings) continue;
+                    if (!strings[o].x) strings[o].pluck(c.strings->line(slot, o), c.strings->size, 1 / (pitched * speed), shape, level, noise);
+                    const double hertz = pitched * rate, ring = 0.18 * std::pow(70.0, 1 - amount) * std::sqrt(220 / hertz);
+                    const double loss = 0.012 + 0.45 * (1 - shape) * (1 - shape) + 0.03 * amount, keep = std::exp(-6.9 / (ring * hertz));
+                    double fast = pitched * speed;
+                    for (int i = 0; i < n; ++i, fast *= faster) {
+                        const double y = 0.95 * level_of(i) * strings[o].tick(1 / fast, loss, keep);
+                        out[2 * i] += static_cast<float>(y), out[2 * i + 1] += static_cast<float>(y);
+                    }
+                } else {
+                    Body& body = bodies[o];
+                    body.choose(shape, amount, pitched * rate, level, seconds, rate);
+                    double cycles = turn * (o ? first2 : 1), fast = pitched * speed;
+                    const double tap_fall = std::exp(-1 / (rate * 0.0025));
+                    for (int i = 0; i < n; ++i, cycles += fast, fast *= faster) {
+                        double y = body.tap > 1e-5 ? body.tap * noise.next() : 0;
+                        for (int k = 0; k < kPartials; ++k) y += body.level[k] * sine(cycles * body.ratio[k]), body.level[k] *= body.fall[k];
+                        body.tap *= tap_fall, y *= 0.75 * level_of(i);
+                        out[2 * i] += static_cast<float>(y), out[2 * i + 1] += static_cast<float>(y);
+                    }
+                }
+                continue;
+            }
+            if (osc[o] == kWavetable && !c.tables[o]) continue;
+            const double fastest = base * above * speed * std::max(1.0, faster);
+            const int band = osc[o] == kWavetable ? Wavetable::level(fastest * std::max(ratio[o][0], ratio[o][voices - 1]) * warp_slope(warps[o], amount)) : 0;
+            for (int v = 0; v < voices; ++v) {
+                const double r = ratio[o][v], seat = voices > 1 ? start[v] * (o ? 0.7 : 1) : 0;
+                double cycles = turn, fast = base * above * speed, strength = o ? 0 : index;
+                for (int i = 0; i < n; ++i) {
+                    double at = cycles * r + seat;
+                    if (strength > 0) at += strength * sine(cycles * r * s.fm_ratio);
+                    at -= whole(at);
+                    const double moved = fast * r;
+                    double y = osc[o] == kWavetable
+                        ? wavetable(*c.tables[o], band, shape + shape_step * i, at, moved, warps[o], amount + amount_step * i)
+                        : wave(osc[o], at, moved, shape + shape_step * i, noise);
+                    y *= level_of(i);
+                    out[2 * i] += static_cast<float>(y * left[v]), out[2 * i + 1] += static_cast<float>(y * right[v]);
+                    cycles += fast, fast *= faster, strength *= fm_fall;
+                }
+            }
+        }
+        for (int i = 0; i < n; ++i) {
+            if (s.sub > 0) { const auto low = static_cast<float>(0.5 * s.sub * sine(0.5 * track)); out[2 * i] += low, out[2 * i + 1] += low; }
+            if (noisy > 0) out[2 * i] += static_cast<float>(0.35 * noisy * noise.next()), out[2 * i + 1] += static_cast<float>(0.35 * noisy * noise.next());
+            track += base * speed, track2 += base * second * speed, speed *= faster;
         }
     }
 };

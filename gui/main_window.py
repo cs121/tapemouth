@@ -25,6 +25,7 @@ from audio.devices import AudioSettings
 from audio.preview_manager import PreviewManager
 from audio.renderer import waveform
 from audio.samples.sample_loader import MAX_SAMPLE_SECONDS
+from audio.sound_instruments import INSTRUMENTS, sound_instrument
 from gui.arrangement_view import ArrangementView
 from gui.command_setup import TRANSPORT, build_commands, build_menus
 from gui.commands import KeyCommandsWindow
@@ -204,8 +205,9 @@ class MainWindow(ProjectSession, QMainWindow):
         self.generators = QListWidget()
         self.generators.setToolTip("Double-click to load a generator or open the recipe catalog.")
         browser_generators = {key: generator.create() for key, generator in GENERATORS.items()
-                              if key != "euclidean-drone" and key not in RECIPE_GENERATORS}
-        by_category = {"Sound recipes": [(RECIPE_CATALOG_NAME, RECIPE_CATALOG)]}
+                              if key not in INSTRUMENTS and key not in RECIPE_GENERATORS}
+        by_category = {"Sound recipes": [(RECIPE_CATALOG_NAME, RECIPE_CATALOG)],
+                       "VST3 Instruments": [(name, f"vst3:{key}") for key, name in INSTRUMENTS.items()]}
         for key, spec in browser_generators.items():
             by_category.setdefault(spec.category, []).append((spec.name, key))
         header_font = QFont(self.generators.font())
@@ -221,6 +223,8 @@ class MainWindow(ProjectSession, QMainWindow):
                 item = QListWidgetItem(name)
                 item.setData(Qt.ItemDataRole.UserRole, key)
                 item.setToolTip(f"{category} / {name}")
+                if key.startswith("vst3:"):
+                    item.setToolTip(f"{category} / {name} — Create a new instrument track")
                 if key == RECIPE_CATALOG:
                     item.setData(Qt.ItemDataRole.UserRole + 1, [
                         f"{recipe.category} / {recipe.name}".casefold() for recipe in RECIPE_GENERATORS.values()])
@@ -500,6 +504,8 @@ class MainWindow(ProjectSession, QMainWindow):
         key = item.data(Qt.ItemDataRole.UserRole)
         if key == RECIPE_CATALOG:
             self.open_recipe_catalog()
+        elif key and key.startswith("vst3:"):
+            self.open_sound_instrument(key.removeprefix("vst3:"))
         elif key is not None:
             self.replace_sound(GENERATORS[key].create())
 
@@ -543,8 +549,8 @@ class MainWindow(ProjectSession, QMainWindow):
         if key == RECIPE_CATALOG:
             self.open_recipe_catalog()
             return
-        if key == "vault-resonance":
-            self.open_vault()
+        if key.startswith("vst3:"):
+            self.open_generator(item)
             return
         generator = GENERATORS[key]
         if not hasattr(generator, "parameters"):
@@ -584,6 +590,27 @@ class MainWindow(ProjectSession, QMainWindow):
                 sound.seed = int(self.sound_panel.fields["seed"]())
             self.replace_sound(sound)
         dialog.deleteLater()
+
+    def open_sound_instrument(self, key, kit=None):
+        view = self.arrangement
+        if not view.track_room():
+            return
+        try:
+            current, _ = self.current()
+        except ValueError as exc:
+            self.fail(str(exc))
+            return
+        sound = current if current.generator_type == key else None
+        bpm = view.model.bpm
+
+        def loaded(spec):
+            self.workspaces.setCurrentIndex(0)
+            view.add_instrument_track(plugin=spec)
+            if view.track() and view.track().plugin_instrument is spec:
+                view.edit_instrument_plugin(view.selection[0])
+
+        self.start(f"Loading {INSTRUMENTS[key]} (VST3)…",
+                   lambda: sound_instrument(self.workstation, key, sound=sound, kit=kit, bpm=bpm), loaded)
 
     def open_euclidean_drone(self):
         self.show_euclidean_drone(edit_layer=False)
@@ -693,9 +720,12 @@ class MainWindow(ProjectSession, QMainWindow):
     def open_slice_sampler(self, kit=None, target=None):
         draft = kit.model_copy(deep=True) if kit else SliceKit(bpm=self.arrangement.model.bpm)
         dialog = SliceSampler(self, draft, editing=target is not None)
-        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.result_audio is not None:
-            self.workspaces.setCurrentIndex(0)
-            self.arrangement.add_slice_pattern(*dialog.result_audio, target=target)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            if dialog.result_audio is not None:
+                self.workspaces.setCurrentIndex(0)
+                self.arrangement.add_slice_pattern(*dialog.result_audio, target=target)
+            elif dialog.as_instrument:
+                self.open_sound_instrument("slice-sampler", kit=dialog.kit)
         dialog.deleteLater()
 
     def sample_selection(self, arrangement=False, parent=None):

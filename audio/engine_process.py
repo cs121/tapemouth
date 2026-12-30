@@ -20,7 +20,7 @@ MAGIC = 0x41455247
 TIMEOUT = 60
 (CREATE, CLOSE, EVENTS, RESPONSE, DROP, GRAPH, COMMAND, RENDER, PLAY, HALT, DEVICES, DEVICE, SOUND, PLUGIN_SCAN,
  PLUGIN_LOAD, PLUGIN_STATE, PLUGIN_EDITOR, PLUGIN_DROP, LATENCY, PLUGIN_PARAMETERS, FEED, FEED_STOP,
- INPUT, DESCRIBE, PANEL, LISTEN, ADVANCE) = range(1, 28)
+ INPUT, DESCRIBE, PANEL, LISTEN, ADVANCE, SAMPLES, WAVETABLE) = range(1, 30)
 LEVELS = 276
 READING = np.dtype([("version", "<u8"), ("calls", "<u8"), ("underruns", "<u8"), ("position", "<i8"), ("preroll", "<i8"),
                     ("first", "<i8"), ("last", "<i8"), ("processed", "<i8"), ("loop", "<i4"), ("finished", "<i4"),

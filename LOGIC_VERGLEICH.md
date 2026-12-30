@@ -49,12 +49,12 @@ Stand 29.12.2026. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 | Piano Roll, Step Sequencer, Quantisierung, Musical Typing | vorhanden | ja |
 | Spielen mit Keyboard | Anschlag, Haltepedal, Pitch Bend, Modulationsrad und Aftertouch, kein MPE | teilweise |
 | MIDI FX | sechs Effekte, bis zu acht je Spur, auch beim Live-Spiel; kein Scripter oder Modulator | teilweise |
-| Alchemy, Sampler, Drum Machine Designer | Synthesizer, Sampler und Drum Kit Designer mit Anschlagstufen, Wechselsamples, Mikrofonen und SFZ-Import, insgesamt kleinerer Umfang | teilweise |
+| Alchemy, Sampler, Drum Machine Designer | Synthesizer mit Wavetables, Saiten- und Körpermodell, zwei Filtern und freier Modulation; Sampler mit Zonen, Anschlagstufen, Wechselsamples, Schleifen, Spielweisen und SFZ-Import; Drum Kit Designer mit Mikrofonen. Es fehlen granulare und additive Klangerzeugung sowie Morphing | teilweise |
 | Session Players | regelbasierte MIDI-Begleitung für Drums, Bass und Keys nach Akkordstufen oder Akkordspur | teilweise |
 | Notensatz | Vorschau für eine MIDI-Region, Bearbeitung im Piano Roll, MusicXML und PDF | teilweise |
 | Akkordspur | Akkorde setzen, verschieben, aus MIDI erkennen, Noten anpassen | ja |
 | MIDI Transform | Auswahl nach Tonhöhe, Velocity und Position, Regeln je Eigenschaft, Voreinstellungen | ja |
-| Klangbibliothek | 45 eigene Patches in sieben Kategorien, zwei aufgenommene Drum Kits zum Nachladen | teilweise |
+| Klangbibliothek | 59 eigene Patches, dazu 40 aufgenommene Instrumente und zwei Drum Kits zum Nachladen | teilweise |
 
 ## Mischen und Plug-ins
 

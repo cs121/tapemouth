@@ -26,6 +26,7 @@ class SliceSampler(QDialog):
         self.midi = None
         self.playing = False
         self.result_audio = None
+        self.as_instrument = False
         self.setWindowTitle("Slice Sampler")
         self.resize(590, 510)
 
@@ -63,7 +64,7 @@ class SliceSampler(QDialog):
         layout.addWidget(self.status)
         for actions in (
             (("Add Variant…", self.add_variant), ("Remove Variant", self.remove_variant),
-             ("Load Kit…", self.load_kit), ("Save Kit…", self.save_kit)),
+             ("Load Kit…", self.load_kit), ("Save Kit…", self.save_kit), ("New VST3 Track", self.instrument)),
             (("Enable MIDI In", self.enable_midi), ("Preview Pattern", self.preview),
              ("Stop", self.stop), ("Update Pattern" if editing else "Add Pattern to Tracks", self.bounce)),
         ):
@@ -191,6 +192,10 @@ class SliceSampler(QDialog):
             self.playing = True
         except (OSError, ValueError, RuntimeError) as exc:
             self.status.setText(str(exc))
+
+    def instrument(self):
+        self.as_instrument = True
+        self.accept()
 
     def bounce(self):
         try:

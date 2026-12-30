@@ -83,11 +83,12 @@ struct Inside {
     ~Inside() { plugin = before; }
 };
 
-struct PluginNode : Node, NoteSink {
+struct PluginNode : Node, NoteSink, juce::AudioPlayHead {
     std::shared_ptr<juce::AudioPluginInstance> plugin;
     uint64_t id;
     juce::AudioBuffer<float> buffer;
     juce::MidiBuffer midi;
+    PositionInfo now;
 
     PluginNode(std::shared_ptr<juce::AudioPluginInstance> instance, uint64_t key, double hz, bool instrument)
         : Node(kPlugin, hz, instrument ? 0 : instance->getLatencySamples()), plugin(std::move(instance)), id(key) {
@@ -104,7 +105,9 @@ struct PluginNode : Node, NoteSink {
         const juce::ScopedTryLock guard(plugin->getCallbackLock());
         if (guard.isLocked()) {
             const Inside mark(id);
+            if (now.getBpm()) plugin->setPlayHead(this);  // instruments only, see clock()
             plugin->processBlock(part, midi);
+            plugin->setPlayHead(nullptr);  // the plug-in can outlive this node
         }
         midi.clear();
         const int right = plugin->getTotalNumOutputChannels() > 1 ? 1 : 0;
@@ -122,6 +125,14 @@ struct PluginNode : Node, NoteSink {
         midi.addEvent(juce::MidiMessage::controllerEvent(1, 1, std::clamp(static_cast<int>(127 * depth), 0, 127)), offset);
     }
     void silence() override { midi.addEvent(juce::MidiMessage::allNotesOff(1), 0); }
+    void clock(double bpm, double beat, const Meter& meter, double seconds, bool rolling) override {
+        now.setBpm(bpm), now.setPpqPosition(beat), now.setTimeInSeconds(seconds), now.setIsPlaying(rolling);
+        now.setTimeInSamples(static_cast<int64_t>(std::llround(seconds * rate)));
+        now.setTimeSignature(TimeSignature{static_cast<int>(std::lround(meter.count)), static_cast<int>(std::lround(4 / meter.step))});
+        const double bar = meter.step * meter.count;
+        now.setPpqPositionOfLastBarStart(meter.beat + bar * std::floor((beat - meter.beat) / bar));
+    }
+    juce::Optional<PositionInfo> getPosition() const override { return now; }
 };
 
 struct Plugins {  // loaded on the message thread
@@ -144,6 +155,8 @@ struct Instance {
     std::mutex lock, producer;
     std::map<uint64_t, std::shared_ptr<Events>> events;
     std::map<uint64_t, std::shared_ptr<Ir>> irs;
+    std::map<uint64_t, std::shared_ptr<SampleMap>> maps;
+    std::map<uint64_t, std::shared_ptr<Wavetable>> tables;
     std::map<uint64_t, std::weak_ptr<Node>> nodes;
     int convolutions = 0;
     std::map<uint64_t, std::weak_ptr<Strip>> strips;
@@ -203,7 +216,48 @@ struct Instance {
 
     void read_drop(Reader& in) {
         const std::scoped_lock guard(lock);
-        for (auto id : in.list<uint64_t>()) events.erase(id), irs.erase(id);
+        for (auto id : in.list<uint64_t>()) events.erase(id), irs.erase(id), maps.erase(id), tables.erase(id);
+    }
+
+    void read_samples(Reader& in) {
+        const auto id = in.id();
+        auto map = std::make_shared<SampleMap>();
+        std::vector<std::shared_ptr<Recording>> files;
+        for (auto n = in.count(8); n--;) files.push_back(recordings.open(in.text()));
+        map->zones = in.list<Zone>();
+        float sum = 0;
+        for (size_t i = 0; i < map->zones.size(); ++i) {
+            Zone& z = map->zones[i];
+            int64_t file;
+            std::memcpy(&file, &z.audio, sizeof(file));
+            if (file < 0 || file >= static_cast<int64_t>(files.size())) throw std::runtime_error("Missing recording");
+            z.audio = files[static_cast<size_t>(file)]->data(), z.frames = static_cast<double>(files[static_cast<size_t>(file)]->frames());
+            z.end = z.end > 0 ? std::min(z.end, z.frames) : z.frames;
+            const bool fits = z.start >= 0 && z.start < z.end && z.loop_start >= 0 && z.loop_end <= z.end && z.loop_fade >= 0 &&
+                z.loop_fade <= std::max(0.0, z.loop_end - z.loop_start) && z.rate >= 1000 && z.turns >= 0 && z.release > 0 && z.full > 0 && z.low_key >= 0;
+            if (!fits) throw std::runtime_error("Invalid sample zone");
+            for (int key = static_cast<int>(z.low_key); key <= std::min(127, static_cast<int>(z.high_key)); ++key) map->keys[key].push_back(static_cast<int>(i));
+            // The beginning of every recording stays in memory, so that a key sounds at once.
+            for (auto k = static_cast<int64_t>(z.start); k < std::min(static_cast<int64_t>(z.end), static_cast<int64_t>(z.start) + 16384); k += 512) sum += z.audio[2 * k];
+        }
+        touched = sum;
+        for (auto& f : files) map->keep.push_back(std::move(f));
+        const std::scoped_lock guard(lock);
+        maps[id] = std::move(map);
+    }
+
+    void read_table(Reader& in) {
+        const auto id = in.id();
+        auto file = recordings.open(in.text());
+        auto table = std::make_shared<Wavetable>();
+        table->frames = static_cast<int>(2 * file->frames() / (int64_t(kTableLevels) * kTableSize));
+        if (table->frames < 1 || table->frames > 256) throw std::runtime_error("Invalid wavetable");
+        float sum = 0;
+        table->data = file->data();
+        for (int64_t i = 0; i < 2 * file->frames(); i += 1024) sum += table->data[i];
+        touched = sum, table->keep = std::move(file);
+        const std::scoped_lock guard(lock);
+        tables[id] = std::move(table);
     }
 
     std::shared_ptr<Node> node(uint64_t id, int kind, int option, uint64_t plugin) {
@@ -269,7 +323,23 @@ struct Instance {
         const auto synth = in.list<double>();
         if (synth.size() == kSynthFields) std::memcpy(&c.synth, synth.data(), sizeof(Synth));
         else throw std::runtime_error("Invalid instrument");
-        if (c.source == 1 && !(c.synth.voices >= 1 && c.synth.voices <= 7)) throw std::runtime_error("Invalid instrument");
+        if (const auto map = in.id()) {
+            const auto found = maps.find(map);
+            if (found == maps.end()) throw std::runtime_error("Missing recordings");
+            c.samples = found->second.get(), g.keep.push_back(found->second);
+        }
+        for (const auto*& table : c.tables)
+            if (const auto key = in.id()) {
+                const auto found = tables.find(key);
+                if (found == tables.end()) throw std::runtime_error("Missing wavetable");
+                table = found->second.get(), g.keep.push_back(found->second);
+            }
+        if (c.source == 1 && !(c.synth.voices >= 1 && c.synth.voices <= 7 && c.synth.decay > 0 && c.synth.release > 0 && c.synth.fm_decay > 0 &&
+                               c.synth.filter_decay > 0 && c.synth.filter_release > 0)) throw std::runtime_error("Invalid instrument");
+        if (c.source == 1 && (is(c.synth.osc1, kString) || is(c.synth.osc2, kString))) {
+            if (!c.strip->strings) c.strip->strings = std::make_shared<Strings>(rate);
+            c.strings = c.strip->strings.get();
+        }
         if (c.source == 2) {
             const auto key = in.id();
             const auto plugin = in.id();
@@ -346,6 +416,7 @@ struct Instance {
         c.velocity = in.real(), c.gain = in.real(), c.right = in.real(), c.release = in.real(), c.bend = in.real(), c.depth = in.real();
         c.stops[0] = in.id(), c.stops[1] = in.id();
         const auto path = in.text();
+        c.articulation = in.whole();
         c.strip = strip.get();
         if (c.type == Command::SampleOn) {
             auto file = recordings.open(path);
@@ -380,6 +451,21 @@ struct Instance {
         touched = sum;
     }
 
+    // Bring the rest of the sampler's recordings into memory, a part at a time.
+    void warm(const Graph& g) {
+        int64_t left = 24 << 20;
+        float sum = 0;
+        for (const auto& t : g.tracks) {
+            auto* map = const_cast<SampleMap*>(t.samples);
+            while (map && left > 0 && map->warm < map->keep.size()) {
+                const auto* file = static_cast<const Recording*>(map->keep[map->warm].get());
+                for (int64_t i = 0; i < 2 * file->frames(); i += 1024) sum += file->data()[i];
+                left -= 8 * file->frames(), ++map->warm;
+            }
+        }
+        touched = sum;
+    }
+
     void look_ahead() {
         std::shared_ptr<Graph> g;
         Reading reading{};
@@ -390,6 +476,7 @@ struct Instance {
             engine->read(reading);
             collect();
         }
+        if (g) warm(*g);
         if (!g || !reading.playing) return;
         prefetch(*g, reading.position, 3 * rate);
         if (reading.loop) prefetch(*g, reading.first, rate);

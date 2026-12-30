@@ -12,6 +12,8 @@ constexpr int kBlock = 32;  // parameters move once per block
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kLogGain = 0.115129254649702284;  // ln(10) / 20
 
+inline bool is(double setting, int value) { return static_cast<int>(setting) == value; }
+
 inline double from_db(double db) { return db == 0 ? 1.0 : std::exp(db * kLogGain); }
 
 inline double curve_at(const Curve& curve, double frame) {
@@ -24,13 +26,18 @@ inline double curve_at(const Curve& curve, double frame) {
 }
 
 // Sine of a phase in cycles.
+inline double whole(double x) {  // std::floor without its function call
+    const auto i = static_cast<double>(static_cast<int64_t>(x));
+    return i > x ? i - 1 : i;
+}
+
 inline double sine(double cycles) {
     static const auto table = [] {
         std::vector<double> t(4098);
         for (int i = 0; i < 4098; ++i) t[i] = std::sin(2 * kPi * i / 4096);
         return t;
     }();
-    const double x = (cycles - std::floor(cycles)) * 4096;
+    const double x = (cycles - whole(cycles)) * 4096;
     const int i = static_cast<int>(x);
     return table[i] + (x - i) * (table[i + 1] - table[i]);
 }

@@ -1,4 +1,4 @@
-"""Builds the audio engine with CMake: python native/build.py. With --tests also the plug-ins for tests/test_plugins.py."""
+"""Build the engine and Sound Designer VST3s. Use --instruments for just the plug-ins, --tests for test fixtures."""
 
 from pathlib import Path
 import shutil
@@ -26,7 +26,11 @@ def main():
         raise SystemExit("JUCE is missing. Run: git submodule update --init --depth 1")
     program, target = cmake(), ROOT / "build" / "engine"
     subprocess.run([program, "-S", ROOT / "native", "-B", target, "-DCMAKE_BUILD_TYPE=Release"], check=True)
-    wanted = ["aether-engine", *(("test-gain_VST3", "test-tone_VST3") if "--tests" in sys.argv else ())]
+    wanted = ["instruments"]
+    if "--instruments" not in sys.argv:
+        wanted.append("aether-engine")
+    if "--tests" in sys.argv:
+        wanted.extend(("test-gain_VST3", "test-tone_VST3"))
     subprocess.run([program, "--build", target, "--config", "Release", "--target", *wanted, "--parallel"], check=True)
 
 

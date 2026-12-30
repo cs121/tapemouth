@@ -23,5 +23,11 @@ Sie gehören nicht zum Quelltext. Das Programm lädt sie auf Wunsch von der ange
 | --- | --- | --- |
 | [Virtuosity Drums](https://github.com/sfzinstruments/virtuosity_drums) | Versilian Studios, Karoryfer Samples | CC0 1.0 |
 | [Big Rusty Drums](https://github.com/sfzinstruments/karoryfer.big-rusty-drums) | Karoryfer Samples | CC0 1.0 |
+| [Versilian Community Sample Library](https://github.com/sgossner/VCSL) | Versilian Studios und Mitwirkende | CC0 1.0 |
+| [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) | Versilian Studios | CC0 1.0 |
+| [Emilyguitar](https://github.com/sfzinstruments/karoryfer.emilyguitar), [Black And Green Guitars](https://github.com/sfzinstruments/karoryfer.black-and-green-guitars), [Growlybass](https://github.com/sfzinstruments/karoryfer.growlybass), [Meatbass](https://github.com/sfzinstruments/karoryfer.meatbass) | Karoryfer Samples | CC0 1.0 |
+| [Salamander Grand Piano](https://github.com/sfzinstruments/SalamanderGrandPiano) | Alexander Holm, nachgestimmt von Markus Fiedler, Zuordnung von kinwie | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
+| [E-Pianos](https://github.com/sfzinstruments/GregSullivan.E-Pianos) | Greg Sullivan | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
+| [jRhodes3d](https://github.com/sfzinstruments/jlearman.jRhodes3d) | Jeffrey Learman | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 
 ASIO und VST sind Marken der Steinberg Media Technologies GmbH.

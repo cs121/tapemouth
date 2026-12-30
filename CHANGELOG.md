@@ -2,6 +2,16 @@
 
 ## 2.1.0 (unveröffentlicht)
 
+- Neuer Sampler: beliebig viele Aufnahmen je Tonhöhe und Anschlagstärke, Wechselsamples, Halteschleifen, Loslassgeräusche und umschaltbare Spielweisen. Tonhöhen und Schleifen findet er auf Wunsch selbst.
+- SFZ-Import für Instrumente, bisher nur für Drum Kits.
+- 40 aufgenommene Instrumente zum Nachladen in der Library: Klaviere, E-Pianos, Orgel, Cembalo, Bässe, Gitarren, Streicher, Bläser und Mallets.
+- Neuer Synthesizer: Wavetables mit eigenem Import, Saiten- und Körpermodell, zweites Filter, zweite Hüllkurve, zwei LFOs, freie Modulation, Mono und Legato mit Glide. Sägezahn, Rechteck und Dreieck klingen auch in hohen Lagen sauber, **Drive** erzeugt weniger Störgeräusche.
+- Fünf eigene VST3-Instrumente sind fest im Programm enthalten: Euclidean Drone, Vault Resonance, Slice Sampler, Material Resonator und HELIX. Sie laufen auch in anderen Hosts.
+- Die fünf Instrumente haben gruppierte Fenster mit Einheiten, Undo und zusammen 76 Presets. Drone, Muster und Echos folgen auf Wunsch dem Songtempo. Der Slice Sampler zerlegt Loops und hat eigene Klangregler je Pad.
+- Plug-in-Instrumente erhalten Tempo, Taktart und Position des Songs.
+- Die Engine stürzt beim Entfernen eines Plug-ins nicht mehr gelegentlich ab.
+- Fenster **Edit Instrument…** mit allen Reglern, Tastaturkarte und Wellenform.
+- 53 neue Synthesizer-Patches ersetzen die alten. Nachgeahmte Naturinstrumente heißen jetzt „Synth …“. Spuren in vorhandenen Projekten behalten ihre Einstellungen, können aber etwas anders klingen.
 - Aufnahmen überstehen es, wenn die Festplatte bis zu zehn Sekunden hängt. Bisher endete die Aufnahme nach rund einer Sekunde.
 - Fällt das Audiogerät aus oder ändert sich seine Abtastrate, meldet das Programm es nach wenigen Sekunden und behält die Aufnahme bis dahin. Bisher blieb die Wiedergabe ohne Hinweis stehen.
 - Nach einem Absturz bietet der nächste Start unterbrochene Aufnahmen zum Einfügen an.

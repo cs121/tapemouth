@@ -102,7 +102,8 @@ def test_desktop_module_and_call_bank(tmp_path, monkeypatch):
     monkeypatch.setattr("gui.vault_panel.VaultPanel.exec", accept_module)
     try:
         module_menu = next(action.menu() for action in window.menuBar().actions() if action.text() == "&Sound")
-        next(action for action in module_menu.actions() if action.text() == "Vault Resonance…").trigger()
+        offline = next(action.menu() for action in module_menu.actions() if action.text() == "Offline Recipes")
+        next(action for action in offline.actions() if action.text() == "Vault Resonance…").trigger()
         assert window.workspaces.currentIndex() == 1
         assert window.current()[0].generator_type == "vault-resonance"
         assert window.current()[0].duration == 300

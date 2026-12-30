@@ -8,10 +8,9 @@ from audio.engine_effects import identity
 from audio.engine_graph import EventList, drum_files
 from audio.engine_process import EngineError
 from audio.engine_session import ALL_OFF, NOTE_OFF, NOTE_ON, SAMPLE_ON, WHEEL
-from audio.instruments import BEND_RANGE, render_note
+from audio.instruments import BEND_RANGE
+from audio.sampler import MAPS
 from audio.stream_cache import cache_for
-
-HOLD_SECONDS = 6
 
 
 def loudness(velocity):
@@ -68,10 +67,20 @@ class LiveInstrument:
 
     @property
     def synthetic(self):
-        return self.plugin is not None or self.instrument.kind == "synth"
+        """The engine makes the sound itself."""
+        return self.plugin is not None or self.instrument.kind != "drums"
+
+    @property
+    def loading(self):
+        """The recordings of a new patch are still being unpacked."""
+        return (self.plugin is None and self.instrument.kind == "sampler"
+                and MAPS.ready(self.instrument, self.samples) is None)
 
     def note_on(self, key, pitch, velocity=96, seconds=0.0, delay=0.0):
         if self.instrument is None or not 0 <= pitch <= 127:
+            return
+        if self.loading:
+            self.prepare_samples()
             return
         session = self.open()
         rate, number = session.rate, self.number(key)
@@ -80,6 +89,8 @@ class LiveInstrument:
         if self.synthetic:
             note = dict(strip=self.strip, pitch=pitch, key=number, velocity=velocity / 127, gain=loudness(velocity),
                         frames=round(seconds * rate), wait=round(delay * rate))
+            if self.plugin is None and self.instrument.kind == "sampler" and self.instrument.sample_map is not None:
+                note["articulation"] = self.instrument.sample_map.switches.get(pitch, -1)
             if self.plugin is None or not (delay or seconds):
                 self.send(NOTE_ON, **note)
                 return
@@ -96,25 +107,19 @@ class LiveInstrument:
                 stops[note // 64] |= 1 << note % 64
             for path, left, right in self.files(instrument, pitch, velocity, rate):
                 self.send(SAMPLE_ON, strip=strip, pitch=pitch, key=number, path=path, gain=left, right=right,
-                          release=instrument.release if instrument.kind == "sampler" and not instrument.one_shot else -1.0,
                           wait=round(delay * rate), stops=stops)
                 stops = [0, 0]  # the other microphones of this stroke must not cut the first
         except (OSError, ValueError) as exc:
             self.error = str(exc)
 
     def files(self, instrument, pitch, velocity, rate):
-        """Return [(file, left, right)] of a stroke or a held key."""
-        if instrument.kind == "drums":
-            events = EventList(cache_for(self.samples))
-            stroke = self.strokes[pitch]
-            self.strokes[pitch] += 1
-            level = 1 if instrument.recorded else loudness(velocity)
-            return [(events.files[number], left * level, right * level) for (number, _), left, right in
-                    drum_files(events, instrument, pitch, velocity, stroke, rate, self.samples)]
-        sound = instrument.model_dump_json(exclude={"patch", "volume_db", "drum_kit"})
-        path, _ = cache_for(self.samples).file(("live", sound, pitch, rate), lambda _: render_note(
-            instrument, pitch, velocity, HOLD_SECONDS * rate, rate, self.samples))
-        return [(path, loudness(velocity), loudness(velocity))]
+        """Return [(file, left, right)] of a stroke."""
+        events = EventList(cache_for(self.samples))
+        stroke = self.strokes[pitch]
+        self.strokes[pitch] += 1
+        level = 1 if instrument.recorded else loudness(velocity)
+        return [(events.files[number], left * level, right * level) for (number, _), left, right in
+                drum_files(events, instrument, pitch, velocity, stroke, rate, self.samples)]
 
     def note_off(self, key):
         pitch, strip = self.pitches.pop(key, (0, None))
@@ -129,6 +134,11 @@ class LiveInstrument:
         """Play one note of a known length, `delay` seconds from now."""
         self.note_on(("audition", pitch), pitch, velocity, seconds, delay)
 
+    def follow(self):
+        """Unpack the recordings of a sampler as soon as its track is selected."""
+        if self.instrument is not None and self.loading:
+            self.prepare_samples()
+
     def warm_up(self, pitches):
         """Prepare the visible octave so that the first key sounds at once."""
         instrument, rate = self.instrument, 48000 if self.session is None else self.session.rate
@@ -141,6 +151,22 @@ class LiveInstrument:
             return
         for pitch in pitches:
             self.executor.submit(self.prepare, instrument, pitch, rate)
+
+    def prepare_samples(self):
+        """Unpack the recordings of the sampler in the background. Keys stay silent until then."""
+        if self.preparing is not self.instrument:
+            self.preparing = self.instrument
+            self.error = f"Loading the recordings of {self.instrument.patch}…"
+            self.background.submit(self.load_samples, self.instrument)
+
+    def load_samples(self, instrument):
+        try:
+            MAPS.load(instrument, self.samples)
+            self.error = f"{instrument.patch} is ready"
+        except (OSError, RuntimeError, ValueError) as exc:
+            self.error = str(exc)
+        if self.preparing is instrument:
+            self.preparing = None
 
     def prepare_kit(self, instrument, rate):
         """Unpack every stroke of a recorded kit once, so that later none of them comes late."""

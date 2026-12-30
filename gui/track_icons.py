@@ -5,6 +5,7 @@ from gui.icons import DRAWINGS
 
 CATEGORY_ICONS = {
     "Bass": "bass", "Keys": "keyboard", "Lead": "synth", "Pad": "pad", "Pluck": "guitar",
+    "Piano": "keyboard", "Guitar": "guitar", "Strings": "notes", "Winds & Brass": "notes", "Mallets": "pad",
     "Game FX": "fx", "Drum Kit": "drums", "Voice": "microphone", "Drums & Impacts": "drums",
     "Ambience": "reverb", "Mastering": "output", "User": "library",
 }

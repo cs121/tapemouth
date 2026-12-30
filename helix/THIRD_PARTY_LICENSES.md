@@ -1,0 +1,14 @@
+# Lizenzprüfung vor der Implementierung · 29.12.2026
+
+HELIX nutzt die [AGPLv3 des Repositories](../LICENSE). Verkauf unter dieser Lizenz ist grundsätzlich möglich. Bei Binärweitergabe die Bedingungen insbesondere der Abschnitte 4–6 für Hinweise, Lizenztext und vollständigen korrespondierenden Quelltext einschließlich Bauanweisungen erfüllen. Bei geänderten, über ein Netz benutzbaren Fassungen zusätzlich Abschnitt 13 prüfen. HELIX arbeitet lokal.
+
+| Komponente | Grundlage und Konsequenz |
+|---|---|
+| JUCE 9.0.7, Commit ae9ad0d7bc5f7a96d11c69b23c1560132aadb99a | [Lokale Lizenz](../external/JUCE/LICENSE.md) und [JUCE 9 EULA](https://juce.com/legal/juce-9-licence/) nennen AGPLv3 als eigenständige Option. Für eine geschlossene Fassung müssen vorab die Rechte an allen Beiträgen und die dann anwendbare JUCE-Lizenz einschließlich der Regeln zum Lizenzwechsel geklärt werden. |
+| Steinberg VST3 SDK 3.8.0 in JUCE | [MIT-Text](../external/JUCE/modules/juce_audio_processors_headless/format_types/VST3_SDK/LICENSE.txt) mit Copyright und Lizenz mitliefern. [Steinbergs Markenhinweise](https://steinbergmedia.github.io/vst3_dev_portal/pages/VST%2B3%2BLicensing/Index.html) getrennt beachten. Kein VSTGUI oder mda-Code im Instrument. |
+| Eingebettete Hilfsbibliotheken | [JUCE-Inventar mit Versionen und Pfaden](../external/JUCE/JUCE.spdx.json). Zu den Grafik-, Text- und Basisabhängigkeiten gehören zlib (Zlib), HarfBuzz (MIT-Modern-Variant), SheenBidi (Apache-2.0), LunaSVG/PlutoVG (MIT), libpng (libpng-2.0), jpeglib (IJG), WebP und Chromium cubic_bezier (BSD-3-Clause). JUCE führt FLAC, Ogg, Vorbis und Opus-Komponenten unter BSD-3-Clause. Hinweise, Haftungsausschlüsse und erforderliche Lizenztexte der tatsächlich eingebundenen Komponenten erhalten, einschließlich IJG-Anerkennung und ggf. Apache-NOTICE. |
+| Werkzeugkette | CMake, MSVC und Windows SDK sind Bauwerkzeuge. Vor Vertrieb Berechtigung für die konkrete [Visual-Studio-Edition](https://visualstudio.microsoft.com/vs/community/) und Weitergabe der Runtime prüfen. |
+| [pluginval 1.0.4](https://github.com/Tracktion/pluginval/blob/v1.0.4/LICENSE) | GPLv3, eigenständiges Prüfwerkzeug. Es liegt außerhalb der Produktverzeichnisse und wird weder gelinkt noch mit HELIX vertrieben. |
+| [Steinberg Validator](https://steinbergmedia.github.io/vst3_dev_portal/pages/What%2Bis%2Bthe%2BVST%2B3%2BSDK/Validator.html) | Separates Testprogramm aus dem offiziellen SDK 3.8.1. Die MIT-Lizenz im Quellpaket wurde vor dem Bau geprüft. Das VST3-Produkt nutzt weiterhin die Version 3.8.0 aus dem JUCE-Submodul. |
+
+Keine zusätzliche Synthesizerbibliothek, kein fremdes Klangmaterial, kein ASIO-SDK im aktivierten Gerätepfad. Die übrigen Abhängigkeiten von Tapemouth sind keine HELIX-Laufzeitabhängigkeiten. Vor Veröffentlichung das gebaute Paket gegen die Stückliste abgleichen, Hinweise beilegen und den Bezugsweg für den exakt passenden Quelltext testen. Diese Bestandsaufnahme ist keine rechtliche Freigabe.

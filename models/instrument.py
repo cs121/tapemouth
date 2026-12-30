@@ -6,8 +6,27 @@ from pydantic import Field, model_validator
 
 from models.base import Model
 from models.drum_kit import DrumKit
+from models.sample_map import SampleMap, Zone
 
-Waveform = Literal["sine", "triangle", "saw", "square", "noise"]
+Waveform = Literal["sine", "triangle", "saw", "square", "noise", "wavetable", "string", "body"]
+Warp = Literal["off", "bend", "sync", "pulse"]
+FilterType = Literal["off", "low 12", "low 24", "band", "high", "notch"]
+LfoShape = Literal["sine", "triangle", "saw", "square", "random"]
+LfoSync = Literal["off", "4", "2", "1", "3/4", "2/3", "1/2", "3/8", "1/3", "1/4", "1/6", "1/8"]
+Source = Literal["envelope 2", "lfo 1", "lfo 2", "velocity", "key", "wheel", "random"]
+Target = Literal["pitch", "pitch 2", "shape 1", "shape 2", "warp 1", "warp 2", "mix", "fm", "noise", "cutoff", "cutoff 2",
+                 "resonance", "drive", "volume", "pan"]
+WAVETABLES = ("Basic Shapes", "Pulse Width", "Harmonic Sweep", "Resonant Saw", "Vowels", "Choir", "Digital FM", "Metal",
+              "Organ", "Glass", "Growl", "Sync Sweep", "Hollow", "Spectral", "Digital Dust", "Bright Stack")
+TABLE = "|".join((*WAVETABLES, "[a-f0-9]{64}"))
+
+
+class Modulation(Model):
+    """One connection. The amount reaches from -1 to 1 whatever the target is."""
+
+    source: Source = "lfo 1"
+    target: Target = "pitch"
+    amount: float = Field(0, ge=-1, le=1)
 
 
 class Instrument(Model):
@@ -34,6 +53,36 @@ class Instrument(Model):
     vibrato: float = Field(0, ge=0, le=1, description="Depth in semitones")
     vibrato_rate: float = Field(5, ge=0.1, le=12)
     drive: float = Field(0, ge=0, le=1)
+    table1: str = Field("Basic Shapes", pattern=f"^(?:{TABLE})$", description="Factory wavetable or the id of a sample")
+    table2: str = Field("Basic Shapes", pattern=f"^(?:{TABLE})$")
+    shape1: float = Field(0, ge=0, le=1, description="Position in the wavetable, pulse width, brightness or material")
+    shape2: float = Field(0, ge=0, le=1)
+    warp1: float = Field(0, ge=0, le=1, description="Bends the wavetable, or damps a string or body")
+    warp2: float = Field(0, ge=0, le=1)
+    warp_mode1: Warp = "off"
+    warp_mode2: Warp = "off"
+    # filters, modulation and voices, shared by the synth and the sampler
+    filter1: FilterType = "low 12"
+    filter2: FilterType = "off"
+    cutoff2: float = Field(12000, ge=20, le=20000)
+    resonance2: float = Field(0.7, ge=0.3, le=12)
+    parallel: bool = Field(False, description="The filters lie side by side instead of one after the other")
+    key_track: float = Field(0.5, ge=0, le=1, description="How far the cutoff follows the keyboard")
+    velocity_track: float = Field(1.5, ge=0, le=4, description="Octaves the velocity opens the filter")
+    filter_attack: float = Field(0, ge=0, le=8)
+    filter_sustain: float = Field(0, ge=0, le=1)
+    filter_release: float = Field(0.3, ge=0.005, le=8)
+    lfo1_shape: LfoShape = "sine"
+    lfo1_rate: float = Field(4, ge=0.02, le=40, description="Hertz")
+    lfo1_sync: LfoSync = Field("off", description="Beats per cycle in place of the rate")
+    lfo1_fade: float = Field(0, ge=0, le=8, description="Seconds until the LFO has its full depth")
+    lfo2_shape: LfoShape = "triangle"
+    lfo2_rate: float = Field(0.5, ge=0.02, le=40)
+    lfo2_sync: LfoSync = "off"
+    lfo2_fade: float = Field(0, ge=0, le=8)
+    modulations: list[Modulation] = Field(default_factory=list, max_length=8)
+    mode: Literal["poly", "mono", "legato"] = "poly"
+    glide: float = Field(0, ge=0, le=3, description="Seconds")
     # amplitude envelope, shared by the synth and the sampler
     attack: float = Field(0.005, ge=0, le=5)
     decay: float = Field(0.3, ge=0.001, le=10)
@@ -43,17 +92,34 @@ class Instrument(Model):
     sample_id: str = Field("", pattern=r"^(?:[a-f0-9]{64})?$")
     root: int = Field(60, ge=0, le=127, description="MIDI note that plays the sample at its original pitch")
     one_shot: bool = Field(False, description="Play the whole sample regardless of the note length")
+    sample_map: SampleMap | None = Field(None, description="Many recordings that play instead of the single sample")
+    articulation: int = Field(0, ge=0, le=63)
+    layer: float = Field(0, ge=0, le=1, description="Level of the oscillators beside the recordings")
     # drums
     kit: Literal["808", "studio", "industrial"] = "808"
     tune: float = Field(0, ge=-12, le=12)
     kit_decay: float = Field(1, ge=0.3, le=2.5)
     drum_kit: DrumKit | None = Field(None, description="Recorded kit that plays instead of the synthetic one")
 
+    @model_validator(mode="before")
+    @classmethod
+    def leave_samples_unfiltered(cls, data):
+        if isinstance(data, dict) and data.get("kind") == "sampler" and "filter1" not in data:
+            return {**data, "filter1": "off"}
+        return data
+
     @model_validator(mode="after")
     def check_sampler(self):
-        if self.kind == "sampler" and not self.sample_id:
+        if self.kind == "sampler" and not (self.sample_id or self.sample_map):
             raise ValueError("The sampler needs a sample.")
         return self
+
+    @property
+    def zones(self):
+        """What the sampler plays. A single sample is a map with one zone."""
+        if self.sample_map is not None:
+            return self.sample_map
+        return SampleMap(name=self.patch, zones=[Zone(sample_id=self.sample_id, root=self.root)])
 
     @property
     def recorded(self):

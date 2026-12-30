@@ -1,0 +1,304 @@
+#include "editor.h"
+
+using namespace tapemouth;
+
+namespace {
+constexpr int kKits = 4;
+const char* const kPads[16] = {"Kick", "Rim", "Snare", "Clap", "Snare 2", "Low Tom", "Closed Hat", "Floor Tom",
+                               "Pedal Hat", "Mid Tom", "Open Hat", "Perc 1", "High Tom", "Crash", "Perc 2", "Ride"};
+
+SamplePtr drum(int kit, int pad) {
+    // Per kit: pitch, length, noise, drive, metal
+    constexpr float styles[kKits][5] = {{1, 1, 1, 0.6f, 1}, {0.86f, 1.9f, 0.75f, 0.3f, 1.25f}, {0.7f, 1.2f, 1.5f, 3, 0.62f}, {1.7f, 0.42f, 0.7f, 0.2f, 1.7f}};
+    const auto& style = styles[kit];
+    const float tune = style[0], longer = style[1], noisy = style[2], drive = style[3], metal = style[4];
+    enum Kind { kick, rim, snare, clap, tom, hat, cymbal, perc };
+    struct Shape { Kind kind; float hz, seconds; };
+    constexpr Shape shapes[16] = {{kick, 49, 0.42f}, {rim, 820, 0.05f}, {snare, 186, 0.2f}, {clap, 1150, 0.22f}, {snare, 232, 0.14f}, {tom, 98, 0.34f},
+                                  {hat, 1, 0.045f}, {tom, 74, 0.42f}, {hat, 0.85f, 0.07f}, {tom, 131, 0.3f}, {hat, 1, 0.36f}, {perc, 540, 0.16f},
+                                  {tom, 175, 0.26f}, {cymbal, 0.8f, 1.1f}, {perc, 800, 0.12f}, {cymbal, 1.15f, 0.8f}};
+    const auto shape = shapes[pad];
+    const float rate = 48000, fall = shape.seconds * longer;
+    auto s = std::make_shared<Sample>();
+    s->name = kPads[pad];
+    s->rate = 48000;
+    s->data.setSize(1, int(rate * std::min(3.f, 0.03f + 5.2f * fall)));
+    auto* p = s->data.getWritePointer(0);
+    Random random{uint32_t(1 + 977 * kit + 31 * pad)};
+    float phase = 0, second = 0, low = 0, high = 0, before = 0;
+    float ring[6]{};
+    constexpr float ratios[6] = {2, 3.01f, 4.16f, 5.43f, 6.79f, 8.21f};
+    for (int i = 0; i < s->size(); ++i) {
+        const float t = float(i) / rate, env = std::exp(-t / fall), white = random.bipolar();
+        const float edge = white - before;
+        before = white;
+        const auto turn = [&](float& at, float hz) { at += hz / rate; at -= std::floor(at); return std::sin(tau * at); };
+        float x = 0;
+        switch (shape.kind) {
+            case kick: x = turn(phase, shape.hz * tune * (1 + 5 * std::exp(-t * 48) + 0.6f * std::exp(-t * 14))) * env
+                         + 0.25f * edge * std::exp(-t * 420); break;
+            case tom: x = turn(phase, shape.hz * tune * (1 + 0.7f * std::exp(-t * 22))) * env + 0.1f * noisy * edge * std::exp(-t * 60); break;
+            case rim: x = 0.6f * turn(phase, shape.hz * tune) * env + 0.6f * turn(second, 2.27f * shape.hz * tune) * std::exp(-t / (0.5f * fall)) + 0.3f * edge * std::exp(-t * 700); break;
+            case snare:
+                high += 0.62f * (white - high);
+                x = 0.5f * (turn(phase, shape.hz * tune * (1 + 0.5f * std::exp(-t * 70))) + 0.6f * turn(second, 1.78f * shape.hz * tune)) * std::exp(-t / (0.45f * fall))
+                    + 0.42f * noisy * (white - 0.7f * high) * env; break;
+            case clap: {
+                float bursts = std::exp(-std::max(0.f, t - 0.03f) / fall) * (t >= 0.03f ? 1.f : 0.f);
+                for (float at : {0.f, 0.011f, 0.021f}) if (t >= at) bursts += std::exp(-(t - at) * 260);
+                low += 0.18f * (white - low);
+                high += 0.05f * (low - high);
+                x = 1.5f * noisy * (low - high) * bursts; break;
+            }
+            case hat: case cymbal: {
+                float sum = 0;
+                for (int k = 0; k < 6; ++k) { turn(ring[k], 540 * ratios[k] * metal * shape.hz * 0.5f); sum += ring[k] < 0.5f ? 1.f : -1.f; }
+                const float mixed = 0.13f * sum + 0.4f * noisy * white;
+                low += 0.55f * (mixed - low);
+                high += 0.55f * (mixed - low - high);
+                x = 1.2f * (mixed - low - 0.4f * high) * env; break;
+            }
+            case perc: x = turn(phase, shape.hz * tune + 180 * metal * turn(second, 1.41f * shape.hz * tune) * env) * env; break;
+        }
+        p[i] = x * std::min(1.f, float(s->size() - i) / 480);
+        p[i] = p[i] * (1 + drive) / (1 + drive * std::abs(p[i]));
+    }
+    s->data.applyGain((shape.kind == hat || shape.kind == cymbal ? 0.55f : shape.kind == kick ? 0.95f : 0.8f) / std::max(0.01f, s->data.getMagnitude(0, s->size())));
+    return s;
+}
+const std::array<std::array<SamplePtr, 16>, kKits>& kits() {
+    static const auto all = [] {
+        std::array<std::array<SamplePtr, 16>, kKits> made;
+        for (int k = 0; k < kKits; ++k) for (int p = 0; p < 16; ++p) made[size_t(k)][size_t(p)] = drum(k, p);
+        return made;
+    }();
+    return all;
+}
+float decaySeconds(float v) { return 0.02f * std::pow(250.f, v); }
+juce::String decayText(float v) {
+    const float s = decaySeconds(v);
+    return v > 0.995f ? juce::String("Full") : s < 1 ? juce::String(juce::roundToInt(1000 * s)) + " ms" : juce::String(s, 1) + " s";
+}
+juce::String panText(float v) {
+    const int n = juce::roundToInt(100 * v);
+    return n == 0 ? juce::String("Center") : juce::String(std::abs(n)) + (n < 0 ? " L" : " R");
+}
+juce::String toneText(float v) {
+    const float hz = 180 * std::exp2(6.7f * v);
+    return v > 0.995f ? juce::String("Open") : hz < 1000 ? juce::String(juce::roundToInt(hz)) + " Hz" : juce::String(hz / 1000, 1) + " kHz";
+}
+}
+
+class SliceSampler final : public Instrument {
+    const float& kit = knob("kit", "Kit", 0, kKits - 1, 0, {.help = "Built-in drums for the pads without a recording.", .choices = {"Studio", "Long", "Factory", "Pocket"}});
+    const float& tuning = knob("pitch", "Pitch", -24, 24, 0, {.step = 0.1f, .unit = "st", .help = "Transposes all pads."});
+    const float& sync = knob("sync", "Tempo sync", 0, 1, 1, {.label = "Sync", .help = "The pattern follows the tempo and the bars of the host.", .legacy = 0, .choices = kOffOn});
+    const float& run = knob("run", "Play with host", 0, 1, 0, {.label = "Auto play", .help = "The pattern runs whenever the host plays. Otherwise hold C4 (MIDI 60).", .choices = kOffOn});
+    const float& bpm = knob("bpm", "Tempo", 40, 300, 120, {.step = 0.1f, .label = "Free tempo", .unit = "BPM", .help = "Tempo without sync, or if the host has none.", .smooth = false});
+    const float& bars = knob("bars", "Bars", 1, 4, 1, {.step = 1, .help = "Length of the pattern in bars.", .smooth = false});
+    const float& swing = knob("swing", "Swing", 0, 1, 0, {.help = "Delays every second step."});
+    struct PadControls {
+        const float &level, &pan, &pitch, &start, &decay, &tone, &choke, &reverse, &gate;
+    };
+    std::deque<Rhythm> rhythms;
+    std::deque<PadControls> settings;
+    struct Pad { int variant = 0, step = -1; };
+    std::array<Pad, 16> pads{};
+    struct Voice : VoiceBase {
+        const Sample* source = nullptr;
+        double position = 0;
+        float gain = 0, fade = 1, fading = 0, speed = 0, envelope = 1, fall = 1, alpha = 1, pan = 0;
+        Stereo low, lower;
+    };
+    std::array<Voice, 32> voices{};
+    double phase = 0;
+    float gate = 0;
+    bool running = false;
+
+    void prepare() override { kits(); }
+    void silence() override {
+        voices = {};
+        pads = {};
+        gate = 0;
+        running = false;
+        shownPhase = -1;
+    }
+    int active() const override { int n = 0; for (auto& v : voices) n += v.key >= 0; return n; }
+    void shape(Voice& v) {
+        const auto& p = settings[size_t(v.key)];
+        v.speed = ratio(tuning + p.pitch) * bend * float(v.source->rate) / rate * (p.reverse ? -1.f : 1.f);
+        v.fall = p.decay > 0.995f ? 1 : std::exp(-3 / (decaySeconds(p.decay) * rate));
+        v.alpha = p.tone > 0.995f ? 1 : 1 - std::exp(-tau * std::min(0.45f, 180 * std::exp2(6.7f * p.tone) / rate));
+        v.pan = p.pan;
+        v.gain = 0.6f * p.level;
+    }
+    void strike(int pad, float velocity) {
+        const auto& p = settings[size_t(pad)];
+        if (p.choke > 0)
+            for (auto& v : voices)
+                if (v.key >= 0 && settings[size_t(v.key)].choke == p.choke) v.fading = 1 / (0.004f * rate), v.off = true;
+        auto& v = take(voices);
+        auto& index = pads[size_t(pad)].variant;
+        if (!sample(pad * 8 + index)) index = 0;
+        v.source = sample(8 * pad + index);
+        index = (index + 1) % 8;
+        if (!v.source) v.source = kits()[size_t(kit)][size_t(pad)].get();
+        v.key = pad;
+        v.envelope = velocity;
+        const float first = p.start * float(v.source->size() - 1);
+        v.position = p.reverse ? double(v.source->size() - 1) - first : first;
+        shape(v);
+        hits[size_t(pad)].fetch_add(1, std::memory_order_relaxed);
+    }
+    void note(int key, float velocity) override {
+        if (key == 60) {
+            gate = velocity;
+            if (velocity == 0) return;
+            phase = 0;
+            for (auto& pad : pads) pad.step = -1;
+            running = true;
+            align();
+        } else if (key >= 36 && key < 52) {
+            if (velocity > 0) strike(key - 36, velocity);
+            else if (settings[size_t(key - 36)].gate)
+                for (auto& v : voices) if (v.key == key - 36) v.fading = 1 / (0.012f * rate), v.off = true;
+        }
+    }
+    void control() override {
+        for (auto& rhythm : rhythms) rhythm.update();
+        for (auto& v : voices) if (v.key >= 0) shape(v);
+        const bool now = gate > 0 || (run && transport.playing);
+        if (now && !running) {
+            if (gate == 0) phase = 0;
+            for (auto& pad : pads) pad.step = -1;
+        }
+        running = now;
+        align();
+        shownPhase.store(running ? float(phase) : -1.f, std::memory_order_relaxed);
+    }
+    void align() {  // to the bars of the host
+        if (!running || !sync || !transport.playing) return;
+        const double x = transport.ppq / (transport.bar * bars), at = x - std::floor(x), apart = std::abs(at - phase);
+        if (std::min(apart, 1 - apart) < 1.e-4) return;
+        phase = at;
+        for (size_t j = 0; j < 16; ++j) {  // do not strike in the middle of a step
+            const double step = phase * rhythms[j].count;
+            pads[j].step = step - std::floor(step) < 0.02 ? -1 : place(rhythms[j]);
+        }
+    }
+    int place(const Rhythm& rhythm) const {  // the step that sounds now, with swing
+        const double x = phase * rhythm.count;
+        const int step = std::min(int(x), rhythm.count - 1);
+        return step % 2 && x - step < 0.5 * double(swing) ? step - 1 : step;
+    }
+    void render(float* l, float* r, int frames) override {
+        const double tempo = sync && transport.bpm > 0 ? transport.bpm : double(bpm);
+        const double advance = tempo / (60 * (sync ? transport.bar : 4) * bars * rate);
+        for (int i = 0; i < frames; ++i) {
+            if (running || gate > 0) {
+                for (size_t j = 0; j < 16; ++j) {
+                    const auto& rhythm = rhythms[j];
+                    if (int(rhythm.hits) == 0) continue;
+                    const int step = place(rhythm);
+                    if (pads[j].step != step && rhythm.order[size_t(step)] >= 0) strike(int(j), gate > 0 ? gate : 0.85f);
+                    pads[j].step = step;
+                }
+                phase += advance;
+                if (phase >= 1) {
+                    phase -= 1;
+                    for (auto& pad : pads) pad.step = -1;
+                }
+            }
+            auto sum = stolen.next();
+            for (auto& v : voices) {
+                if (v.key < 0) continue;
+                auto x = v.source->read(v.position, 0, v.source->size(), false);
+                if (v.alpha < 1) {
+                    v.low.left += v.alpha * (x.left - v.low.left);
+                    v.low.right += v.alpha * (x.right - v.low.right);
+                    v.lower.left += v.alpha * (v.low.left - v.lower.left);
+                    v.lower.right += v.alpha * (v.low.right - v.lower.right);
+                    x = v.lower;
+                }
+                v.last = {};
+                v.last.add(x, v.gain * v.envelope * v.fade, v.pan);
+                sum.add(v.last, 1);
+                v.envelope *= v.fall;
+                v.fade -= v.fading;
+                v.position += v.speed;
+                if (v.position >= v.source->size() || v.position < 0 || v.fade <= 0 || v.envelope < 1.e-5f) {
+                    if (v.fade > 0) stolen.add(v.last);  // a cut recording must not click
+                    v.key = -1;
+                }
+            }
+            l[i] = sum.left;
+            r[i] = sum.right;
+        }
+    }
+
+    Design design() const override {
+        return {1000, 660, {
+            {"Selected pad", {508, 64, 476, 344}, kCyan, {"pad#Level", "pad#Pan", "pad#Pitch", "pad#Tone", "pad#Decay", "pad#Start", "pad#Choke", "pad#Reverse", "pad#Gate"}, 5},
+            {"Pattern of this pad", {508, 420, 476, 184}, kMint, {"pad#Steps", "pad#Hits", "pad#Rotate"}, 3},
+            {"Kit and playback", {16, 480, 480, 124}, kBlue, {"kit", "pitch", "level", "run", "sync", "bpm", "bars", "swing"}, 8},
+        }, {}};
+    }
+    void displays(Editor& e) override {
+        e.pads({16, 64, 480, 404});
+        e.wave({524, 90, 444, 84}, -1, "pad#Start", {});
+        e.lane({524, 450, 444, 52}, "pad#", {}, kMint);
+    }
+    SamplePtr builtin(int pad) const override { return kits()[size_t(find("kit")->get())][size_t(pad)]; }
+
+    using Values = std::vector<std::pair<juce::String, double>>;
+    static Values beat(std::initializer_list<std::array<int, 4>> lanes, Values more = {}) {
+        Values all;
+        for (int i = 1; i <= 16; ++i) all.emplace_back("pad" + juce::String(i) + "Hits", 0.f);
+        for (const auto& lane : lanes) {
+            const auto id = "pad" + juce::String(lane[0]);
+            all.emplace_back(id + "Steps", float(lane[1]));
+            all.emplace_back(id + "Hits", float(lane[2]));
+            all.emplace_back(id + "Rotate", float(lane[3]));
+        }
+        all.insert(all.end(), more.begin(), more.end());
+        return all;
+    }
+    std::vector<Preset> presets() const override {
+        return {
+            {"Beats/Straight Studio", {}},
+            {"Beats/Four on the Floor", beat({{1, 16, 4, 0}, {3, 16, 2, 4}, {7, 16, 4, 2}, {11, 4, 1, 3}}, {{"pad7Level", 0.7f}, {"pad11Level", 0.45f}})},
+            {"Beats/Tresillo", beat({{1, 8, 3, 0}, {4, 16, 2, 4}, {7, 16, 9, 0}, {2, 16, 5, 1}}, {{"swing", 0.2f}, {"pad7Level", 0.55f}, {"pad2Level", 0.5f}, {"pad2Pan", 0.35f}})},
+            {"Beats/Half Time", beat({{1, 16, 3, 0}, {3, 2, 1, 1}, {7, 16, 8, 0}, {11, 16, 1, 14}}, {{"bars", 1}, {"kit", 1}, {"swing", 0.25f}, {"pad7Level", 0.6f}})},
+            {"Beats/Breakneck", beat({{1, 16, 3, 0}, {3, 16, 2, 4}, {5, 16, 3, 7}, {7, 16, 11, 0}, {16, 8, 3, 1}}, {{"pad5Level", 0.4f}, {"pad7Level", 0.6f}, {"pad16Level", 0.4f}, {"pitch", 2}})},
+            {"Polymeter/Seven Against Five", beat({{1, 7, 3, 0}, {3, 5, 2, 1}, {7, 16, 7, 0}, {12, 11, 5, 0}, {15, 13, 4, 2}}, {{"bars", 2}, {"pad12Pan", -0.5f}, {"pad15Pan", 0.5f}, {"pad12Level", 0.6f}, {"pad15Level", 0.6f}})},
+            {"Polymeter/Tom Circle", beat({{1, 16, 4, 0}, {6, 12, 5, 0}, {8, 16, 3, 5}, {10, 12, 5, 2}, {13, 9, 4, 1}, {9, 16, 8, 1}}, {{"pad10Pan", -0.4f}, {"pad13Pan", 0.4f}, {"pad9Level", 0.5f}, {"level", 0.62f}})},
+            {"Industrial/Press Hall", beat({{1, 16, 4, 0}, {3, 16, 2, 4}, {14, 8, 1, 6}, {12, 16, 7, 1}, {2, 16, 9, 0}}, {{"level", 0.55f}, {"kit", 2}, {"pad14Level", 0.4f}, {"pad14Decay", 0.6f}, {"pad12Tone", 0.5f}, {"pad2Level", 0.5f}})},
+            {"Industrial/Conveyor", beat({{1, 16, 6, 0}, {4, 16, 3, 3}, {7, 16, 16, 0}, {15, 7, 3, 0}}, {{"level", 0.5f}, {"kit", 2}, {"pitch", -4}, {"pad7Level", 0.4f}, {"pad15Reverse", 1}})},
+            {"Minimal/Pocket Clicks", beat({{1, 16, 4, 0}, {2, 16, 5, 2}, {7, 16, 7, 1}, {12, 9, 2, 1}, {15, 16, 3, 3}}, {{"kit", 3}, {"swing", 0.35f}, {"pad2Pan", -0.4f}, {"pad15Pan", 0.4f}})},
+            {"Minimal/Empty Kit (MIDI only)", beat({})},
+        };
+    }
+public:
+    SliceSampler() : Instrument(JucePlugin_Name, 16, 8) {
+        namePreset("Straight Studio");
+        for (int i = 0; i < 16; ++i) {
+            const auto id = "pad" + juce::String(i + 1), name = "Pad " + juce::String(i + 1);
+            const int hits = i == 0 ? 4 : i == 2 ? 2 : i == 6 ? 7 : 0;
+            rhythms.emplace_back(*this, id, name, 16, hits, i == 2 ? 4 : 0);
+            settings.push_back({
+                knob(id + "Level", name + " Level", 0, 1.5f, 1, {.label = "Level", .help = "Loudness of this pad."}),
+                knob(id + "Pan", name + " Pan", -1, 1, 0, {.label = "Pan", .help = "Stereo position of this pad.", .text = panText}),
+                knob(id + "Pitch", name + " Pitch", -24, 24, 0, {.step = 0.1f, .label = "Pitch", .unit = "st", .help = "Transposes this pad."}),
+                knob(id + "Start", name + " Start", 0, 0.99f, 0, {.label = "Start", .help = "Skips the beginning of the sound. Drag in the waveform.", .smooth = false}),
+                knob(id + "Decay", name + " Decay", 0, 1, 1, {.label = "Decay", .help = "Fades the sound out. Full plays it to its end.", .text = decayText}),
+                knob(id + "Tone", name + " Tone", 0, 1, 1, {.label = "Tone", .help = "Low-pass filter of this pad.", .text = toneText}),
+                knob(id + "Choke", name + " Choke", 0, 4, i == 6 || i == 8 || i == 10 ? 1.f : 0.f,
+                     {.label = "Choke", .help = "Pads of the same group cut each other off, like open and closed hi-hats.", .legacy = 0, .choices = {"Off", "1", "2", "3", "4"}}),
+                knob(id + "Reverse", name + " Reverse", 0, 1, 0, {.label = "Reverse", .help = "Plays the sound backwards.", .choices = kOffOn}),
+                knob(id + "Gate", name + " Gate", 0, 1, 0, {.label = "Gate", .help = "On: the sound stops when the key is released.", .choices = kOffOn})});
+        }
+    }
+    double getTailLengthSeconds() const override { return 30; }
+};
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new SliceSampler; }

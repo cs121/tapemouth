@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 
 from app.theme import palette_color
 from audio.dynamics import eq_response
+from audio.sound_instruments import INSTRUMENTS
 from gui.arrangement_timeline import track_color
 from gui.automation_writing import automation_mode
 from gui.chrome import clear, discard
@@ -268,7 +269,9 @@ class ChannelStrip(QFrame):
     def click_input(self):
         if self.view.model.tracks[self.key].kind == "instrument":
             plugin = self.view.model.tracks[self.key].plugin_instrument
-            if plugin and plugin.enabled:
+            if plugin and plugin.enabled and plugin.name in INSTRUMENTS.values():
+                self.view.edit_instrument_plugin(self.key)
+            elif plugin and plugin.enabled:
                 self.view.external_plugins(self.key)
             else:
                 self.view.open_instrument(self.key)

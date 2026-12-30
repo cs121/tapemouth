@@ -10,8 +10,8 @@ import numpy as np
 from audio.engine_effects import render_response
 from audio.engine_graph import Compiler
 from audio.engine_plugins import PluginRack
-from audio.engine_process import (CLOSE, COMMAND, CREATE, DROP, EVENTS, GRAPH, HALT, LISTEN, PLAY, RENDER, RESPONSE, Message,
-                                  shared)
+from audio.engine_process import (CLOSE, COMMAND, CREATE, DROP, EVENTS, GRAPH, HALT, LISTEN, PLAY, RENDER, RESPONSE, SAMPLES,
+                                  WAVETABLE, Message, shared)
 from audio.mixer import finalize
 
 NOTE_ON, NOTE_OFF, ALL_OFF, WHEEL, SAMPLE_ON = range(5)
@@ -29,7 +29,7 @@ class EngineSession:
         self.samples, self.rate = samples, rate
         self.lock = RLock()
         self.key = next(self.process.instances)
-        self.events, self.responses = set(), set()
+        self.events, self.responses, self.sounds = set(), set(), set()
         self.mix = None
         self.mixes = self.seeks = self.cycles = 0
         self.target = self.first = self.last = self.preroll = 0
@@ -54,8 +54,16 @@ class EngineSession:
             if key not in self.responses:
                 audio = render_response(source, self.samples)
                 self.process.ask(RESPONSE, Message().key(self.key, key).array(audio, "<f4"))
-        gone = self.events - events.keys() | self.responses - mix.responses.keys()
-        self.events, self.responses = set(events), set(mix.responses)
+        maps = mix.sample_maps()
+        for key, item in maps.items():
+            if key not in self.sounds:
+                self.process.ask(SAMPLES, item.message(self.key))
+        for key, path in mix.tables.items():
+            if key not in self.sounds:
+                self.process.ask(WAVETABLE, Message().key(self.key, key).text(path))
+        sounds = maps.keys() | mix.tables.keys()
+        gone = self.events - events.keys() | self.responses - mix.responses.keys() | self.sounds - sounds
+        self.events, self.responses, self.sounds = set(events), set(mix.responses), sounds
         self.mix = mix
         self.mixes += 1
         self.publish()
@@ -145,9 +153,9 @@ class EngineSession:
         return head, np.frombuffer(answer.view, "<f4", count, answer.at).reshape(-1, 2)
 
     def command(self, kind, strip, *, pitch=0, key=0, frames=0, wait=0, velocity=0.0, gain=1.0, right=None, release=-1.0,
-                bend=0.0, depth=0.0, stops=(0, 0), path=""):
+                bend=0.0, depth=0.0, stops=(0, 0), path="", articulation=-1):
         self.process.send(COMMAND, Message().key(self.key).whole(kind).key(strip).whole(pitch, key, frames, wait)
-                          .real(velocity, gain, gain if right is None else right, release, bend, depth).key(*stops).text(path))
+                          .real(velocity, gain, gain if right is None else right, release, bend, depth).key(*stops).text(path).whole(articulation))
 
     # ------------------------------------------------------------------ offline
     def render(self, solo=-1):

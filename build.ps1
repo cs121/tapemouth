@@ -12,6 +12,7 @@ try {
     & $python -m PyInstaller --noconfirm --onedir --name Tapemouth --collect-submodules uvicorn `
         --icon "gui/assets/tapemouth.ico" --add-data "gui/assets/tapemouth.ico;gui/assets" `
         --add-binary "build/engine/aether-engine_artefacts/Release/aether-engine.exe;native" `
+        --add-data "build/engine/VST3;VST3" `
         --add-data "LICENSE;." --add-data "THIRD_PARTY.md;." --add-data "build/licenses;licenses" `
         --collect-all _soundfile_data --additional-hooks-dir packaging_hooks main.py
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed with exit code $LASTEXITCODE" }

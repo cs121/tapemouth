@@ -71,6 +71,19 @@ FIELDS = {
     "vibrato": ("Vibrato", percent, "linear"), "vibrato_rate": ("Vib Rate", rate_text, "log"),
     "drive": ("Drive", percent, "linear"), "attack": ("Attack", seconds, "cubic"), "decay": ("Decay", seconds, "log"),
     "sustain": ("Sustain", percent, "linear"), "release": ("Release", seconds, "log"),
+    "table1": ("Wavetable", None, None), "shape1": ("Osc 1 Shape", percent, "linear"), "shape2": ("Osc 2 Shape", percent, "linear"),
+    "warp1": ("Osc 1 Warp", percent, "linear"), "warp2": ("Osc 2 Warp", percent, "linear"), "warp_mode1": ("Warp Mode", None, None),
+    "warp_mode2": ("Warp Mode", None, None), "filter1": ("Type", None, None), "filter2": ("Type", None, None),
+    "cutoff2": ("Cutoff", hertz, "log"), "resonance2": ("Resonance", lambda value: f"{value:.2f}", "log"),
+    "parallel": ("Side by Side", None, None), "key_track": ("Key Follow", percent, "linear"),
+    "velocity_track": ("Velocity", lambda value: f"{value:.1f} oct", "linear"), "filter_attack": ("Attack", seconds, "cubic"),
+    "filter_sustain": ("Sustain", percent, "linear"), "filter_release": ("Release", seconds, "log"),
+    "lfo1_shape": ("Shape", None, None), "lfo1_rate": ("Rate", rate_text, "log"), "lfo1_sync": ("Sync (Beats)", None, None),
+    "lfo1_fade": ("Fade In", seconds, "cubic"), "lfo2_shape": ("Shape", None, None), "lfo2_rate": ("Rate", rate_text, "log"),
+    "lfo2_sync": ("Sync (Beats)", None, None), "lfo2_fade": ("Fade In", seconds, "cubic"), "mode": ("Play Mode", None, None),
+    "glide": ("Glide", seconds, "cubic"), "layer": ("Synth Level", percent, "linear"), "articulation": ("Articulation", None, None),
+    "low": ("Lowest Key", None, "linear"), "high": ("Highest Key", None, "linear"), "low_velocity": ("From", str, "linear"),
+    "high_velocity": ("To", str, "linear"), "loop": ("Loop", None, None),
     "root": ("Root Key", None, "linear"), "one_shot": ("One Shot", None, None), "kit": ("Kit", None, None),
     "gain_db": ("Gain", decibels, "linear"), "damp": ("Damping", percent, "linear"),
     "tune": ("Tune", semitones, "linear"), "kit_decay": ("Decay", lambda value: f"{value * 100:.0f} %", "linear"),
@@ -106,7 +119,7 @@ class ModelKnobs(QFrame):
     pressed = Signal()
     released = Signal()
 
-    def __init__(self, title, model, fields, *, size=42, color=None, texts=None):
+    def __init__(self, title, model, fields, *, size=42, color=None, texts=None, integers=(), choices=None):
         super().__init__()
         self.setObjectName("KnobGroup")
         self.setProperty("clear", True)
@@ -128,13 +141,14 @@ class ModelKnobs(QFrame):
             text = (texts or {}).get(field, text)
             annotation = type(model).model_fields[field].annotation
             label, value = field_label(model, field), getattr(model, field)
-            if isinstance(value, bool) or get_origin(annotation) is Literal:
-                row.addWidget(self.choice(field, label, annotation, value), 0, Qt.AlignmentFlag.AlignTop)
+            names = (choices or {}).get(field)
+            if names or isinstance(value, bool) or get_origin(annotation) is Literal:
+                row.addWidget(self.choice(field, label, annotation, value, names), 0, Qt.AlignmentFlag.AlignTop)
                 continue
             low, high = limits(model, field)
             options = {"color": color} if color else {}
             control = LabelledKnob(label, low, high, type(model).model_fields[field].default, text or str, size=size,
-                                   curve=curve, bipolar=field in BIPOLAR, integer=annotation is int, **options)
+                                   curve=curve, bipolar=field in BIPOLAR, integer=annotation is int or field in integers, **options)
             control.show_value(value)
             control.knob.pressed.connect(self.pressed)
             control.knob.released.connect(self.released)
@@ -142,7 +156,7 @@ class ModelKnobs(QFrame):
             row.addWidget(control)
             self.controls[field] = control
 
-    def choice(self, field, label, annotation, value):
+    def choice(self, field, label, annotation, value, names=None):
         box = clear(QWidget())
         column = QVBoxLayout(box)
         column.setContentsMargins(2, 0, 2, 0)
@@ -158,8 +172,8 @@ class ModelKnobs(QFrame):
             column.addWidget(control, 0, Qt.AlignmentFlag.AlignHCenter)
         else:
             control = QComboBox()
-            for option in get_args(annotation):
-                control.addItem(f"{option}×" if field == "oversample" else str(option).title(), option)
+            for option, text in enumerate(names) if names else ((option, option) for option in get_args(annotation)):
+                control.addItem(f"{text}×" if field == "oversample" else text if names else str(text).replace("_", " ").title(), option)
             control.setCurrentIndex(control.findData(value))
             control.currentIndexChanged.connect(lambda _: self.edited.emit({field: control.currentData()}))
             column.addWidget(control)

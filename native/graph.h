@@ -20,6 +20,9 @@ struct Param {
 struct Ir;
 struct Node;
 struct Strip;
+struct Strings;
+struct SampleMap;
+struct Wavetable;
 
 struct IrStep {
     double frame;
@@ -36,16 +39,17 @@ struct Effect {
     std::vector<Effect> children;
 };
 
-// Something that sounds at a place on the timeline: a pass of a region, a drum stroke, a sampler note, or without
-// audio a note for the synthesizer or plug-in. `reach` is the latest end of this and all earlier events.
+// Something that sounds at a place on the timeline: a pass of a region, a drum stroke, or without audio a note for the
+// instrument or plug-in. `reach` is the latest end of this and all earlier events. `turn` counts the strokes of a key,
+// `tied` continues the note before.
 struct Event {
     int64_t start, frames, gate, reach;
     const float* audio;
     double left, right, velocity;
     double in_length, in_at, in_power, out_length, out_at, out_power;
-    int64_t cut, pitch, envelope, control;
+    int64_t cut, pitch, turn, control, articulation, tied;
 };
-static_assert(sizeof(Event) == 18 * 8);
+static_assert(sizeof(Event) == 20 * 8);
 
 // Pitch bend in semitones, wheel depth, and the raw wheel values for plug-ins during one pass of a MIDI region.
 struct Control {
@@ -59,9 +63,20 @@ struct Events {
     std::vector<std::shared_ptr<void>> keep;  // mapped files
 };
 
-struct Synth {
+constexpr int kModulations = 8;
+
+struct Modulation {
+    double source, target, amount;
+};
+
+struct Synth {  // the settings of an instrument in the order of SYNTH_FIELDS in audio/engine_graph.py
     double osc1, osc2, voices, osc_mix, osc2_pitch, detune, width, sub, noise, fm, fm_ratio, fm_decay, cutoff, resonance;
-    double env_amount, filter_decay, vibrato, vibrato_rate, drive, attack, decay, sustain, release, gain;
+    double env_amount, filter_decay, vibrato, vibrato_rate, drive, attack, decay, sustain, release;
+    double shape1, shape2, warp1, warp2, warp_mode1, warp_mode2, filter1, filter2, cutoff2, resonance2, parallel;
+    double key_track, velocity_track, filter_attack, filter_sustain, filter_release;
+    double lfo1_shape, lfo1_rate, lfo1_fade, lfo2_shape, lfo2_rate, lfo2_fade, mode, glide, layer, articulation, one_shot;
+    Modulation modulations[kModulations];
+    double wheel_vibrato, gain;
 };
 enum { kSynthFields = sizeof(Synth) / sizeof(double) };
 
@@ -78,8 +93,11 @@ struct Channel {
     Strip* strip = nullptr;
     uint64_t structure = 0;
     std::shared_ptr<const Events> events;
-    int source = 0;  // 0 plays recordings only, 1 the synthesizer, 2 a plug-in
+    int source = 0;  // 0 plays recordings only, 1 the synthesizer and the sampler, 2 a plug-in
     Synth synth{};
+    const Wavetable* tables[2]{};
+    const SampleMap* samples = nullptr;
+    Strings* strings = nullptr;
     Node* plugin = nullptr;
     std::vector<Effect> effects;
     std::vector<Route> routes;

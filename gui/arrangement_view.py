@@ -567,6 +567,7 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
             self.mixer.refresh(model, self.selection[0])
         elif panel == "smart":
             self.smart.show_track(self.selection[0], self.track())
+        self.smart.follow(self.selection[0], self.track())
         self.refresh_plugins()
         self.timeline.redraw()
 

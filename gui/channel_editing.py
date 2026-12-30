@@ -55,11 +55,13 @@ class ChannelEditing:
         number = 1 + sum(track.kind == "audio" for track in self.model.tracks)
         self.insert_tracks([AudioTrack(name=f"Audio {number}")])
 
-    def add_instrument_track(self, instrument=None, effects=(), name=None):
+    def add_instrument_track(self, instrument=None, effects=(), name=None, *, plugin=None):
+        if plugin is not None:
+            instrument = Instrument(patch=plugin.name[:80])
         if instrument is None:
             instrument, effects = PATCHES["Keys"][0]
         self.insert_tracks([AudioTrack(name=(name or instrument.patch)[:100], kind="instrument",
-                                       instrument=instrument.model_copy(deep=True),
+                                       instrument=instrument.model_copy(deep=True), plugin_instrument=plugin,
                                        effects=[effect.model_copy(deep=True) for effect in effects])])
 
     def insert_tracks(self, tracks):
@@ -719,6 +721,22 @@ class ChannelEditing:
         self.select_track(row)
         self.show_panel("smart")
 
+    def edit_instrument_plugin(self, row):
+        track = self.model.tracks[row]
+        spec = track.plugin_instrument
+        try:
+            self.attach_sound()
+            loaded = self.running_plugin(track, spec)
+            if loaded is None:
+                # When the device is already attached, the insertion may still be queued.
+                self.project_sound.sync(self.sounding_model(), self.project_sound.settings)
+                loaded = self.running_plugin(track, spec)
+            if loaded is None:
+                raise ValueError(f"{spec.name} is off or still loading.")
+            loaded.show_editor()
+        except (ValueError, RuntimeError, OSError) as exc:
+            self.window.fail(str(exc))
+
     def instrument_menu(self, row, position):
         menu = QMenu(self)
         for category, patches in available_patches().items():
@@ -727,7 +745,7 @@ class ChannelEditing:
                 section.addAction(instrument.patch, partial(self.load_patch, row, instrument, effects))
         menu.addSeparator()
         menu.addAction("Sampler…", lambda: self.choose_instrument_sample(row))
-        menu.addAction("Drum Kit from SFZ…", lambda: import_sfz(self, row))
+        menu.addAction("Import SFZ…", lambda: import_sfz(self, row))
         if self.model.tracks[row].instrument.kind == "drums":
             menu.addAction("Edit Drum Kit…", lambda: edit_drum_kit(self, row))
         menu.addAction("VST3 / AU Plug-ins…", lambda: self.external_plugins(row))
@@ -793,7 +811,7 @@ class ChannelEditing:
         if selection := self.window.sample_selection(arrangement=True):
             sample_id, name = selection
             track = self.model.tracks[row]
-            sampler = (track.instrument.model_copy(update={"sample_id": sample_id, "patch": name[:80]})
+            sampler = (track.instrument.model_copy(update={"sample_id": sample_id, "sample_map": None, "patch": name[:80]})
                        if track.instrument.kind == "sampler" else self.sampler(sample_id, name))
             def load():
                 track.instrument = sampler

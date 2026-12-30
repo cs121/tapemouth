@@ -6,6 +6,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 add_subdirectory(../external/JUCE JUCE EXCLUDE_FROM_ALL)
+add_subdirectory(instruments)
+set(HELIX_VST3_DIR "${CMAKE_BINARY_DIR}/VST3")
+add_subdirectory(../helix helix EXCLUDE_FROM_ALL)
+add_dependencies(instruments Helix_VST3)
 
 juce_add_console_app(aether-engine PRODUCT_NAME "aether-engine" COMPANY_NAME "Tapemouth" VERSION ${PROJECT_VERSION})
 target_sources(aether-engine PRIVATE main.cpp)

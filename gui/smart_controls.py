@@ -5,6 +5,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollA
 
 from gui.chrome import caption, clear, local_bar, menu_button
 from gui.drum_designer import edit_drum_kit
+from gui.instrument_window import InstrumentWindow
 from gui.knob_panel import ModelKnobs
 from gui.plugins import PLUGIN_NAMES, fill_plugin_menu
 from models.instrument import note_name
@@ -12,22 +13,26 @@ from models.midi_fx import MIDI_FX_FIELDS, MIDI_FX_NAMES
 from models.processing import EFFECT_FIELDS
 
 ENVELOPE = ("Envelope", ("attack", "decay", "sustain", "release"))
+FILTER = ("Filter", ("filter1", "cutoff", "resonance"))
 INSTRUMENT_GROUPS = {
     "synth": (
-        (("Oscillators", ("osc1", "osc2", "osc_mix", "osc2_pitch", "detune", "voices", "width")),
+        (("Oscillators", ("osc1", "shape1", "osc2", "shape2", "osc_mix", "voices", "detune")),
          ("Filter", ("cutoff", "resonance", "env_amount", "filter_decay")), ENVELOPE),
-        (("Color", ("sub", "noise", "drive", "fm", "fm_ratio", "fm_decay")), ("Vibrato", ("vibrato", "vibrato_rate")),
-         ("Output", ("volume_db",))),
+        (("Color", ("sub", "noise", "drive", "fm")), ("Voice", ("mode", "glide", "vibrato")), ("Output", ("volume_db",))),
     ),
     "sampler": ((("Sample", ("root", "one_shot")), ENVELOPE, ("Output", ("volume_db",))), ()),
+    "map": ((FILTER, ENVELOPE, ("Output", ("volume_db",))), ()),
+    "articulations": ((("Sample", ("articulation",)), FILTER, ENVELOPE, ("Output", ("volume_db",))), ()),
     "drums": ((("Drum Kit", ("kit", "tune", "kit_decay")), ("Output", ("volume_db",))), ()),
     "recorded": ((("Drum Kit", ("tune",)), ("Output", ("volume_db",))), ()),
 }
 GROUP_COLORS = {"Oscillators": "#4fb0e8", "Filter": "#e8a33d", "Envelope": "#57b85a", "Color": "#e2637f",
-                "Vibrato": "#a678e2", "Output": "#d2d2d5", "Sample": "#4fb0e8", "Drum Kit": "#e8a33d"}
+                "Voice": "#a678e2", "Output": "#d2d2d5", "Sample": "#4fb0e8", "Drum Kit": "#e8a33d"}
 
 
 def instrument_kind(instrument):
+    if instrument.kind == "sampler" and instrument.sample_map is not None:
+        return "articulations" if instrument.sample_map.articulations else "map"
     return "recorded" if instrument.recorded else instrument.kind
 
 
@@ -51,7 +56,11 @@ class SmartControls(QFrame):
         self.kit = QPushButton("Edit Drum Kit…")
         self.kit.setToolTip("Play, tune and replace the drums of this kit")
         self.kit.clicked.connect(lambda: edit_drum_kit(view, self.row))
-        layout.addWidget(local_bar(self.title, None, self.sample, self.kit, trailing=(
+        self.window_button = QPushButton("Edit Instrument…")
+        self.window_button.setToolTip("Every parameter of the instrument: oscillators, filters, envelopes, LFOs, modulation and samples")
+        self.window_button.clicked.connect(self.open_window)
+        self.editor = None
+        layout.addWidget(local_bar(self.title, None, self.sample, self.window_button, self.kit, trailing=(
             menu_button("Add Effect", self.fill_effects),)))
         self.scroll = QScrollArea()
         self.scroll.setObjectName("SmartScroll")
@@ -64,21 +73,40 @@ class SmartControls(QFrame):
             fill_plugin_menu(menu, lambda kind: self.view.insert_effect(
                 target, len(self.view.effects_of(target)), kind, show=False))
 
+    def open_window(self):
+        """The window follows the selected track until it is closed."""
+        if self.editor is None:
+            self.editor = InstrumentWindow(self.view)
+        self.editor.show_track(self.row, self.view.model.tracks[self.row])
+        self.editor.show()
+        self.editor.raise_()
+
+    def follow(self, row, track):
+        if self.editor is not None and self.editor.isVisible():
+            self.editor.show_track(row, track)
+
     def show_track(self, row, track):
         self.row = row if track is not None else None
+        plugin = track.plugin_instrument if track and track.plugin_instrument and track.plugin_instrument.enabled else None
         structure = None if track is None else (
             row, track.kind, instrument_kind(track.instrument) if track.instrument else None,
+            plugin.name if plugin else None,
+            tuple(item.name for item in track.instrument.sample_map.articulations)
+            if track.instrument and track.instrument.sample_map else (),
             tuple(effect.kind for effect in track.midi_fx), tuple(effect.kind for effect in track.effects))
         if structure != self.structure or structure is None:
             self.structure = structure
-            self.build(track)
-        self.sample.setVisible(track is not None and track.instrument is not None and track.instrument.kind == "sampler")
+            self.build(track, plugin)
+        self.sample.setVisible(track is not None and track.instrument is not None and track.instrument.kind == "sampler"
+                               and track.instrument.sample_map is None and plugin is None)
+        self.window_button.setVisible(track is not None and track.instrument is not None and track.instrument.kind != "drums"
+                                      and plugin is None)
         self.kit.setVisible(track is not None and track.instrument is not None and track.instrument.kind == "drums"
                             and track.plugin_instrument is None)
         if track is None:
             self.title.setText("")
             return
-        patch = f"  ·  {track.instrument.patch}" if track.instrument else ""
+        patch = f"  ·  {track.instrument.patch}" if track.instrument and not plugin else ""
         self.title.setText(track.name + patch)
         for group in self.instrument_groups:
             group.show_model(track.instrument)
@@ -87,7 +115,7 @@ class SmartControls(QFrame):
         for group, effect in zip(self.effect_groups, track.effects):
             group.show_model(effect)
 
-    def build(self, track):
+    def build(self, track, plugin=None):
         self.instrument_groups, self.midi_groups, self.effect_groups = [], [], []
         body = QWidget()
         body.setObjectName("PluginBody")
@@ -100,7 +128,11 @@ class SmartControls(QFrame):
             rows.addWidget(caption(text), 0, Qt.AlignmentFlag.AlignCenter)
             return
         lines = [[], []]
-        if track.instrument is not None:
+        if plugin:
+            editor = QPushButton(f"Open {plugin.name}…")
+            editor.clicked.connect(lambda: self.view.edit_instrument_plugin(self.row))
+            lines[0].append(editor)
+        elif track.instrument is not None:
             for line, groups in zip(lines, INSTRUMENT_GROUPS[instrument_kind(track.instrument)]):
                 for title, fields in groups:
                     group = self.group(title, track.instrument, fields, GROUP_COLORS[title])
@@ -131,7 +163,8 @@ class SmartControls(QFrame):
         rows.addStretch()
 
     def group(self, title, model, fields, color):
-        group = ModelKnobs(title, model, fields, size=44, color=color, texts={"root": note_name})
+        names = [item.name for item in model.sample_map.articulations] if getattr(model, "sample_map", None) else None
+        group = ModelKnobs(title, model, fields, size=44, color=color, texts={"root": note_name}, choices={"articulation": names})
         group.setProperty("clear", False)
         group.pressed.connect(lambda: self.view.begin_mix_gesture(self))
         group.released.connect(lambda: self.view.end_mix_gesture(self))

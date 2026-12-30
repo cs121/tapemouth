@@ -6,22 +6,27 @@ from pathlib import Path
 import sys
 from threading import RLock
 
-from audio.engine_process import PLUGIN_SCAN, EngineError, EngineProcess, Message
+from audio.engine_process import PLUGIN_SCAN, ROOT, EngineError, EngineProcess, Message
 from services.storage import atomic_write
 
 SCAN_TIMEOUT = 60
 SUFFIXES = (".vst3", ".component")
 
 
+def instrument_folder():
+    return (ROOT if getattr(sys, "frozen", False) else ROOT / "build" / "engine") / "VST3"
+
+
 def standard_folders():
+    bundled = [instrument_folder()] if instrument_folder().is_dir() else []
     if sys.platform == "win32":
         folders = [Path(os.environ.get("CommonProgramFiles", "C:/Program Files/Common Files")) / "VST3"]
         if "LOCALAPPDATA" in os.environ:
             folders.append(Path(os.environ["LOCALAPPDATA"]) / "Programs" / "Common" / "VST3")
-        return folders
+        return bundled + folders
     if sys.platform == "darwin":
-        return [Path(root) / "Library/Audio/Plug-Ins/VST3" for root in (Path.home(), "/")]
-    return [Path.home() / ".vst3", Path("/usr/lib/vst3"), Path("/usr/local/lib/vst3")]
+        return bundled + [Path(root) / "Library/Audio/Plug-Ins/VST3" for root in (Path.home(), "/")]
+    return bundled + [Path.home() / ".vst3", Path("/usr/lib/vst3"), Path("/usr/local/lib/vst3")]
 
 
 def plugin_files(folder):
