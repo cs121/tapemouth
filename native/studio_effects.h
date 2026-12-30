@@ -202,7 +202,7 @@ struct ReverbNode : Node {
     std::vector<float> lines, diffuser[2][kDiffusers];
     int64_t mask = 0, at = 0;
     Ring input;
-    double base[kLines], length[kLines]{}, goal[kLines]{}, feedback[kLines]{}, keep[kLines]{}, store[kLines]{}, phase[kLines], speed[kLines];
+    double base[kLines], length[kLines]{}, goal[kLines]{}, feedback[kLines]{}, keep[kLines]{}, store[kLines]{}, sway[kLines]{}, phase[kLines], speed[kLines];
     int hop[2][kDiffusers], place[2][kDiffusers]{};
     double tap[2][kTaps], tap_level[kTaps];
     double wait = 0, wait_goal = 0, depth = 0, width = 1, level = 1, low_keep = 0, high_keep = 0;
@@ -249,6 +249,13 @@ struct ReverbNode : Node {
         depth = p[6] * style.wobble * rate * 0.00034, width = p[7];
     }
     void run(float* x, int n, const float*) override {
+        double reach[kLines], drift[kLines];  // the lengths move so slowly that a line from block to block is exact enough
+        for (int k = 0; k < kLines; ++k) {
+            const double from = length[k] + sway[k];
+            length[k] += (goal[k] - length[k]) * (1 - std::pow(1 - 0.0002, n));
+            sway[k] = depth > 0 ? depth * sine(phase[k] += speed[k] * n) : 0;
+            reach[k] = from, drift[k] = (length[k] + sway[k] - from) / n;
+        }
         for (int i = 0; i < n; ++i, ++at) {
             input.push(x + 2 * i);
             wait += (wait_goal - wait) * 0.0004;
@@ -265,11 +272,9 @@ struct ReverbNode : Node {
             }
             double v[kLines];
             for (int k = 0; k < kLines; ++k) {
-                length[k] += (goal[k] - length[k]) * 0.0002;
-                double reach = length[k];
-                if (depth > 0) reach += depth * sine(phase[k] += speed[k]);
-                const auto whole_part = static_cast<int64_t>(reach);
-                const double f = reach - static_cast<double>(whole_part);
+                reach[k] += drift[k];
+                const auto whole_part = static_cast<int64_t>(reach[k]);
+                const double f = reach[k] - static_cast<double>(whole_part);
                 const float* line = &lines[static_cast<size_t>(k) * static_cast<size_t>(mask + 1)];
                 const double a = line[(at - whole_part + 1) & mask], b = line[(at - whole_part) & mask];
                 const double c = line[(at - whole_part - 1) & mask], d = line[(at - whole_part - 2) & mask];
@@ -386,6 +391,44 @@ struct AmpNode : Node {
             const double y = x[i] * level;
             still += (y - still) * 25 / rate, x[i] = static_cast<float>(std::tanh(y - still));
         }
+    }
+};
+
+// ---------------------------------------------------------------------------------- rotating speaker
+// A horn and a drum that turn in opposite directions in front of two microphones and take their time to change speed.
+// Parameters: speed from slow to fast, drive, depth, balance from drum to horn, width.
+struct RotaryNode : Node {
+    double drive = 0, depth = 0, horn_level = 1, drum_level = 1, width = 1, horn = 0, drum = 0;
+    double horn_hz = 0.8, drum_hz = 0.67, horn_goal = 0.8, drum_goal = 0.67;
+    OnePole split, split2, shade;
+    Ring air;
+    explicit RotaryNode(double rate) : Node(kRotary, rate) { air.resize(static_cast<int64_t>(rate * 0.004) + 8); }
+    void update(const double* p, Moment at) override {
+        horn_goal = 0.8 * std::pow(6.8 / 0.8, p[0]), drum_goal = 0.67 * std::pow(5.7 / 0.67, p[0]);
+        if (at.jumped) horn_hz = horn_goal, drum_hz = drum_goal;
+        drive = 1 + 7 * p[1], depth = p[2], horn_level = std::min(1.0, 2 * p[3]), drum_level = std::min(1.0, 2 - 2 * p[3]), width = p[4];
+    }
+    void run(float* x, int n, const float*) override {
+        const double cut = OnePole::keep(800, rate), dark = OnePole::keep(1900, rate);
+        const double quick = 1 / (0.45 * rate), lazy = 1 / (1.8 * rate), makeup = std::pow(drive, -0.6);
+        for (int i = 0; i < n; ++i) {
+            const double in = 0.5 * (x[2 * i] + x[2 * i + 1]);
+            const double y = drive > 1.001 ? makeup * (std::tanh(drive * in + 0.12) - 0.11942729853438588) : in;
+            const double low = split2.tick(cut, 0, split.tick(cut, 0, y));
+            const float part[2] = {static_cast<float>(y - low), static_cast<float>(low)};
+            air.push(part);
+            horn_hz += (horn_goal - horn_hz) * quick, drum_hz += (drum_goal - drum_hz) * lazy;
+            horn += horn_hz / rate, drum -= drum_hz / rate;
+            for (int c = 0; c < 2; ++c) {
+                const double seat = 0.25 + (c ? 0.25 : -0.25) * width;
+                const double near = sine(horn + seat), close = sine(drum + seat);  // 1 while it points at the microphone
+                const double high = air.read(1 + rate * 0.00055 * depth * (1 - near), 0), deep = air.read(1 + rate * 0.0003 * depth * (1 - close), 1);
+                const double away = 0.5 * depth * (1 - near), soft = shade.tick(dark, c, high);
+                x[2 * i + c] = static_cast<float>((high + (soft - high) * 0.75 * away) * (1 - 0.6 * away) * horn_level
+                                                  + deep * (1 - 0.18 * depth * (1 - close)) * drum_level);
+            }
+        }
+        horn -= whole(horn), drum -= whole(drum);
     }
 };
 

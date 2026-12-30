@@ -15,11 +15,11 @@ from gui.controls import fader_db, paint_knob
 from gui.global_lanes import GLOBAL_LANES, MARKER_LANE, RULER_HEIGHT, GlobalLanes
 from gui.icons import pixmap
 from gui.take_lanes import TakeLanes
+from gui.sound_list import SAMPLE_MIME
 from gui.stack_rows import INDENT, STACK_COLOR, StackRows, paint_volume
 from gui.track_icons import track_icon
 from models.arrangement import MAX_AUTOMATION_BEAT, MAX_START_BEAT, MIN_EDIT_LENGTH
 
-SAMPLE_MIME = "application/x-aetherforge-sample"
 CYCLE_STRIP = 18
 TITLE = 15
 TOOLS = (

@@ -2,31 +2,16 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import QDir, QMimeData, QSize, Qt
-from PySide6.QtGui import QDrag
+from PySide6.QtCore import QDir, QSize, Qt
 from PySide6.QtWidgets import (
-    QFileSystemModel, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton,
+    QFileSystemModel, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidgetItem, QPlainTextEdit, QPushButton,
     QTabWidget, QTreeView, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from audio.samples.sample_loader import AUDIO_SUFFIXES
-from gui.arrangement_timeline import SAMPLE_MIME
+from gui.loop_browser import LoopPage
+from gui.sound_list import SoundList
 from models.instrument import note_name
-
-
-class SoundList(QListWidget):
-    def __init__(self):
-        super().__init__()
-        self.setDragEnabled(True)
-
-    def startDrag(self, actions):
-        item = self.currentItem()
-        if item is not None:
-            data = QMimeData()
-            data.setData(SAMPLE_MIME, f"{item.data(Qt.ItemDataRole.UserRole)}\n{item.text()}".encode())
-            drag = QDrag(self)
-            drag.setMimeData(data)
-            drag.exec(Qt.DropAction.CopyAction)
 
 
 class BrowserPanel(QFrame):
@@ -41,6 +26,8 @@ class BrowserPanel(QFrame):
         self.tabs.setUsesScrollButtons(False)
         self.tabs.setDocumentMode(True)
         layout.addWidget(self.tabs)
+        self.loops = LoopPage(view)
+        self.tabs.addTab(self.loops, "Loops")
         self.tabs.addTab(self.build_sounds(), "Sounds")
         self.tabs.addTab(self.build_files(), "Files")
         self.tabs.addTab(self.build_lists(), "Lists")
@@ -194,11 +181,11 @@ class BrowserPanel(QFrame):
         if self.isHidden():
             return
         page = self.tabs.currentIndex()
-        if page == 0 and not self.sounds.count():
+        if page == 1 and not self.sounds.count():
             self.load_sounds()
-        elif page == 1 and self.file_model is None:
+        elif page == 2 and self.file_model is None:
             self.load_files()
-        elif page == 2:
+        elif page == 3:
             self.fill_lists()
         if self.notes.toPlainText() != self.view.model.notes:
             self.notes.setPlainText(self.view.model.notes)

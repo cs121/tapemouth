@@ -18,7 +18,7 @@ EffectKind = Literal["reverb", "convolution", "delay", "distortion", "saturation
                      "impact_rack", "spectral_rack", "tape_rack", "material_resonator", "filtered_delay",
                      "channel_eq", "compressor", "limiter", "noise_gate", "gain", "tremolo", "pitch_shift",
                      "external", "vintage_eq", "stereo_delay", "multiband", "de_esser", "transient", "auto_filter",
-                     "amp"]
+                     "amp", "rotary"]
 # The models of an effect. The first one is what a project without this setting used.
 STYLES = {
     "compressor": ("clean", "fet", "opto", "bus"),
@@ -277,6 +277,7 @@ EFFECT_FIELDS = {
     "de_esser": ("frequency", "threshold", "amount"), "transient": ("punch", "sustain", "makeup_db"),
     "auto_filter": ("style", "frequency", "emphasis", "sweep", "attack_ms", "release_ms", "motion", "rate", "drive"),
     "amp": ("style", "amount", "low_db", "mid_db", "high_db", "makeup_db", "speaker"),
+    "rotary": ("motion", "drive", "amount", "tone", "width"),
 }
 
 

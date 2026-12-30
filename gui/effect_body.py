@@ -44,6 +44,7 @@ LAYOUTS = {  # rows of (title, fields)
                    ("High Mid", ("high_mid_threshold", "high_mid_db")), ("High", ("high_threshold", "high_db")))),
     "auto_filter": ((("Filter", ("frequency", "emphasis", "drive")), ("Envelope", ("sweep", "attack_ms", "release_ms"))),
                     (("LFO", ("motion", "rate")), ("Output", ("mix",)))),
+    "rotary": ((("Rotor", ("motion", "amount", "width")), ("Cabinet", ("tone", "drive", "mix"))),),
     "amp": ((("Amplifier", ("amount", "low_db", "mid_db", "high_db")), ("Output", ("speaker", "makeup_db", "mix"))),),
 }
 REDUCING = {"compressor": 1, "limiter": 1, "noise_gate": 1, "de_esser": 1, "multiband": 4}  # bands with a meter

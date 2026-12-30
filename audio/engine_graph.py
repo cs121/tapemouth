@@ -40,7 +40,8 @@ SYNTH_FIELDS = ("osc1", "osc2", "voices", "osc_mix", "osc2_pitch", "detune", "wi
                 "attack", "decay", "sustain", "release", "shape1", "shape2", "warp1", "warp2", "warp_mode1", "warp_mode2",
                 "filter1", "filter2", "cutoff2", "resonance2", "parallel", "key_track", "velocity_track", "filter_attack",
                 "filter_sustain", "filter_release", "lfo1_shape", "lfo1_rate", "lfo1_fade", "lfo2_shape", "lfo2_rate",
-                "lfo2_fade", "mode", "glide", "layer", "articulation", "one_shot")  # native/graph.h: Synth
+                "lfo2_fade", "mode", "glide", "layer", "articulation", "one_shot",
+                "grains", "grain_size", "grain_spray", "grain_speed")  # native/graph.h: Synth
 CHOICES = {name: {value: float(number) for number, value in enumerate(values)} for names, values in (
     (("osc1", "osc2"), get_args(Waveform)), (("warp_mode1", "warp_mode2"), get_args(Warp)),
     (("filter1", "filter2"), get_args(FilterType)), (("lfo1_shape", "lfo2_shape"), get_args(LfoShape)),
@@ -268,9 +269,10 @@ def add_played_notes(events, instrument, notes, control, hosted, rate, samples):
         tail = max(1, round(instrument.release * rate * 1.2))
         length = gate + tail
         if sampler:
-            whole, after, factor = data.ring(pitch, instrument.one_shot, rate)
+            once = instrument.one_shot and not instrument.grains
+            whole, after, factor = data.ring(pitch, once, rate) if not instrument.grains else (0, 0, 1)
             length = max(gate + round(tail * factor), whole, gate + after)
-            gate = max(gate, whole) if instrument.one_shot else gate
+            gate = max(gate, whole) if once else gate
         events.add(at, length, gate=gate, left=loudness, right=loudness, velocity=velocity / 127, pitch=pitch,
                    control=control, turn=strokes[pitch], articulation=style, tied=int(any(tied)))
         strokes[pitch] += 1
@@ -436,7 +438,7 @@ def playable(track):
         if instrument.kind == "synth":
             return "synth", instrument.release, instrument.mode
         if instrument.kind == "sampler":
-            return ("sampler", instrument.release, instrument.mode, instrument.one_shot, instrument.sample_id, instrument.root,
+            return ("sampler", instrument.release, instrument.mode, instrument.one_shot, instrument.grains, instrument.sample_id, instrument.root,
                     instrument.sample_map)
         return instrument.model_copy(update={"volume_db": 0, "patch": "Init"})
     return None

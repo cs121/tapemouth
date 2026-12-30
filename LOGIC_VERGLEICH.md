@@ -51,19 +51,20 @@ Stand 30.12.2026. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 | Piano Roll, Step Sequencer, Quantisierung, Musical Typing | vorhanden | ja |
 | Spielen mit Keyboard | Anschlag, Haltepedal, Pitch Bend, Modulationsrad und Aftertouch, kein MPE | teilweise |
 | MIDI FX | sechs Effekte, bis zu acht je Spur, auch beim Live-Spiel; kein Scripter oder Modulator | teilweise |
-| Alchemy, Sampler, Drum Machine Designer | Synthesizer mit Wavetables, Saiten- und Körpermodell, zwei Filtern und freier Modulation; Sampler mit Zonen, Anschlagstufen, Wechselsamples, Schleifen, Spielweisen und SFZ-Import; Drum Kit Designer mit Mikrofonen. Es fehlen granulare und additive Klangerzeugung sowie Morphing | teilweise |
+| Alchemy, Sampler, Drum Machine Designer | Synthesizer mit Wavetables, Saiten- und Körpermodell, zwei Filtern und freier Modulation; Sampler mit Zonen, Anschlagstufen, Wechselsamples, Schleifen, Spielweisen und SFZ-Import; Drum Kit Designer mit Mikrofonen. Additive Obertöne in vier Stufen mit Überblendung, granularer Sampler. Morphing zwischen zwei Aufnahmen fehlt | ja |
 | Session Players | regelbasierte MIDI-Begleitung für Drums, Bass und Keys nach Akkordstufen oder Akkordspur | teilweise |
 | Notensatz | Vorschau für eine MIDI-Region, Bearbeitung im Piano Roll, MusicXML und PDF | teilweise |
 | Akkordspur | Akkorde setzen, verschieben, aus MIDI erkennen, Noten anpassen | ja |
 | MIDI Transform | Auswahl nach Tonhöhe, Velocity und Position, Regeln je Eigenschaft, Voreinstellungen | ja |
-| Klangbibliothek | 59 eigene Patches, dazu 40 aufgenommene Instrumente und zwei Drum Kits zum Nachladen | teilweise |
+| Klangbibliothek | 171 eigene Patches, dazu 40 aufgenommene Instrumente und zwei Drum Kits zum Nachladen. Logic liefert Tausende | teilweise |
+| Apple Loops | 113 eigene MIDI-Loops in Tempo und Tonart des Projekts, Vorhören im laufenden Song. Keine Audio-Loops | teilweise |
 
 ## Mischen und Plug-ins
 
 | Logic Pro | Tapemouth | Stand |
 | --- | --- | --- |
 | Kanalzüge, Sends, Busse, Stereo-Ausgang | 16 Busse und ein gemeinsamer Hall, Sends vor oder nach dem Fader | ja |
-| Channel EQ, Compressor, Limiter, Noise Gate, Hall, Delay, Modulation | vorhanden, mit Modellen: Compressor vier, Hall vier, Vintage EQ drei, Stereo Delay drei. Dazu Multiband Compressor, De-Esser, Transient Shaper, Auto Filter und Guitar Amp. Spektrum im EQ, Anzeige der Pegelminderung | ja |
+| Channel EQ, Compressor, Limiter, Noise Gate, Hall, Delay, Modulation | vorhanden, mit Modellen: Compressor vier, Hall vier, Vintage EQ drei, Stereo Delay drei. Dazu Multiband Compressor, De-Esser, Transient Shaper, Auto Filter, Guitar Amp und Rotor Cabinet. Spektrum im EQ, Anzeige der Pegelminderung | ja |
 | Gruppen | acht Gruppen für Volume, Mute und Solo, dazu VCA-Fader | ja |
 | Drumkit mit Kanalzug je Trommel | sechs Züge für Kick, Snare, Hi-Hat, Toms, Becken und Percussion, dazu der Zug des Kits | ja |
 | Side Chain | Compressor, Noise Gate, Auto Filter und VST3-Plug-ins, Quelle ist jede andere Spur | ja |

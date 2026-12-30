@@ -18,7 +18,8 @@ Target = Literal["pitch", "pitch 2", "shape 1", "shape 2", "warp 1", "warp 2", "
                  "resonance", "drive", "volume", "pan"]
 WAVETABLES = ("Basic Shapes", "Pulse Width", "Harmonic Sweep", "Resonant Saw", "Vowels", "Choir", "Digital FM", "Metal",
               "Organ", "Glass", "Growl", "Sync Sweep", "Hollow", "Spectral", "Digital Dust", "Bright Stack")
-TABLE = "|".join((*WAVETABLES, "[a-f0-9]{64}"))
+DRAWN = "drawn:"  # up to eight spectra, 32 harmonics each, a hexadecimal digit per harmonic
+TABLE = "|".join((*WAVETABLES, "[a-f0-9]{64}", f"{DRAWN}[a-f0-9]{{32}}(?:-[a-f0-9]{{32}}){{0,7}}"))
 
 
 class Modulation(Model):
@@ -53,7 +54,7 @@ class Instrument(Model):
     vibrato: float = Field(0, ge=0, le=1, description="Depth in semitones")
     vibrato_rate: float = Field(5, ge=0.1, le=12)
     drive: float = Field(0, ge=0, le=1)
-    table1: str = Field("Basic Shapes", pattern=f"^(?:{TABLE})$", description="Factory wavetable or the id of a sample")
+    table1: str = Field("Basic Shapes", pattern=f"^(?:{TABLE})$", description="Factory wavetable, drawn harmonics or the id of a sample")
     table2: str = Field("Basic Shapes", pattern=f"^(?:{TABLE})$")
     shape1: float = Field(0, ge=0, le=1, description="Position in the wavetable, pulse width, brightness or material")
     shape2: float = Field(0, ge=0, le=1)
@@ -92,6 +93,10 @@ class Instrument(Model):
     sample_id: str = Field("", pattern=r"^(?:[a-f0-9]{64})?$")
     root: int = Field(60, ge=0, le=127, description="MIDI note that plays the sample at its original pitch")
     one_shot: bool = Field(False, description="Play the whole sample regardless of the note length")
+    grains: bool = Field(False, description="Play short pieces around the place that shape1 names, in any pitch at the same speed")
+    grain_size: float = Field(0.12, ge=0.01, le=0.6, description="Seconds")
+    grain_spray: float = Field(0.15, ge=0, le=1, description="How far the pieces scatter around their place")
+    grain_speed: float = Field(0, ge=-2, le=2, description="How fast the place wanders, 1 is the original speed")
     sample_map: SampleMap | None = Field(None, description="Many recordings that play instead of the single sample")
     articulation: int = Field(0, ge=0, le=63)
     layer: float = Field(0, ge=0, le=1, description="Level of the oscillators beside the recordings")

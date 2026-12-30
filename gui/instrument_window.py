@@ -9,17 +9,18 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFrame, QGridLay
                                QScrollArea, QTabWidget, QVBoxLayout, QWidget)
 
 from audio.sampler import map_files, with_loops, zone_file
-from audio.wavetables import FRAMES, SIZE, recorded, table_file
+from audio.wavetables import FRAMES, SIZE, harmonics_of, recorded, table_file
 from gui.chrome import caption, clear, discard
 from gui.controls import LabelledKnob
 from gui.drum_designer import AUDIO_FILTER, Pad, import_sfz
+from gui.harmonics import Harmonics, table_like
 from gui.knob_panel import ModelKnobs, percent
 from gui.studio_dialogs import row
-from models.instrument import WAVETABLES, Modulation, Source, Target, note_name
+from models.instrument import DRAWN, WAVETABLES, Modulation, Source, Target, note_name
 from models.sample_map import SampleMap
 
 BLUE, ORANGE, GREEN, RED, VIOLET, GREY = "#4fb0e8", "#e8a33d", "#57b85a", "#e2637f", "#a678e2", "#d2d2d5"
-IMPORT = "Import Wavetable…"
+IMPORT, DRAW = "Import Wavetable…", "Draw Harmonics"
 MAX_MODULATIONS = 8
 # waveform: what its shape and its second control do
 OSCILLATOR_KNOBS = {
@@ -29,7 +30,7 @@ OSCILLATOR_KNOBS = {
 MATERIALS = ("Wood", "Metal", "Bell", "Glass")
 SOURCE_NAMES = {name: name.title().replace("Lfo", "LFO").replace("Wheel", "Mod Wheel") for name in Source.__args__}
 TARGET_NAMES = {name: name.title().replace("Fm", "FM") for name in Target.__args__} | {
-    "pitch 2": "Osc 2 Pitch", "mix": "Osc Mix", "shape 1": "Osc 1 Shape", "shape 2": "Osc 2 Shape", "warp 1": "Osc 1 Warp",
+    "pitch 2": "Osc 2 Pitch", "mix": "Osc Mix", "shape 1": "Osc 1 Shape / Grain Place", "shape 2": "Osc 2 Shape", "warp 1": "Osc 1 Warp",
     "warp 2": "Osc 2 Warp", "cutoff": "Cutoff 1", "resonance": "Resonance 1"}
 
 
@@ -104,6 +105,13 @@ class Oscillator(QFrame):
         layout.addWidget(self.title)
         self.drawing = Drawing()
         layout.addWidget(self.drawing)
+        self.harmonics = Harmonics(BLUE)
+        self.harmonics.bars.pressed.connect(window.press)
+        self.harmonics.edited.connect(lambda table: window.edit({self.field("table"): table}))
+        self.harmonics.bars.released.connect(self.harmonics.send)
+        self.harmonics.bars.released.connect(window.release)
+        self.harmonics.hide()
+        layout.addWidget(self.harmonics)
         self.controls = QHBoxLayout()
         layout.addLayout(self.controls)
         self.body = None
@@ -114,9 +122,14 @@ class Oscillator(QFrame):
     def show_model(self, instrument):
         n = self.number
         kind, table = getattr(instrument, f"osc{n}"), getattr(instrument, f"table{n}")
-        if (kind, table) != self.shown:
-            self.shown = kind, table
-            self.build(instrument, kind, table)
+        drawn = kind == "wavetable" and table.startswith(DRAWN)
+        name = DRAWN if drawn else table
+        if (kind, name) != self.shown:
+            self.shown = kind, name
+            self.build(instrument, kind, name)
+        self.harmonics.setVisible(drawn)
+        if drawn:
+            self.harmonics.show_table(table)
         self.wave.show_model(instrument)
         for name, knob in self.knobs.items():
             if knob.knob.grip is None:
@@ -134,7 +147,7 @@ class Oscillator(QFrame):
         self.wave.setProperty("clear", True)
         line.addWidget(self.wave)
         if kind == "wavetable":
-            names = {name: name for name in WAVETABLES}
+            names = {name: name for name in WAVETABLES} | {DRAWN: DRAW}
             if table not in names:
                 names[table] = self.window.samples.label(table).split("  ·  ")[0]
             box = clear(QWidget())
@@ -162,6 +175,12 @@ class Oscillator(QFrame):
 
     def choose_table(self, table):
         if table:
+            if table == DRAWN:  # starts with the harmonics of the table before
+                try:
+                    table = table_like(harmonics_of(getattr(self.window.instrument, self.field("table")), self.window.samples))
+                except (OSError, RuntimeError, ValueError) as exc:
+                    self.window.fail(exc)
+                    return
             self.window.edit({self.field("table"): table}, step=True)
             return
         with QSignalBlocker(self.tables):
@@ -670,7 +689,7 @@ class InstrumentWindow(QDialog):
         else:
             self.content = QTabWidget()
             self.content.addTab(self.part(SamplePage(self)), "Samples")
-            self.content.addTab(self.page(self.shaping, self.movement, self.modulation), "Filter && Modulation")
+            self.content.addTab(self.page(self.granular, self.shaping, self.movement, self.modulation), "Filter && Modulation")
             self.content.addTab(self.page(self.layer), "Synth Layer")
         self.body.addWidget(self.content)
 
@@ -699,6 +718,9 @@ class InstrumentWindow(QDialog):
     def layer(self):
         yield self.part(self.knobs("Layer", ("layer",), GREY))
         yield from self.oscillators()
+
+    def granular(self):
+        yield self.part(self.knobs("Granular", ("grains", "shape1", "grain_size", "grain_spray", "grain_speed", "width"), BLUE))
 
     def shaping(self):
         if self.structure == "synth":

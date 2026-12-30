@@ -11,10 +11,12 @@
 - Startseite mit fünf Vorlagen, vier Demo-Songs und den letzten Projekten.
 - Hilfe im Programm: Handbuch mit Suche, **F1** für den Bereich unter dem Mauszeiger, geführte Einführung und Befehlssuche mit **Strg+Umschalt+P**.
 - **Help → Add to Start Menu** legt einen Startmenü-Eintrag an und öffnet Projekte per Doppelklick. **Check for Updates…** sucht auf Klick nach einer neueren Version.
-- Neue Effekte: Vintage EQ, Stereo Delay im Songtempo, Multiband Compressor, De-Esser, Transient Shaper, Auto Filter und Guitar Amp.
+- 113 eingebaute MIDI-Loops im Browser. Sie folgen Tempo und Tonart und klingen beim Vorhören im Takt des laufenden Songs.
+- Synthesizer: Obertöne selbst zeichnen, in vier Stufen mit Überblendung. Sampler: granulare Betriebsart.
+- Neue Effekte: Rotor Cabinet, Vintage EQ, Stereo Delay im Songtempo, Multiband Compressor, De-Esser, Transient Shaper, Auto Filter und Guitar Amp.
 - Compressor, Reverb und Phaser haben umschaltbare Modelle. Vorhandene Projekte klingen unverändert, dort bleibt **Classic** beziehungsweise **Clean** gewählt. Neue Projekte nutzen für den gemeinsamen Hall das Modell **Hall**.
 - Der Channel EQ zeigt das Spektrum, Dynamikeffekte zeigen die Pegelminderung.
-- 108 Einstellungen für Effekte und 42 für ganze Kanalzüge, bisher 21 und 11.
+- 112 Einstellungen für Effekte und 42 für ganze Kanalzüge, bisher 21 und 11.
 - Regions- und Klangeffekte öffnen dieselben Regler wie im Mixer, mit denselben Einstellungen.
 - Bis zu 128 Spuren (bisher 64) und 16 Busse (bisher acht), Sends auf Wunsch vor dem Fader.
 - VST3-Plug-ins stehen jetzt in jedem Insert-Slot zwischen den eingebauten Effekten, auch auf Bussen, Trommelzügen und dem Stereo-Ausgang. Alte Projekte werden beim Öffnen übernommen.
@@ -24,7 +26,7 @@
 - Eine Änderung, die das Projekt unlesbar machen würde, nimmt das Programm sofort zurück.
 - Die Engine stürzt beim Entfernen eines Plug-ins nicht mehr gelegentlich ab.
 - Fenster **Edit Instrument…** mit allen Reglern, Tastaturkarte und Wellenform.
-- 53 neue Synthesizer-Patches ersetzen die alten. Nachgeahmte Naturinstrumente heißen jetzt „Synth …“. Spuren in vorhandenen Projekten behalten ihre Einstellungen, können aber etwas anders klingen.
+- 171 Synthesizer-Patches in zwölf Kategorien, alle nach Messung ähnlich laut, ersetzen die alten. Nachgeahmte Naturinstrumente heißen jetzt „Synth …“. Spuren in vorhandenen Projekten behalten ihre Einstellungen, können aber etwas anders klingen.
 - Aufnahmen überstehen es, wenn die Festplatte bis zu zehn Sekunden hängt. Bisher endete die Aufnahme nach rund einer Sekunde.
 - Fällt das Audiogerät aus oder ändert sich seine Abtastrate, meldet das Programm es nach wenigen Sekunden und behält die Aufnahme bis dahin. Bisher blieb die Wiedergabe ohne Hinweis stehen.
 - Nach einem Absturz bietet der nächste Start unterbrochene Aufnahmen zum Einfügen an.

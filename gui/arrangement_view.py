@@ -36,6 +36,7 @@ from gui.icons import icon, pixmap
 from gui.inspector import TrackInspector, number
 from gui.library_panel import LibraryPanel
 from gui.list_editor import edit_model
+from gui.loop_browser import LOOP, LoopEditing
 from gui.live_render import LiveRender
 from gui.meters import MeterWindow, TunerWindow
 from gui.midi_recording import MidiRecording
@@ -73,8 +74,8 @@ def range_frames(model, settings, bounds, frame_count):
     return first, last
 
 
-class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditing, ChannelEditing, PluginHosting, AutomationWriting,
-                      GeneratorClips, MidiRecording, QWidget):
+class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing, RegionEditing, ChannelEditing, PluginHosting,
+                      AutomationWriting, GeneratorClips, MidiRecording, QWidget):
     plugin_offset = QPoint(28, 28)
     stepped = Signal(object, int, int)  # a played key for step input, possibly from the MIDI thread
 
@@ -1032,6 +1033,9 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
             self.insert_sample(*selection, self.selection[0], self.playhead_beat())
 
     def insert_sample(self, sample_id, name, row, beat):
+        if sample_id.startswith(LOOP):
+            self.insert_loop(name, row, beat)
+            return
         self.import_clips(lambda: [self.load_clip(sample_id, name, beat)], row, 1)
 
     def preview_sample(self, sample_id):
@@ -1231,6 +1235,7 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
             self.inspector.set_levels(level_of)
 
     def stop(self):
+        self.audition_track = self.auditioned = None
         self.live_render.cancel()
         self.arpeggiator.clear()
         self.live.all_off()

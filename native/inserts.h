@@ -37,6 +37,7 @@ inline std::unique_ptr<Node> make_node(int kind, double rate, int option) {
         case kTransient: return std::make_unique<TransientNode>(rate);
         case kAutoFilter: return std::make_unique<AutoFilterNode>(rate, option);
         case kAmp: return std::make_unique<AmpNode>(rate, option);
+        case kRotary: return std::make_unique<RotaryNode>(rate);
         default: return nullptr;
     }
 }

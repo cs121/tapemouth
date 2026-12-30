@@ -576,10 +576,11 @@ private:
             const Zone& z = t.samples->zones[static_cast<size_t>(index)];
             const bool ends = note.gate < kHeld && z.on_release != 0;
             if (!z.plays(note.pitch, velocity, note.turn, style, ends)) continue;
-            const bool whole = ends || is(z.loop, kOneShot) || synth.one_shot != 0;
+            if (ends && synth.grains != 0) continue;
+            const bool whole = ends || (synth.grains == 0 && (is(z.loop, kOneShot) || synth.one_shot != 0));
             const double fall = ends ? from_db(-z.fall * static_cast<double>(note.gate) / rate) : 1;
             Voice& v = prepare(note.velocity, z.level(velocity) * fall, whole ? kHeld : note.gate);
-            v.ringing = whole, v.length = z.release;
+            v.ringing = whole, v.length = z.release, v.granular = synth.grains != 0;
             if (ends) v.age = note.age - note.gate, v.slide_from = 0;
             v.sample(z, rate);
             if (z.group != 0)
@@ -590,7 +591,7 @@ private:
 
     // The sounds of a live key that comes up, such as the damper of a piano.
     void lift(const Channel& t, int pitch, double velocity, int64_t held) {
-        if (!t.samples) return;
+        if (!t.samples || t.synth.grains != 0) return;
         Strip& s = *t.strip;
         const int struck = std::clamp(static_cast<int>(std::nearbyint(velocity * 127)), 1, 127);
         const int64_t style = s.articulation >= 0 ? s.articulation : static_cast<int64_t>(t.synth.articulation);

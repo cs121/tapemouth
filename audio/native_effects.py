@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-KINDS = {"vintage_eq", "stereo_delay", "multiband", "de_esser", "transient", "auto_filter", "amp"}
+KINDS = {"vintage_eq", "stereo_delay", "multiband", "de_esser", "transient", "auto_filter", "amp", "rotary"}
 SETTLING = {"reverb": 10, "stereo_delay": 20, "phaser": 1}  # seconds after which a loop repeats itself
 
 

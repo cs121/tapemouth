@@ -13,7 +13,7 @@ from models.processing import EFFECT_FIELDS, NOTE_VALUES, STYLES, Effect, Parame
 
 (GAIN, FILTER, CHANNEL_EQ, COMPRESSOR, GATE, LIMITER, TREMOLO, DELAY, DRIVE, CRUSH, CHORUS, PHASER, WIDTH, SHIMMER,
  CONVOLUTION, PITCH, RACK, PLUGIN, REVERB, VINTAGE_EQ, STEREO_DELAY, MULTIBAND, DE_ESSER, TRANSIENT, AUTO_FILTER,
- AMP) = range(26)
+ AMP, ROTARY) = range(27)
 SHAPES = {"lowpass": 0, "highpass": 1, "allpass": 2, "peak": 3, "lowshelf": 4, "highshelf": 5}
 KINDS = {
     "gain": GAIN, "eq": FILTER, "lowpass": FILTER, "highpass": FILTER, "channel_eq": CHANNEL_EQ,
@@ -23,6 +23,7 @@ KINDS = {
     "convolution": CONVOLUTION, "material_resonator": CONVOLUTION, "pitch_shift": PITCH,
     "impact_rack": RACK, "spectral_rack": RACK, "tape_rack": RACK, "vintage_eq": VINTAGE_EQ, "stereo_delay": STEREO_DELAY,
     "multiband": MULTIBAND, "de_esser": DE_ESSER, "transient": TRANSIENT, "auto_filter": AUTO_FILTER, "amp": AMP,
+    "rotary": ROTARY,
 }
 PLAIN = {  # effects whose controls go to the engine in the order of their nodes in native/studio_effects.h
     REVERB: ("time", "predelay_ms", "size", "damping", "low_cut", "high_cut", "motion", "width"),
@@ -31,7 +32,7 @@ PLAIN = {  # effects whose controls go to the engine in the order of their nodes
                 "low_mid_threshold", "low_mid_db", "high_mid_threshold", "high_mid_db", "high_threshold", "high_db"),
     DE_ESSER: ("frequency", "threshold", "amount"), TRANSIENT: ("punch", "sustain", "makeup_db"),
     AUTO_FILTER: ("frequency", "emphasis", "sweep", "attack_ms", "release_ms", "motion", "rate", "drive"),
-    AMP: ("amount", "low_db", "mid_db", "high_db", "makeup_db", "speaker"),
+    AMP: ("amount", "low_db", "mid_db", "high_db", "makeup_db", "speaker"), ROTARY: ("motion", "drive", "amount", "tone", "width"),
 }
 DECAY = 4.6  # seconds until the reverb has faded by 60 dB, per second of its time
 LONGEST_DELAY = 4.0

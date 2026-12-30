@@ -149,7 +149,21 @@ struct Wavetable {
         const double place = std::clamp(position, 0.0, 1.0) * (frames - 1);
         const int frame = std::min(static_cast<int>(place), frames - 1);
         const float* x = data + (static_cast<int64_t>(level) * frames + frame) * kTableSize;
-        const double at = phase * kTableSize, first = cubic(x, at), part = place - frame;
+        const double at = phase * kTableSize, part = place - frame;
+#if defined(__SSE2__) || defined(_M_X64)
+        const int i = static_cast<int>(at);
+        if (i >= 1 && i < kTableSize - 2) {  // both frames share the weights of the curve
+            const auto f = static_cast<float>(at - i), blend = static_cast<float>(part);
+            const float square = f * f, cube = square * f;
+            const __m128 weights = _mm_setr_ps(0.5f * (2 * square - cube - f), 0.5f * (3 * cube - 5 * square) + 1,
+                                               0.5f * (f + 4 * square - 3 * cube), 0.5f * (cube - square));
+            __m128 points = _mm_loadu_ps(x + i - 1);
+            if (part > 0) points = _mm_add_ps(points, _mm_mul_ps(_mm_set1_ps(blend), _mm_sub_ps(_mm_loadu_ps(x + kTableSize + i - 1), points)));
+            const __m128 y = _mm_mul_ps(points, weights), pairs = _mm_add_ps(y, _mm_movehl_ps(y, y));
+            return _mm_cvtss_f32(_mm_add_ss(pairs, _mm_shuffle_ps(pairs, pairs, 1)));
+        }
+#endif
+        const double first = cubic(x, at);
         return part > 0 ? first + (cubic(x + kTableSize, at) - first) * part : first;
     }
 };

@@ -3,11 +3,14 @@
 #pragma once
 #include "dsp.h"
 #include <atomic>
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#endif
 
 enum Kind {
     kGain, kFilter, kChannelEq, kCompressor, kGate, kLimiter, kTremolo, kDelay, kDrive, kCrush, kChorus, kPhaser,
     kWidth, kShimmer, kConvolution, kPitch, kRack, kPlugin, kReverb, kVintageEq, kStereoDelay, kMultiband, kDeEsser,
-    kTransient, kAutoFilter, kAmp, kKinds
+    kTransient, kAutoFilter, kAmp, kRotary, kKinds
 };
 constexpr int kMaxParams = 48;
 constexpr int kQuantum = 128;  // longest block the engine works on
@@ -267,9 +270,26 @@ struct DelayNode : Node {
 };
 
 // Runs a curved function at a multiple of the sample rate, so that its overtones do not fold back.
+inline float dot(const float* a, const float* b, int n) {
+    int i = 0;
+    float sum = 0;
+#if defined(__SSE2__) || defined(_M_X64)
+    __m128 low = _mm_setzero_ps(), high = low;
+    for (; i + 8 <= n; i += 8) {
+        low = _mm_add_ps(low, _mm_mul_ps(_mm_loadu_ps(a + i), _mm_loadu_ps(b + i)));
+        high = _mm_add_ps(high, _mm_mul_ps(_mm_loadu_ps(a + i + 4), _mm_loadu_ps(b + i + 4)));
+    }
+    alignas(16) float part[4];
+    _mm_store_ps(part, _mm_add_ps(low, high));
+    sum = part[0] + part[1] + part[2] + part[3];
+#endif
+    for (; i < n; ++i) sum += a[i] * b[i];
+    return sum;
+}
+
 struct Oversampler {
     int factor;
-    std::vector<float> taps, up, down;
+    std::vector<float> taps, phases[8], up, down;  // the filter is symmetrical, so it reads the past in either direction
     int64_t at = 0;
 
     static int delay(int factor) { return factor > 1 ? 20 : 0; }
@@ -290,6 +310,9 @@ struct Oversampler {
             total += h[k];
         }
         for (double v : h) taps.push_back(static_cast<float>(v / total));
+        for (int p = 0; p < factor; ++p) {
+            for (int k = p; k <= 2 * half; k += factor) phases[p].insert(phases[p].begin(), taps[k] * static_cast<float>(factor));
+        }
         up.assign(2 * 2 * 32, 0.f), down.assign(2 * 2 * 256, 0.f);
     }
     template <typename Shaper> void run(float* x, int n, const Shaper& shape) {  // shape(value, channel)
@@ -304,16 +327,11 @@ struct Oversampler {
                 u[at & 31] = u[(at & 31) + 32] = x[2 * i + c];
                 const float* recent = u + (at & 31) + 32;
                 for (int p = 0; p < factor; ++p) {
-                    double sum = 0;
-                    for (int k = p, j = 0; k < length; k += factor, ++j) sum += double(taps[k]) * recent[-j];
+                    const int count = static_cast<int>(phases[p].size());
+                    const float sum = dot(phases[p].data(), recent - count + 1, count);
                     const int64_t slot = (at * factor + p) & 255;
-                    d[slot] = d[slot + 256] = static_cast<float>(shape(sum * factor, c));
-                    if (p == 0) {
-                        const float* w = d + slot + 256;
-                        double y = 0;
-                        for (int k = 0; k < length; ++k) y += double(taps[k]) * w[-k];
-                        x[2 * i + c] = static_cast<float>(y);
-                    }
+                    d[slot] = d[slot + 256] = static_cast<float>(shape(sum, c));
+                    if (p == 0) x[2 * i + c] = dot(taps.data(), d + slot + 256 - length + 1, length);
                 }
             }
         }

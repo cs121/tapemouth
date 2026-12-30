@@ -82,6 +82,7 @@ struct Synth {  // the settings of an instrument in the order of SYNTH_FIELDS in
     double shape1, shape2, warp1, warp2, warp_mode1, warp_mode2, filter1, filter2, cutoff2, resonance2, parallel;
     double key_track, velocity_track, filter_attack, filter_sustain, filter_release;
     double lfo1_shape, lfo1_rate, lfo1_fade, lfo2_shape, lfo2_rate, lfo2_fade, mode, glide, layer, articulation, one_shot;
+    double grains, grain_size, grain_spray, grain_speed;
     Modulation modulations[kModulations];
     double wheel_vibrato, gain;
 };

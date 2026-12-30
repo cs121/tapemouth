@@ -17,7 +17,7 @@ PLUGIN_NAMES = {
     "stereo_width": "Stereo Spread", "pitch_shift": "Pitch Shifter", "impact_rack": "Impact Designer",
     "spectral_rack": "Spectral Space", "tape_rack": "Broken Tape", "material_resonator": "Material Resonator",
     "vintage_eq": "Vintage EQ", "stereo_delay": "Stereo Delay", "multiband": "Multiband Compressor", "de_esser": "De-Esser",
-    "transient": "Transient Shaper", "auto_filter": "Auto Filter", "amp": "Guitar Amp",
+    "transient": "Transient Shaper", "auto_filter": "Auto Filter", "amp": "Guitar Amp", "rotary": "Rotor Cabinet",
 }
 
 
@@ -26,7 +26,7 @@ def effect_name(effect):
 
 
 CATEGORIES = (
-    ("Amps", ("amp",)), ("Delay", ("stereo_delay", "delay", "filtered_delay")),
+    ("Amps", ("amp", "rotary")), ("Delay", ("stereo_delay", "delay", "filtered_delay")),
     ("Distortion", ("bitcrusher", "distortion", "saturation")),
     ("Dynamics", ("compressor", "multiband", "limiter", "noise_gate", "de_esser", "transient")),
     ("EQ", ("channel_eq", "vintage_eq", "eq")), ("Filter", ("auto_filter", "highpass", "lowpass")), ("Imaging", ("stereo_width",)),
@@ -49,6 +49,7 @@ STARTING_VALUES = {
                      "motion": 0, "mix": 0.25},
     "de_esser": {"mix": 1, "frequency": 6000, "threshold": -30, "amount": 0.35}, "transient": {"mix": 1},
     "auto_filter": {"mix": 1, "frequency": 800, "motion": 0, "attack_ms": 5, "release_ms": 150}, "amp": {"mix": 1},
+    "rotary": {"mix": 1, "motion": 0.0, "amount": 0.7, "drive": 0.15},
     "delay": {"time": 0.375, "mix": 0.25},
     "filtered_delay": {"time": 0.375, "mix": 0.3}, "chorus": {"rate": 0.8, "mix": 0.4},
     "flanger": {"rate": 0.3}, "phaser": {"style": "vintage", "rate": 0.4, "frequency": 900, "mix": 0.6},
@@ -189,6 +190,10 @@ FACTORY_SETTINGS = {
         "Blues Crunch": amplifier("crunch", 0.4, 1, 2, 1), "Rock Rhythm": amplifier("crunch", 0.75, 2, -1, 3),
         "Singing Lead": amplifier("lead", 0.55, 0, 3, 1), "Metal Scoop": amplifier("lead", 0.8, 4, -6, 4),
         "Round Bass": amplifier("bass", 0.25, 2, -1, 0), "Growling Bass": amplifier("bass", 0.7, 1, 3, 2),
+    },
+    "rotary": {
+        "Slow Chorale": {"motion": 0.0, "drive": 0.1, "amount": 0.7, "tone": 0.5}, "Fast Tremolo": {"motion": 1.0, "drive": 0.1, "amount": 0.7, "tone": 0.5},
+        "Rock Organ": {"motion": 1.0, "drive": 0.6, "amount": 0.8, "tone": 0.55}, "Guitar Swirl": {"motion": 0.55, "drive": 0.0, "amount": 0.6, "tone": 0.65},
     },
     "delay": {"Slapback": {"time": 0.09, "amount": 0.2, "mix": 0.3}, "Long Trails": {"time": 0.6, "amount": 0.75, "mix": 0.35}},
     "noise_gate": {"Tight Drums": {"threshold": -35, "attack_ms": 0.5, "release_ms": 60},

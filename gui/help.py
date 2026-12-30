@@ -22,7 +22,7 @@ KEYS_CHAPTER = "tastenbefehle"
 # The chapter for a part of the window, by the class of the widget under the mouse.
 CHAPTERS = {
     "StartPage": "erste-schritte", "RecordingPanel": "aufnahme", "LibraryPanel": "instrumente", "SmartControls": "instrumente",
-    "InstrumentWindow": "instrumente", "PianoRoll": "noten-und-midi", "StepSequencer": "noten-und-midi",
+    "InstrumentWindow": "instrumente", "LoopPage": "instrumente", "PianoRoll": "noten-und-midi", "StepSequencer": "noten-und-midi",
     "ArrangementMixer": "mixer-und-effekte", "ChannelStrip": "mixer-und-effekte", "PluginWindow": "mixer-und-effekte",
     "ClipWaveformEditor": "audio-bearbeiten", "PluginManager": "plug-ins", "BounceDialog": "speichern-und-exportieren",
     "ArrangementTimeline": "spuren-und-regionen",

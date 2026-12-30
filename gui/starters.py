@@ -144,11 +144,11 @@ def neon_drive():
     chords = ((57, 60, 64), (57, 60, 65), (55, 60, 64), (55, 59, 62))
     tune = (((0, 1.5, 76), (1.5, 0.5, 74), (2, 2, 72)), ((0, 1.5, 69), (1.5, 0.5, 72), (2, 2, 77)),
             ((0, 1, 76), (1, 1, 79), (2, 2, 76)), ((0, 1, 74), (1, 1, 71), (2, 2, 74)))
-    drums = instrument("Drums", "Drum Kit", "Studio Kit", gain_db=-5, color=4)
-    bass = instrument("Bass", "Bass", "Analog Bass", gain_db=-4, color=0)
-    arp = instrument("Arpeggio", "Pluck", "Soft Pluck", gain_db=-0.5, pan=0.25, reverb_send=0.2, color=5)
-    pad = instrument("Pad", "Pad", "Warm Pad", gain_db=0, reverb_send=0.15, color=2)
-    lead = instrument("Lead", "Lead", "Classic Lead", gain_db=1.5, reverb_send=0.25, color=3)
+    drums = instrument("Drums", "Drum Kit", "Studio Kit", gain_db=-3, color=4)
+    bass = instrument("Bass", "Bass", "Analog Bass", gain_db=-3.5, color=0)
+    arp = instrument("Arpeggio", "Pluck", "Soft Pluck", gain_db=0, pan=0.25, reverb_send=0.2, color=5)
+    pad = instrument("Pad", "Pad", "Warm Pad", gain_db=1, reverb_send=0.15, color=2)
+    lead = instrument("Lead", "Lead", "Classic Lead", gain_db=1, reverb_send=0.25, color=3)
 
     def groove(bar):
         fill = [*steps("..........xxxxXX", SNARE, 92)] if bar % 8 == 7 else steps("....X.......X...", SNARE, 104)
@@ -177,11 +177,11 @@ def rainy_tape():
     chords = ((50, 57, 60, 64, 65), (43, 53, 57, 59, 64), (48, 55, 59, 62, 64), (45, 55, 60, 64, 67))
     tune = (((0.5, 0.5, 77), (1, 1, 76), (2.5, 1.2, 72)), ((0.5, 1, 71), (2, 0.5, 74), (2.5, 1, 76)),
             ((1, 0.5, 79), (1.5, 0.5, 76), (2, 1.8, 74)), ((0.5, 0.5, 72), (1, 0.5, 74), (1.5, 2, 69)))
-    drums = instrument("Lo-Fi Kit", "Drum Kit", "Lo-Fi Kit", gain_db=-4, color=4)
-    keys = instrument("E-Piano", "Keys", "Synth E-Piano", configured("stereo_delay", "Vocal Depth"), gain_db=6,
+    drums = instrument("Lo-Fi Kit", "Drum Kit", "Lo-Fi Kit", gain_db=-2, color=4)
+    keys = instrument("E-Piano", "Keys", "Synth E-Piano", configured("stereo_delay", "Vocal Depth"), gain_db=7,
                       reverb_send=0.12, color=1)
-    bass = instrument("Bass", "Bass", "Deep Sub Bass", gain_db=-3.5, color=0)
-    bells = instrument("Music Box", "Keys", "Synth Music Box", gain_db=5.5, pan=-0.2, reverb_send=0.3, color=3)
+    bass = instrument("Bass", "Bass", "Deep Sub Bass", gain_db=-1.5, color=0)
+    bells = instrument("Music Box", "Keys", "Synth Music Box", gain_db=7, pan=-0.2, reverb_send=0.3, color=3)
 
     def groove(bar):
         kick = "X......x..X....." if bar % 2 == 0 else "X......x..X..-.."
@@ -209,12 +209,12 @@ def gate_of_ash():
     chords = ((57, 62, 65), (58, 62, 65), (57, 60, 65), (55, 60, 64))
     tune = (((0, 2, 74), (2, 1, 77), (3, 1, 76)), ((0, 3, 74), (3, 1, 70)),
             ((0, 2, 72), (2, 1, 77), (3, 1, 81)), ((0, 3, 79), (3, 1, 76)))
-    drone = instrument("Drone", "Pad", "Low Drone", gain_db=0, color=6)
-    strings = instrument("Strings", "Pluck", "Synth Steel String", gain_db=6.5, pan=-0.2, reverb_send=0.35, color=1)
-    pad = instrument("High Strings", "Pad", "Synth Strings", gain_db=2, pan=0.15, reverb_send=0.3, color=5)
-    choir = instrument("Choir", "Pad", "Synth Choir", gain_db=1, reverb_send=0.35, color=2)
-    brass = instrument("Brass", "Lead", "Synth Brass", gain_db=4.5, reverb_send=0.3, color=3)
-    drums = instrument("War Drums", "Drum Kit", "Boss Fight Kit", gain_db=-6, reverb_send=0.15, color=4)
+    drone = instrument("Drone", "Pad", "Low Drone", gain_db=6, color=6)
+    strings = instrument("Strings", "Pluck", "Synth Steel String", gain_db=7, pan=-0.2, reverb_send=0.35, color=1)
+    pad = instrument("High Strings", "Pad", "Synth Strings", gain_db=4.5, pan=0.15, reverb_send=0.3, color=5)
+    choir = instrument("Choir", "Pad", "Synth Choir", gain_db=4, reverb_send=0.35, color=2)
+    brass = instrument("Brass", "Lead", "Synth Brass", gain_db=-2, reverb_send=0.3, color=3)
+    drums = instrument("War Drums", "Drum Kit", "Boss Fight Kit", gain_db=-3.5, reverb_send=0.15, color=4)
 
     def ostinato(bar):
         root, fifth, third = chords[bar % 4][0], chords[bar % 4][1], chords[bar % 4][2]
@@ -242,12 +242,12 @@ def open_sky():
     song = Song(4, (("Start", 8), ("Build", 8), ("Drop", 16), ("Breath", 8), ("Drop 2", 16), ("Out", 4)))
     roots = (41, 43, 45, 36)
     chords = ((60, 65, 69), (59, 62, 67), (60, 64, 69), (60, 64, 67))
-    kick = instrument("Kick", "Drum Kit", "Tight Kit", gain_db=-6.5, color=6)
-    drums = instrument("Drums", "Drum Kit", "Tight Kit", gain_db=2, color=4)
-    bass = instrument("Bass", "Bass", "Analog Bass", gain_db=1.5, color=0)
-    saw = instrument("Super Saw", "Lead", "Super Saw", gain_db=9, reverb_send=0.2, color=3)
-    pluck = instrument("Pluck", "Pluck", "Trance Pluck", gain_db=6.5, pan=0.2, reverb_send=0.2, color=5)
-    pad = instrument("Pad", "Pad", "Glass Pad", gain_db=0.5, reverb_send=0.2, color=2)
+    kick = instrument("Kick", "Drum Kit", "Tight Kit", gain_db=-4.5, color=6)
+    drums = instrument("Drums", "Drum Kit", "Tight Kit", gain_db=4.5, color=4)
+    bass = instrument("Bass", "Bass", "Analog Bass", gain_db=0.5, color=0)
+    saw = instrument("Super Saw", "Lead", "Super Saw", gain_db=3.5, reverb_send=0.2, color=3)
+    pluck = instrument("Pluck", "Pluck", "Trance Pluck", gain_db=2, pan=0.2, reverb_send=0.2, color=5)
+    pad = instrument("Pad", "Pad", "Glass Pad", gain_db=2.5, reverb_send=0.2, color=2)
     for track in (bass, saw, pad):
         track.effects.append(ducked("compressor", "Duck under Key", kick))
         track.effects[-1].threshold, track.effects[-1].ratio = -26, 4

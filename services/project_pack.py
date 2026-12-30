@@ -10,7 +10,7 @@ import soundfile as sf
 from pydantic import BaseModel
 
 from audio.samples.sample_loader import MAX_ARRANGEMENT_BYTES, validate_arrangement_audio
-from models.instrument import WAVETABLES
+from models.instrument import DRAWN, WAVETABLES
 from models.project import Project
 from services.storage import atomic_write, replace_file
 
@@ -31,7 +31,7 @@ def sample_keys(project):
             for field in type(value).model_fields:
                 child = getattr(value, field)
                 if field in ("table1", "table2"):
-                    keys.update({child} - set(WAVETABLES))
+                    keys.update({child} - set(WAVETABLES) if not child.startswith(DRAWN) else ())
                 elif field in ("sample_id", "ir_sample_id") and child:
                     keys.add(child)
                 elif field in ("sample_pool", "samples"):

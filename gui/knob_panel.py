@@ -101,11 +101,13 @@ FIELDS = {
     "glide": ("Glide", seconds, "cubic"), "layer": ("Synth Level", percent, "linear"), "articulation": ("Articulation", None, None),
     "low": ("Lowest Key", None, "linear"), "high": ("Highest Key", None, "linear"), "low_velocity": ("From", str, "linear"),
     "high_velocity": ("To", str, "linear"), "loop": ("Loop", None, None),
-    "root": ("Root Key", None, "linear"), "one_shot": ("One Shot", None, None), "kit": ("Kit", None, None),
+    "root": ("Root Key", None, "linear"), "one_shot": ("One Shot", None, None),
+    "grains": ("Granular", None, None), "grain_size": ("Grain Size", seconds, "log"), "grain_spray": ("Spray", percent, "linear"),
+    "grain_speed": ("Travel", lambda value: f"{value:+.2f} ×", "linear"), "kit": ("Kit", None, None),
     "gain_db": ("Gain", decibels, "linear"), "damp": ("Damping", percent, "linear"),
     "tune": ("Tune", semitones, "linear"), "kit_decay": ("Decay", lambda value: f"{value * 100:.0f} %", "linear"),
 }
-BIPOLAR = {"makeup_db", "gain_db", "pan", "semitones", "osc2_pitch", "env_amount", "tune", "shift", "velocity_offset", "echo_shift",
+BIPOLAR = {"makeup_db", "gain_db", "pan", "grain_speed", "semitones", "osc2_pitch", "env_amount", "tune", "shift", "velocity_offset", "echo_shift",
            "low_db", "mid_db", "high_db", "low_mid_db", "high_mid_db", "punch", "sweep"}
 LABELS = {  # where a control means something else than usual
     "limiter": {"makeup_db": "Input Gain", "threshold": "Ceiling"}, "delay": {"amount": "Feedback"},
@@ -113,6 +115,8 @@ LABELS = {  # where a control means something else than usual
     "stereo_delay": {"time": "Left Time", "amount": "Feedback", "motion": "Wow & Flutter"},
     "de_esser": {"amount": "Range"}, "auto_filter": {"motion": "Depth"},
     "amp": {"amount": "Gain", "low_db": "Bass", "mid_db": "Middle", "high_db": "Treble", "makeup_db": "Output"},
+    "sampler": {"shape1": "Place"},
+    "rotary": {"motion": "Speed", "amount": "Depth", "tone": "Drum / Horn"},
 }
 
 

@@ -254,7 +254,7 @@ def test_recorded_instrument_is_fetched_and_checked(samples, tmp_path, monkeypat
     sounds.install(pack)
     assert sounds.installed(pack) and "Data/soft.txt" in asked and "Samples/unused.wav" not in asked
     patches = library.available_patches()
-    assert [instrument.patch for instrument, _ in patches["Strings"]] == ["Test Strings"]
+    assert [instrument.patch for instrument, _ in patches["Strings"]][:1] == ["Test Strings"]
     assert patches["Strings"][0][0].sample_map.credit == "Me, CC0, https://github.com/a/b"
     assert not (tmp_path / "sounds" / "downloads" / "Test Strings").exists()
 

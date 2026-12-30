@@ -64,6 +64,13 @@ inline double lfo(int shape, double cycles, uint32_t seed) {
     return steps.next();
 }
 
+struct Grain {
+    double at = 0;
+    float left = 0, right = 0;
+    int age = 0, length = 0;
+};
+constexpr int kGrains = 6;
+
 struct Voice {
     bool active = false, live = false, ringing = false;  // a ringing voice ignores the end of its note
     int64_t key = 0, control = 0, age = 0, gate = 0, order = 0, cut = -1, cut_length = 1;
@@ -83,6 +90,9 @@ struct Voice {
     Body bodies[2];
     const Zone* zone = nullptr;
     Reader32 reader;
+    bool granular = false;
+    Grain grains[kGrains];
+    double until_grain = 0;
 
     void begin(int note, double velocity, double loudness, int64_t frames, int64_t elapsed, double rate, uint32_t chance) {
         const int place = slot;
@@ -100,6 +110,7 @@ struct Voice {
         zone = &z;
         const double step = std::exp2((pitch - z.root) * z.key_track / 12) * z.rate / rate;
         reader.at = z.start + static_cast<double>(std::max<int64_t>(0, age)) * step;
+        if (granular) return;
         if (Reader32::looped(z, true)) reader.wrap(z);
         else if (reader.at >= z.end - 1) active = false;
     }
@@ -220,7 +231,8 @@ struct Voice {
             const double block = 1 - 2 * kPi * 4 / rate;  // 4 Hz
             float sound[2 * kSegment]{};
             int count = n;
-            if (zone) count = play_zone(zone_step * speed, faster, n, rate, sound);
+            if (zone && granular) play_grains(s, now[kShape1], now[kWarp1], zone_step * speed, faster, seconds, n, rate, sound);
+            else if (zone) count = play_zone(zone_step * speed, faster, n, rate, sound);
             else play_oscillators(c, osc, warps, ratio, left, right, voices, base, second, fm_fall, seconds, n, rate, now, step, speed, faster, sound);
 
             for (int i = 0; i < n; ++i, ++age) {
@@ -263,6 +275,37 @@ struct Voice {
     }
 
 private:
+    // Short pieces of the recording around a place that can stand still, wander or be modulated. Four sound at a time.
+    void play_grains(const Synth& s, double moved, double more_spray, double speed, double faster, double seconds, int n, double rate, float* out) {
+        const float* band = Sinc::get().band(speed);
+        const double spray = std::clamp(s.grain_spray + more_spray, 0.0, 1.0), size = s.grain_size * rate, span = zone->end - zone->start;
+        for (int i = 0; i < n; ++i, speed *= faster) {
+            if (--until_grain <= 0) {
+                until_grain += size / 4 * (1 + 0.5 * spray * noise.next());
+                for (Grain& g : grains) {
+                    if (g.age < g.length) continue;
+                    double place = s.shape1 + moved + s.grain_speed * seconds * zone->rate / span;
+                    place -= whole(std::min(place, 1e6));
+                    if (s.shape1 + moved >= 1 && s.grain_speed == 0) place = 1;
+                    const double needed = size * speed, centre = place * span + 0.5 * spray * spray * span * noise.next();
+                    g.at = zone->start + std::clamp(centre, 0.0, std::max(0.0, span - needed - 1));
+                    const double side = 0.8 * s.width * noise.next();
+                    g.age = 0, g.length = static_cast<int>(size);
+                    g.left = static_cast<float>(0.62 * zone->left * std::min(1.0, 1 - side)), g.right = static_cast<float>(0.62 * zone->right * std::min(1.0, 1 + side));
+                    break;
+                }
+            }
+            for (Grain& g : grains) {
+                if (g.age >= g.length) continue;
+                float x[2];
+                Reader32::frame(*zone, band, g.at, false, x);
+                const auto window = static_cast<float>(0.5 - 0.5 * sine(0.25 + (g.age + 0.5) / g.length));
+                out[2 * i] += x[0] * window * g.left, out[2 * i + 1] += x[1] * window * g.right;
+                g.at += speed, ++g.age;
+            }
+        }
+    }
+
     int play_zone(double speed, double faster, int n, double rate, float* out) {
         const float* band = Sinc::get().band(speed);
         const bool down = age < gate;
