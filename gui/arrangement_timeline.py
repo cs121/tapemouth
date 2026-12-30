@@ -327,7 +327,7 @@ class ArrangementTimeline(GlobalLanes, StackRows, TakeLanes, QAbstractScrollArea
         painter.restore()
         self.paint_ruler(painter, width)
         self.paint_headers(painter, visible, height)
-        if not tracks:
+        if not tracks and self.view.start_page.isHidden():
             self.paint_empty(painter, width, height)
 
     def paint_empty(self, painter, width, height):

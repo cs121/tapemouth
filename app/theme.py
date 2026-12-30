@@ -281,6 +281,18 @@ QTabBar::tab {{
 QTabBar::tab:hover {{ color: {C['text']}; }}
 QTabBar::tab:selected {{ color: {C['text']}; border-bottom-color: {C['accent']}; }}
 
+/* ---------- start page and tour ---------- */
+QWidget#StartPage, QWidget#StartPage > QWidget {{ background: {C['content']}; }}
+QWidget#StartPage QLabel {{ background: transparent; }}
+QLabel#StartHeading {{ font-size: 11pt; font-weight: 600; background: transparent; }}
+QToolButton#StartTile {{ background: {C['panel']}; border: 1px solid {C['line']}; border-radius: 6px; padding: 6px 2px; }}
+QToolButton#StartTile:hover {{ background: {C['raised']}; border-color: {C['accent']}; }}
+QPushButton#StartLink {{ background: transparent; border: 0; border-radius: 4px; padding: 5px 8px; text-align: left; }}
+QPushButton#StartLink:hover {{ background: {C['raised']}; }}
+QFrame#TourCard {{ background: {C['header']}; border: 1px solid {C['accent']}; border-radius: 8px; }}
+QFrame#TourCard QLabel {{ background: transparent; }}
+QFrame#TourFrame {{ background: transparent; border: 2px solid {C['cycle']}; border-radius: 6px; }}
+
 /* ---------- misc ---------- */
 QSplitter::handle {{ background: {C['border']}; }}
 QSplitter::handle:horizontal {{ width: 1px; }}

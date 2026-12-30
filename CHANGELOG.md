@@ -8,6 +8,9 @@
 - Neuer Synthesizer: Wavetables mit eigenem Import, Saiten- und Körpermodell, zweites Filter, zweite Hüllkurve, zwei LFOs, freie Modulation, Mono und Legato mit Glide. Sägezahn, Rechteck und Dreieck klingen auch in hohen Lagen sauber, **Drive** erzeugt weniger Störgeräusche.
 - Fünf eigene VST3-Instrumente sind fest im Programm enthalten: Euclidean Drone, Vault Resonance, Slice Sampler, Material Resonator und HELIX. Sie laufen auch in anderen Hosts.
 - Die fünf Instrumente haben gruppierte Fenster mit Einheiten, Undo und zusammen 76 Presets. Drone, Muster und Echos folgen auf Wunsch dem Songtempo. Der Slice Sampler zerlegt Loops und hat eigene Klangregler je Pad.
+- Startseite mit fünf Vorlagen, vier Demo-Songs und den letzten Projekten.
+- Hilfe im Programm: Handbuch mit Suche, **F1** für den Bereich unter dem Mauszeiger, geführte Einführung und Befehlssuche mit **Strg+Umschalt+P**.
+- **Help → Add to Start Menu** legt einen Startmenü-Eintrag an und öffnet Projekte per Doppelklick. **Check for Updates…** sucht auf Klick nach einer neueren Version.
 - Neue Effekte: Vintage EQ, Stereo Delay im Songtempo, Multiband Compressor, De-Esser, Transient Shaper, Auto Filter und Guitar Amp.
 - Compressor, Reverb und Phaser haben umschaltbare Modelle. Vorhandene Projekte klingen unverändert, dort bleibt **Classic** beziehungsweise **Clean** gewählt. Neue Projekte nutzen für den gemeinsamen Hall das Modell **Hall**.
 - Der Channel EQ zeigt das Spektrum, Dynamikeffekte zeigen die Pegelminderung.

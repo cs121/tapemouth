@@ -47,6 +47,7 @@ from gui.recording_panel import RecordingPanel
 from gui.region_editing import RegionEditing
 from gui.screensets import Screensets
 from gui.smart_controls import SmartControls
+from gui.start_page import StartPage
 from gui.step_sequencer import StepSequencer
 from gui.takes import TakeEditing
 from gui.studio import Studio
@@ -111,6 +112,7 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
         self.build_transport()
         self.timeline = ArrangementTimeline(self)
         self.connect_timeline()
+        self.start_page = StartPage(self.timeline, self.window)
         self.columns = QSplitter(Qt.Orientation.Horizontal)
         self.columns.setHandleWidth(1)
         self.columns.setChildrenCollapsible(False)
@@ -543,6 +545,7 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
     # --------------------------------------------------------------- refresh
     def refresh(self):
         model = self.model
+        self.start_page.update_page()
         with QSignalBlocker(self.snap):
             self.snap.setCurrentIndex(self.snap.findData(model.snap))
         tonic, mode = model.key.split()

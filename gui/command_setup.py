@@ -52,6 +52,10 @@ def build_commands(window):
     common("redo", "Redo", window.redo, "Ctrl+Shift+Z | Ctrl+Y", "Edit")
     common("audio_settings", "Audio…", partial(configure_audio, window), "", "Settings")
     common("plugin_manager", "Plug-in Manager…", lambda: PluginManager(view).exec(), "", "Settings")
+    common("find_command", "Find Command…", window.find_command, "Ctrl+Shift+P", "Help")
+    common("manual", "Manual", window.open_manual, "", "Help")
+    common("help_here", "Help for the Area under the Mouse", window.help_here, "F1", "Help")
+    common("tour", "Take the Tour", window.start_tour, "", "Help")
     common("key_commands", "Key Commands…", window.edit_key_commands, "Alt+K", "Edit")
 
     common("play", "Play / Stop", window.toggle_play, "Space", "Transport")
@@ -188,7 +192,9 @@ def build_menus(window):
                 lambda _=False, callback=entry[1]: callback())
 
     file = bar.addMenu("&File")
-    fill(file, ("new", "open"))
+    fill(file, ("new",))
+    window.fill_template_menu(file.addMenu("New from Template"))
+    fill(file, ("open",))
     window.recent_menu = file.addMenu("Open Recent")
     window.recent_menu.aboutToShow.connect(window.fill_recent)
     fill(file, (None, "save", "save_as", "pack", None, "import", None, "bounce", "export", "export_midi", "export_settings",
@@ -249,3 +255,4 @@ def build_menus(window):
     settings = bar.addMenu("Se&ttings")
     fill(settings, ("audio_settings", "plugin_manager", None, "metronome", "count_in", None, "key_commands"))
     plain(settings, (("MIDI Devices…", window.configure_midi), ("ElevenLabs API Key…", window.configure_elevenlabs)))
+    window.build_help_menu(bar)

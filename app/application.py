@@ -1,3 +1,4 @@
+from pathlib import Path
 import sys
 from threading import Thread
 
@@ -20,7 +21,7 @@ def start_engine():
         pass
 
 
-def run(check=False):
+def run(check=False, project=None):
     app = QApplication(sys.argv[:1])
     app.setApplicationName(APP_NAME)
     app.setWindowIcon(application_icon())
@@ -39,6 +40,8 @@ def run(check=False):
         Thread(target=start_engine, daemon=True).start()
         window.enable_session()
         window.arrangement.open_midi()
+        if project:
+            window.open_path(Path(project))
     if check:
         def finish(result):
             window.show_render(result)

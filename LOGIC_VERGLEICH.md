@@ -1,6 +1,6 @@
 # Vergleich mit Logic Pro
 
-Stand 29.12.2026. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide für Mac](https://support.apple.com/guide/logicpro/welcome/mac) zu Version 13. Beide Programme wurden nicht nebeneinander getestet. „Teilweise“ heißt: Der übliche Arbeitsablauf geht, einzelne Möglichkeiten fehlen.
+Stand 30.12.2026. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide für Mac](https://support.apple.com/guide/logicpro/welcome/mac) zu Version 13. Beide Programme wurden nicht nebeneinander getestet. „Teilweise“ heißt: Der übliche Arbeitsablauf geht, einzelne Möglichkeiten fehlen.
 
 ## Bedienung und Optik
 
@@ -12,6 +12,8 @@ Stand 29.12.2026. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 | Werkzeugmenü und zweites Werkzeug auf Command | neun Werkzeuge, zweites auf Strg | ja |
 | Key Commands frei belegbar | Alt+K, mit Suche | ja |
 | Screensets | neun, Tasten 1 bis 9 | ja |
+| Projektauswahl mit Vorlagen und Demo-Projekten | Startseite mit fünf Vorlagen, vier Demo-Songs und letzten Projekten | ja |
+| Kurzhilfe, Handbuch, geführte Einführung | F1 je Bereich, Handbuch mit Suche, Einführung in sechs Schritten, Befehlssuche. Keine Lernvideos | teilweise |
 | Touch Bar, Logic Remote | – | nein |
 
 ## Arrangement

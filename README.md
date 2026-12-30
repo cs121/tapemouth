@@ -10,7 +10,7 @@ Stand: Unter Windows lauffähig. Unter Linux prüfen automatische Tests jede Än
 
 ## Installieren
 
-Das Windows-Paket liegt unter [Releases](https://github.com/cs121/tapemouth/releases): ZIP entpacken und `Tapemouth.exe` starten. Das Paket ist nicht signiert, Windows kann beim ersten Start deshalb warnen.
+Das Windows-Paket liegt unter [Releases](https://github.com/cs121/tapemouth/releases): ZIP entpacken und `Tapemouth.exe` starten. Das Paket ist nicht signiert, Windows kann beim ersten Start deshalb warnen. **Help → Add to Start Menu** legt einen Eintrag im Startmenü an und öffnet Projekte per Doppelklick, ohne Administratorrechte und nur für das eigene Benutzerkonto. Derselbe Menüpunkt entfernt beides wieder. **Help → Check for Updates…** fragt auf Klick nach einer neueren Version.
 
 Unter Linux baut `build.sh` das Paket `dist/Tapemouth-linux-x86_64.tar.gz`: entpacken und `Tapemouth/Tapemouth` starten. Dasselbe Paket entsteht bei jeder Änderung unter [Actions](https://github.com/cs121/tapemouth/actions), gebaut auf Ubuntu 22.04. Ältere Systeme werden nicht unterstützt.
 
@@ -62,6 +62,13 @@ Die Quellaufnahme kommt als MP3 44,1 kHz/128 kbit an und wird lokal in das gewä
 
 Aufbau, Bedienung und Tastenbefehle folgen Logic Pro. Unter Windows steht **Strg** für Command und **Alt** für Option. Die **Control Bar** wechselt links zwischen **Tracks** (Arrangement) und **Sound Designer** (Generator für einzelne Klänge) und blendet Library, Inspector, Smart Controls, Mixer und Editoren ein. In der Mitte liegen Transport und LCD mit Position, Zeit, Tempo, Taktart und Tonart, daneben Count-in, Klick und die Solo-Anzeige. In schmalen Fenstern entfallen zuerst Zeit, Master-Lautstärke, Tonart und Taktart. Rechts öffnet sich der Browser.
 
+### Start und Hilfe
+
+- **Startseite.** Ein Projekt ohne Spuren zeigt Vorlagen (Songwriter, Beat, Band Recording, Podcast, Game Music), vier Demo-Songs und die letzten Projekte. Vorlagen stehen auch unter **File → New from Template**, Demo-Songs unter **Help**.
+- **Einführung.** **Help → Take the Tour** führt in sechs Schritten von der ersten Wiedergabe bis zum Speichern. Jeder Schritt wartet, bis er ausgeführt ist, und markiert die passende Stelle.
+- **Handbuch.** **Help → Manual** mit Suche. **F1** öffnet das Kapitel zum Bereich unter dem Mauszeiger. Die Texte liegen unter `gui/assets/help`.
+- **Befehlssuche.** **Strg+Umschalt+P** findet jeden Menüpunkt über einen Teil seines Namens und führt ihn aus.
+
 ### Tastenbefehle
 
 **Edit → Key Commands…** (Alt+K) zeigt alle Befehle, sucht darin und belegt sie neu. Die eigene Belegung liegt in `key-commands.json` im Datenordner.
@@ -84,6 +91,7 @@ Aufbau, Bedienung und Tastenbefehle folgen Logic Pro. Unter Windows steht **Strg
 | Strg+F | Flex Time | Strg+4 | MIDI Transform |
 | Strg+Umschalt+D | Track Stack anlegen | 1 bis 9 | Screenset abrufen |
 | Alt+L | Pegel- und Lautheitsanzeige | Alt+U | Stimmgerät |
+| Strg+Umschalt+P | Befehl suchen | F1 | Hilfe zum Bereich unter dem Mauszeiger |
 
 ### Spuren und Regionen
 

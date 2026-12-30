@@ -1,0 +1,29 @@
+# Erste Schritte
+
+## In fünf Minuten zum ersten Klang
+
+1. Auf der Startseite einen **Demo Song** anklicken. Die Startseite erscheint, solange ein Projekt keine Spuren hat.
+2. **Leertaste** drücken. Der Song spielt ab der Position des Playheads.
+3. Eine Spur anklicken und mit **Y** die Library öffnen. Ein Klick auf einen Patch gibt der Spur einen anderen Klang, auch während der Wiedergabe.
+4. Mit **X** den Mixer öffnen und Fader bewegen.
+5. **Strg+Z** nimmt jeden Schritt zurück.
+
+**Help → Take the Tour** führt durch dieselben Schritte und hebt die passenden Stellen im Fenster hervor.
+
+## Ein eigenes Projekt beginnen
+
+- **Vorlage.** Auf der Startseite oder unter **File → New from Template**. Die Spuren bringen passende Klänge und Effekte mit.
+- **Leer.** **Strg+Alt+N** öffnet **New Tracks**: Software-Instrument, Audio oder Drum Kit.
+- **Vorhandene Dateien.** Audio- oder MIDI-Dateien in das Fenster ziehen. Jede Datei bekommt eine Spur.
+
+## Ton einrichten
+
+**Settings → Audio…** wählt Ausgang, Eingang und Puffergröße. Kleinere Puffer reagieren schneller, größere sind sicherer gegen Aussetzer. Mit einem Audiointerface ist der ASIO- oder WASAPI-Treiber des Geräts die beste Wahl.
+
+**Settings → MIDI Devices…** wählt das Keyboard. Ohne Keyboard spielt **Strg+K** (Musical Typing) über die Computertastatur.
+
+## Etwas finden
+
+- **Strg+Umschalt+P** öffnet die Befehlssuche. Ein Teil des Namens genügt, Eingabe führt den Befehl aus.
+- **F1** öffnet dieses Handbuch an der Stelle, die zum Bereich unter dem Mauszeiger passt.
+- Jeder Knopf erklärt sich, wenn der Mauszeiger kurz darauf stehen bleibt.
