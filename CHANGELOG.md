@@ -12,6 +12,8 @@
 - Hilfe im Programm: Handbuch mit Suche, **F1** für den Bereich unter dem Mauszeiger, geführte Einführung und Befehlssuche mit **Strg+Umschalt+P**.
 - **Help → Add to Start Menu** legt einen Startmenü-Eintrag an und öffnet Projekte per Doppelklick. **Check for Updates…** sucht auf Klick nach einer neueren Version.
 - 113 eingebaute MIDI-Loops im Browser. Sie folgen Tempo und Tonart und klingen beim Vorhören im Takt des laufenden Songs.
+- **Add to My Loops** behält eine Region mit ihrem Klang für alle Projekte. **Add Folder…** im Loop-Browser zeigt eigene Audio-Loops, sie folgen Tempo und Tonart.
+- Sechs geführte Lektionen unter **Help → Lessons**: Beat bauen, aufnehmen, arrangieren, mischen, Audio bearbeiten.
 - Synthesizer: Obertöne selbst zeichnen, in vier Stufen mit Überblendung. Sampler: granulare Betriebsart.
 - Dehnen und Transponieren mit eigenen Verfahren für Akkorde, Schlagzeug, Einzelstimmen und Bandeffekt, automatisch gewählt. Mehrfaches Dehnen geht immer von der ersten Aufnahme aus. Vorhandene Regionen klingen unverändert.
 - **Follow Tempo**: Audioregionen dehnen sich mit, wenn sich das Projekttempo ändert.

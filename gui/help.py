@@ -1,5 +1,6 @@
 """Help inside the program: the manual, the command search and the tour."""
 
+from copy import deepcopy
 from functools import partial
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.config import APP_NAME, VERSION
+from gui.lessons import LESSONS, first_steps
 from gui.starters import DEMOS, TEMPLATES
 from services import desktop_integration
 
@@ -183,7 +185,7 @@ class CommandSearch(QDialog):
 class Tour(QFrame):
     """A small card that waits until each step was done. The place it talks about gets a frame."""
 
-    def __init__(self, window):
+    def __init__(self, window, steps):
         super().__init__(window)
         self.window = window
         self.setObjectName("TourCard")
@@ -199,7 +201,7 @@ class Tour(QFrame):
         self.count.setProperty("hint", True)
         self.next = QPushButton("Next")
         self.next.clicked.connect(self.advance)
-        end = QPushButton("End Tour")
+        end = QPushButton("End")
         end.clicked.connect(self.finish)
         row = QHBoxLayout()
         row.addWidget(self.count, 1)
@@ -209,43 +211,24 @@ class Tour(QFrame):
             layout.addWidget(part)
         layout.addLayout(row)
         view = window.arrangement
-        self.steps = (
-            ("Open a song", "Click a demo song or a template on this page.",
-             lambda: view.start_page, lambda: bool(view.model.tracks)),
-            ("Listen", "Press Space to play and again to stop. A click in the lower part of the ruler moves the playhead.",
-             lambda: view.play_button, lambda: view.playback is not None),
-            ("Change a sound", "Click a track, then press Y for the Library. Every patch you click replaces the sound of the track.",
-             lambda: view.library if view.library.isVisible() else view.library_toggle, self.sound_changed),
-            ("Mix", "Press X for the mixer and move a fader. Empty slots add effects.",
-             lambda: view.mixer if view.mixer.isVisible() else view.timeline, view.mixer.isVisible),
-            ("Play yourself", "Select a track with an instrument and press Ctrl+K. The computer keyboard now plays it, and R records.",
-             lambda: view.timeline, lambda: view.typing is not None and view.typing.isVisible()),
-            ("Keep it", "Ctrl+S saves the project, Ctrl+B writes the finished song. Ctrl+Z takes back any step.\n\n"
-             "F1 explains the area under the mouse, Ctrl+Shift+P finds every command.", lambda: None, lambda: False),
-        )
+        self.steps = steps(view)
         self.step, self.before = -1, None
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.watch)
         window.installEventFilter(self)
-        if view.model.tracks:
+        if steps is first_steps and view.model.tracks:
             self.step = 0
         self.advance()
         self.clock.start(200)
         self.show()
-
-    def instruments(self):
-        return [track.instrument and track.instrument.patch for track in self.window.arrangement.model.tracks]
-
-    def sound_changed(self):
-        return self.instruments() != self.before
 
     def advance(self):
         self.step += 1
         if self.step >= len(self.steps):
             self.finish()
             return
-        title, text, _, _ = self.steps[self.step]
-        self.before = self.instruments()
+        title, text, _, state = self.steps[self.step]
+        self.before = deepcopy(state())
         self.title.setText(title)
         self.text.setText(text)
         self.count.setText(f"{self.step + 1} of {len(self.steps)}")
@@ -253,7 +236,8 @@ class Tour(QFrame):
         self.place()
 
     def watch(self):
-        if self.steps[self.step][3]():
+        now = self.steps[self.step][3]()
+        if now is True or (now is not False and now != self.before):
             self.advance()
         else:
             self.place()
@@ -290,7 +274,8 @@ class Help:
 
     def open_starter(self, name, make):
         """Begin a new project with a template or a demo song."""
-        if self.may_discard():
+        opened = self.may_discard()
+        if opened:
             self.replace_sound(self.default_sound(), arrangement=make())
             self.mark_saved(None)
             self.workspaces.setCurrentIndex(0)
@@ -299,6 +284,7 @@ class Help:
             view.zoom_fit()
             view.timeline.setFocus()
             self.statusBar().showMessage(f"{name}. Press Space to play." if name in DEMOS else f"New project: {name}")
+        return opened
 
     def arrangement_tracks(self):
         self.arrangement.new_tracks()
@@ -335,10 +321,19 @@ class Help:
         if chosen is not None:
             chosen.trigger()
 
-    def start_tour(self):
-        if self.tour is None:
-            self.workspaces.setCurrentIndex(0)
-            self.tour = Tour(self)
+    def start_tour(self, lesson="First Steps"):
+        steps, project = LESSONS[lesson]
+        if project is not None and not self.open_starter(*project):
+            return
+        if self.tour is not None:
+            self.tour.finish()
+        self.workspaces.setCurrentIndex(0)
+        self.tour = Tour(self, steps)
+
+    def fill_lessons(self, menu):
+        for name, (_, project) in LESSONS.items():
+            action = menu.addAction(name, partial(self.start_tour, name))
+            action.setStatusTip(f"Opens {project[0]} and waits until each step was done" if project else "Waits until each step was done")
 
     def report_problem(self):
         QDesktopServices.openUrl(QUrl(f"{PROJECT_PAGE}/issues"))
@@ -367,6 +362,7 @@ class Help:
         menu = bar.addMenu("&Help")
         for name in ("find_command", None, "manual", "help_here", "tour"):
             menu.addSeparator() if name is None else menu.addAction(self.commands[name])
+        self.fill_lessons(menu.addMenu("Lessons"))
         self.fill_starters(menu.addMenu("Demo Songs"), DEMOS)
         menu.addAction("Key Commands", partial(self.open_manual, KEYS_CHAPTER))
         menu.addSeparator()

@@ -386,7 +386,7 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
             menu.addAction("Open Editor", lambda: self.open_waveform_at(row, index))
             menu.addSeparator()
             self.add_commands(menu, ("cut", "copy", "paste", "delete", None, "split", "join", "repeat", "loop_region",
-                                     "mute_region", "convert_loops", None, "bounce_in_place"))
+                                     "mute_region", "convert_loops", None, "bounce_in_place", "keep_loop"))
             if clip.is_midi:
                 menu.addAction("Score…", self.score)
                 menu.addAction("Extend to Full Bars", self.fit_to_bars)
@@ -1038,7 +1038,7 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
 
     def insert_sample(self, sample_id, name, row, beat):
         if sample_id.startswith(LOOP):
-            self.insert_loop(name, row, beat)
+            self.insert_loop(sample_id.removeprefix(LOOP), row, beat)
             return
         self.import_clips(lambda: [self.load_clip(sample_id, name, beat)], row, 1)
 

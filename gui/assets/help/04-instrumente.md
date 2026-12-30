@@ -12,6 +12,13 @@
 
 Ziehen oder Doppelklick fügt ihn ein. Auf einer passenden Instrumentenspur wird daraus eine Region, sonst eine neue Spur mit eigenem Klang. Tempo und Tonart kommen vom Projekt, die Noten lassen sich im Piano Roll ändern.
 
+### Eigene Loops
+
+- Rechtsklick auf eine Region → **Add to My Loops**. Sie steht danach in jedem Projekt unter **My Loops**, mit dem Klang ihrer Spur.
+- **Add Folder…** zeigt die Audiodateien eines Ordners. Sie werden beim Einfügen auf das Projekttempo gedehnt.
+- Steht im Dateinamen eine Tonart wie `Am` oder `F#min`, wird auch die Tonhöhe angepasst.
+- Rechtsklick in der Liste entfernt einen Loop oder Ordner. Die Dateien im Ordner bleiben erhalten.
+
 ## Welches Instrument wofür
 
 | Wunsch | Weg |

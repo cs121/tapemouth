@@ -10,6 +10,8 @@
 
 **Help → Take the Tour** führt durch dieselben Schritte und hebt die passenden Stellen im Fenster hervor.
 
+**Help → Lessons** enthält weitere Lektionen: Beat bauen, aufnehmen, arrangieren, mischen und Audio bearbeiten. Jeder Schritt wartet, bis er ausgeführt ist. **Next** überspringt ihn.
+
 ## Ein eigenes Projekt beginnen
 
 - **Vorlage.** Auf der Startseite oder unter **File → New from Template**. Die Spuren bringen passende Klänge und Effekte mit.

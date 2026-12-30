@@ -9,6 +9,7 @@ import pytest
 
 from audio.engine_session import render_mix
 from gui.help import CHAPTERS, CommandSearch, chapters
+from gui.lessons import LESSONS
 from gui.starters import DEMOS, TEMPLATES
 from models.arrangement import Arrangement
 from models.preset import ExportSettings
@@ -99,6 +100,54 @@ def test_the_tour_follows_what_was_done(desk):  # noqa: F811
     tour.watch()
     assert tour.count.text() == "5 of 6"
     tour.advance()
+    tour.advance()
+    assert window.tour is None and not desk.errors
+
+
+@pytest.mark.parametrize("name", LESSONS)
+def test_every_lesson_shows_its_steps(desk, name):  # noqa: F811
+    window = desk.window
+    window.mark_saved(None)
+    window.start_tour(name)
+    tour = window.tour
+    tour.clock.stop()
+    steps, project = LESSONS[name]
+    assert bool(window.arrangement.model.tracks) == (project is not None)
+    for number, (title, _, place, state) in enumerate(tour.steps, 1):
+        assert tour.title.text() == title and tour.count.text() == f"{number} of {len(tour.steps)}"
+        place(), state()
+        assert tour.geometry().bottom() < window.height()
+        tour.advance()
+    assert window.tour is None and not desk.errors
+
+
+def test_the_beat_lesson_can_be_followed_to_the_end(desk):  # noqa: F811
+    window, view = desk.window, desk.view
+    window.play_audio = lambda *_, **__: None
+    window.mark_saved(None)
+    window.start_tour("Make a Beat")
+    tour = window.tour
+    tour.clock.stop()
+
+    def done(number):
+        tour.watch()
+        tour.watch()  # must not run ahead
+        assert tour.count.text() == f"{number + 1} of 7"
+
+    view.audition_loop("Boom Bap")
+    done(1)
+    view.insert_loop("Boom Bap", -1, 0)
+    done(2)
+    view.select(0, 0)
+    clip = view.clip()
+    view.edit_clip(0, 0, clip.model_copy(update={"notes": clip.notes[1:]}))
+    done(3)
+    view.loop_regions()
+    done(4)
+    view.insert_loop("Slow Sub", -1, 0)
+    done(5)
+    view.edit_clip(0, 0, view.model.tracks[0].clips[0].model_copy(update={"quantize": "1/16", "swing": 0.3}))
+    done(6)
     tour.advance()
     assert window.tour is None and not desk.errors
 

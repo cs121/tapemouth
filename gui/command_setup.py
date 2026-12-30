@@ -106,6 +106,7 @@ def build_commands(window):
     tracks("normalize_gain", "Normalize Region Gain", view.normalize_gain, "")
     tracks("strip_silence", "Remove Silence", view.strip_silence, "Ctrl+Shift+X")
     tracks("bounce_in_place", "Bounce Regions in Place", view.bounce_in_place, "Ctrl+Shift+B")
+    tracks("keep_loop", "Add to My Loops", view.keep_loop, "")
     tracks("automation_follows", "Move Automation with Regions On/Off", view.toggle_automation_follows, "")
     tracks("repeat_section", "Repeat Section", partial(view.edit_section, "repeat"), "Ctrl+Alt+D")
     tracks("insert_silence", "Insert Silence", partial(view.edit_section, "silence"), "Ctrl+Alt+Z")
@@ -214,7 +215,7 @@ def build_menus(window):
                                 "select_following", "select_on_track", None, "split", "join", "repeat", "loop_region",
                                 "mute_region", "convert_loops", None, "take_folder", "take_next", "take_previous",
                                 "flatten_takes", None, "trim_start", "trim_end", "move_to_playhead",
-                                "crossfade", "strip_silence", "normalize_gain", "bounce_in_place", None,
+                                "crossfade", "strip_silence", "normalize_gain", "bounce_in_place", "keep_loop", None,
                                 "repeat_section", "insert_silence", "cut_section", None,
                                 "flex_time", "tempo_from_region", "region_to_tempo", "follow_tempo", "separate_stems", "midi_transform", "analyze_chords", None,
                                 "key_commands"))

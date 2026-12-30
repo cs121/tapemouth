@@ -13,7 +13,7 @@ Stand 30.12.2026. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 | Key Commands frei belegbar | Alt+K, mit Suche | ja |
 | Screensets | neun, Tasten 1 bis 9 | ja |
 | Projektauswahl mit Vorlagen und Demo-Projekten | Startseite mit fünf Vorlagen, vier Demo-Songs und letzten Projekten | ja |
-| Kurzhilfe, Handbuch, geführte Einführung | F1 je Bereich, Handbuch mit Suche, Einführung in sechs Schritten, Befehlssuche. Keine Lernvideos | teilweise |
+| Kurzhilfe, Handbuch, geführte Einführung | F1 je Bereich, Handbuch mit Suche, sechs Lektionen im echten Fenster, Befehlssuche. Keine Lernvideos | teilweise |
 | Touch Bar, Logic Remote | – | nein |
 
 ## Arrangement
@@ -58,7 +58,7 @@ Stand 30.12.2026. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 | Akkordspur | Akkorde setzen, verschieben, aus MIDI erkennen, Noten anpassen | ja |
 | MIDI Transform | Auswahl nach Tonhöhe, Velocity und Position, Regeln je Eigenschaft, Voreinstellungen | ja |
 | Klangbibliothek | 176 eigene Patches, dazu 40 aufgenommene Instrumente und zwei Drum Kits zum Nachladen. Logic liefert Tausende | teilweise |
-| Apple Loops | 113 eigene MIDI-Loops in Tempo und Tonart des Projekts, Vorhören im laufenden Song. Keine Audio-Loops | teilweise |
+| Apple Loops | 113 eigene MIDI-Loops in Tempo und Tonart des Projekts, Vorhören im laufenden Song. Eigene Regionen und Ordner mit Audio-Loops lassen sich aufnehmen. Audio-Loops liegen nicht bei | teilweise |
 
 ## Mischen und Plug-ins
 

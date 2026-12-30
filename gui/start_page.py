@@ -4,7 +4,7 @@ from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QSize, Qt
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QPushButton, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton, QToolButton, QVBoxLayout, QWidget
 
 from gui.icons import icon
 from gui.starters import DEMOS, TEMPLATES
@@ -64,9 +64,14 @@ class StartPage(QWidget):
         hint.setProperty("hint", True)
         foot.addWidget(hint)
         foot.addStretch(1)
-        for label, callback in (("Take the Tour", window.start_tour), ("Manual", window.open_manual), ("Open…", window.open_project)):
+        for label, callback in (("Take the Tour", window.start_tour), ("Lessons", None), ("Manual", window.open_manual), ("Open…", window.open_project)):
             button = QPushButton(label)
-            button.clicked.connect(lambda _=False, callback=callback: callback())
+            if callback is None:
+                lessons = QMenu(button)
+                window.fill_lessons(lessons)
+                button.setMenu(lessons)
+            else:
+                button.clicked.connect(lambda _=False, callback=callback: callback())
             foot.addWidget(button)
         column.addLayout(foot)
         self.paths = []
