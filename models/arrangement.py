@@ -118,7 +118,23 @@ class FlexMarker(Model):
     target: float = Field(ge=0, le=MAX_ARRANGEMENT_SECONDS)
 
 
+class StretchOrigin(Model):
+    """The recording a stretched region was made from."""
+
+    model_config = ConfigDict(frozen=True)
+
+    sample_id: str = Field(pattern=r"^[a-f0-9]{64}$")
+    start: float = Field(ge=0, lt=MAX_ARRANGEMENT_SECONDS)
+    end: float = Field(gt=0, le=MAX_ARRANGEMENT_SECONDS)
+    factor: float = Field(1, gt=0, le=10, description="How much longer the region's file is")
+    result: str = Field(pattern=r"^[a-f0-9]{64}$", description="The file this belongs to; another one in the region has no origin")
+
+
 class AudioClip(RegionBase):
+    algorithm: Literal["classic", "auto", "polyphonic", "rhythmic", "monophonic", "tape"] = Field(
+        "classic", description="How length and pitch are changed; classic is the method of earlier versions")
+    origin: StretchOrigin | None = None
+    follow_bpm: float = Field(0, ge=0, le=2000, description="Tempo of the audio as it is; the region is stretched when the project leaves it")
     flex_time: list[FlexMarker] = Field(default_factory=list, max_length=4096)
     flex_pitch: list[PitchSegment] = Field(default_factory=list, max_length=8192)
     sample_id: str = Field(pattern=r"^[a-f0-9]{64}$")

@@ -6,9 +6,6 @@ import numpy as np
 
 from audio.engine_session import render_arrangement
 from audio.renderer import wav_bytes
-from audio.flex_time import source_audio
-from audio.samples.stretch import stretch
-from audio.tempo import estimate_tempo
 from models.arrangement import (
     CONTROLS, MAX_ARRANGEMENT_SECONDS, MAX_CLIPS, MAX_NOTES, MAX_START_BEAT, MIN_EDIT_LENGTH, Arrangement, AudioTrack,
     MidiClip, control_points,
@@ -262,7 +259,7 @@ class RegionEditing:
         for left, right in zip(clips, clips[1:]):
             gap = model.clock.span(left.beat, right.beat) - left.length
             same = (left.source_key == right.source_key and left.effects == right.effects and left.flex_pitch == right.flex_pitch and not left.loop_beats
-                    and (left.gain_db, left.transpose, left.mute) == (right.gain_db, right.transpose, right.mute))
+                    and (left.gain_db, left.transpose, left.mute, left.algorithm) == (right.gain_db, right.transpose, right.mute, right.algorithm))
             if not same or right.loop_beats or abs(gap) > 1e-4 or abs(right.source_start - left.end) > 1e-4:
                 return None
         last = clips[-1]
@@ -594,87 +591,6 @@ class RegionEditing:
             return clip if level < 1e-4 else clip.model_copy(
                 update={"gain_db": round(max(-30, min(30, -20 * np.log10(level))), 1)})
         self.map_regions(change)
-
-    def stretch_region(self, row, index, beats):
-        """Change the length of a region: MIDI notes are scaled, audio is time-stretched without pitch change."""
-        clip = self.model.tracks[row].clips[index]
-        factor = beats / self.model.clip_beats(clip)
-        if clip.is_midi:
-            notes = [note.model_copy(update={"start": note.start * factor, "length": note.length * factor})
-                     for note in clip.notes]
-            curves = {name: control_points([(point.beat * factor, point.value) for point in getattr(clip, name)])
-                      for name in CONTROLS}
-            self.edit_clip(row, index, clip.model_copy(update={**curves, "notes": notes, "beats": beats, "loop_beats": 0,
-                                                               "offset": clip.offset * factor}))
-            return
-        factor = self.model.clock.span(clip.beat, clip.beat + beats) / clip.length
-        if not 0.25 <= factor <= 4:
-            self.window.fail("Audio can be stretched to between a quarter and four times its length.")
-            return
-        samples = self.window.workstation.samples
-        settings = ExportSettings(bit_depth=32)
-
-        def render():
-            source = Arrangement(bpm=self.model.bpm, tracks=[AudioTrack(name="Stretch", clips=[clip.model_copy(update={
-                "beat": 0, "fade_in": 0, "fade_out": 0, "loop_beats": 0, "gain_db": 0, "mute": False, "effects": [],
-                "transpose": 0, "delay_ms": 0})])])
-            data = render_arrangement(source, samples, settings, 0)
-            data = stretch(data, factor, settings.sample_rate, limit=round(len(data) * factor))
-            sample_id = samples.import_bytes(wav_bytes(data, settings), clip.name, arrangement=True)
-            duration, peaks = samples.arrangement_overview(sample_id)
-            return clip.model_copy(update={
-                "sample_id": sample_id, "duration": duration, "source_start": 0, "source_end": None, "sample_edits": [],
-                "flex_pitch": [], "flex_time": [],
-                "fade_in": clip.visible_fade("fade_in") * factor, "fade_in_start": None, "loop": None,
-                "fade_out": clip.visible_fade("fade_out") * factor, "fade_out_end": None, "loop_beats": 0,
-                "generator": None, "sampler_kit": None, "frozen": False}), peaks
-
-        self.window.start("Stretching region…", render, lambda result: self.edit_clip(row, index, *result))
-
-    def region_tempo(self, use):
-        """Detect the tempo of the selected audio region in the background and call `use(row, index, bpm, first beat)`."""
-        clip, (row, index) = self.clip(), self.selection
-        if clip is None or clip.is_midi:
-            self.window.fail("Select an audio region first.")
-            return
-
-        def analyse():
-            data, rate = source_audio(self.window.workstation.samples, clip)
-            return estimate_tempo(data[round(clip.source_start * rate):round(clip.end * rate)], rate)
-
-        def show(result):
-            if result is None:
-                self.window.fail("No steady beat found in this region.")
-            else:
-                use(row, index, *result)
-
-        self.window.start("Detecting tempo…", analyse, show)
-
-    def tempo_from_region(self):
-        """Set the project tempo to that of the region and put its first beat on the grid."""
-        def use(row, index, bpm, first):
-            def apply():
-                clip = self.model.tracks[row].clips[index]
-                if self.model.tempos:
-                    self.model.tempos, self.model.bpm_ramp = [], False
-                self.model.bpm = bpm
-                lead = first * bpm / 60
-                beat = round(clip.beat + lead) - lead
-                self.model.tracks[row].clips[index] = clip.model_copy(
-                    update={"beat": round(beat if beat >= 0 else beat + 1, 6)})
-
-            self.change(apply)
-            self.window.statusBar().showMessage(f"Project tempo {bpm:g} BPM")
-
-        self.region_tempo(use)
-
-    def region_to_tempo(self):
-        """Stretch the region from its own tempo to the project tempo at its position."""
-        def use(row, index, bpm, _):
-            clip = self.model.tracks[row].clips[index]
-            self.stretch_region(row, index, clip.length * bpm / 60)
-
-        self.region_tempo(use)
 
     def strip_silence(self, threshold_db=-45.0, gap=0.2):
         """Remove silent passages from the selected audio regions."""

@@ -6,6 +6,7 @@ from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QSlider, QWidget
 
 from audio.flex_time import CLOSEST, LEAD, anchors, detect_markers, quantize_markers, warp
+from audio.region_stretch import method
 from audio.samples.waveform_edit import apply_sample_edits
 from gui.studio_dialogs import StudioDialog, choice, row, spin
 from models.arrangement import QUANTIZE_STEPS, FlexMarker
@@ -191,7 +192,10 @@ class FlexTimeDialog(StudioDialog):
         first, last = (round(second * self.rate) for second in (self.clip.source_start, self.clip.end))
         try:
             self.stop()
-            self.view.window.preview.play(warp(self.data, self.used(), self.rate)[first:last], self.rate)
+            mode = method(self.clip, self.data, self.rate) if self.used() else ""
+            if mode == "polyphonic" and len(self.data) > 20 * self.rate:
+                mode = "rhythmic"  # the region itself uses the slower method
+            self.view.window.preview.play(warp(self.data, self.used(), self.rate, mode)[first:last], self.rate)
         except ValueError as exc:
             self.warn(exc)
 

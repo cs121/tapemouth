@@ -13,6 +13,7 @@ from app.theme import PALETTE
 from gui.channel_strip import ChannelStrip, strip_rows
 from gui.chrome import clear, discard
 from gui.parameter_panel import NumberBox
+from gui.region_stretching import ALGORITHMS
 from models.arrangement import MAX_ARRANGEMENT_SECONDS, MAX_START_BEAT, QUANTIZE_STEPS
 
 
@@ -126,6 +127,16 @@ class TrackInspector(QFrame):
         add_number("swing", "Q-Swing", number(0, 100, 0, 5, " %"), "midi")
         add_number("velocity", "Velocity", number(-99, 99, 0, 1), "midi")
         add_number("transpose", "Transpose", number(-48, 48, 2, 1))
+        self.algorithm = QComboBox()
+        for name, label in ALGORITHMS.items():
+            self.algorithm.addItem(label, name)
+        self.algorithm.setToolTip("How length and pitch are changed: chords, drums, a single voice or tape")
+        self.algorithm.activated.connect(lambda: self.view.set_algorithm(self.algorithm.currentData()))
+        add("algorithm", "Flex Mode", self.algorithm, "audio")
+        follow = QCheckBox()
+        follow.setToolTip("Stretch the region when the project tempo changes")
+        follow.clicked.connect(lambda on: self.view.follow_tempo(on))
+        add("follow", "Follow Tempo", follow, "audio")
         add_number("gain_db", "Gain", number(-30, 30, 1, 0.5, " dB"), "audio")
         add_number("beat", "Position", number(1, MAX_START_BEAT + 1, 4, 0.25))
         self.numbers["beat"].setToolTip("Start in beats, counted from 1")
@@ -182,6 +193,9 @@ class TrackInspector(QFrame):
             self.region_name.setText(clip.name)
         self.fields["mute"].setChecked(clip.mute)
         self.fields["loop"].setChecked(bool(clip.loop_beats))
+        if not clip.is_midi:
+            self.algorithm.setCurrentIndex(self.algorithm.findData(clip.algorithm))
+            self.fields["follow"].setChecked(bool(clip.follow_bpm))
         if clip.is_midi:
             with QSignalBlocker(self.quantize):
                 self.quantize.setCurrentText(clip.quantize)

@@ -56,7 +56,7 @@ Stand 30.12.2026. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 | Notensatz | Vorschau für eine MIDI-Region, Bearbeitung im Piano Roll, MusicXML und PDF | teilweise |
 | Akkordspur | Akkorde setzen, verschieben, aus MIDI erkennen, Noten anpassen | ja |
 | MIDI Transform | Auswahl nach Tonhöhe, Velocity und Position, Regeln je Eigenschaft, Voreinstellungen | ja |
-| Klangbibliothek | 171 eigene Patches, dazu 40 aufgenommene Instrumente und zwei Drum Kits zum Nachladen. Logic liefert Tausende | teilweise |
+| Klangbibliothek | 176 eigene Patches, dazu 40 aufgenommene Instrumente und zwei Drum Kits zum Nachladen. Logic liefert Tausende | teilweise |
 | Apple Loops | 113 eigene MIDI-Loops in Tempo und Tonart des Projekts, Vorhören im laufenden Song. Keine Audio-Loops | teilweise |
 
 ## Mischen und Plug-ins
@@ -70,9 +70,10 @@ Stand 30.12.2026. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 | Side Chain | Compressor, Noise Gate, Auto Filter und VST3-Plug-ins, Quelle ist jede andere Spur | ja |
 | Audio Units und VST | VST3 als Instrument und in jedem Insert-Slot von Spuren, Bussen und Ausgang, mit Automation aller Regler, Songtempo, Side Chain, Einstellungen und Latenzausgleich, getrennter Prozess, Plug-in-Manager mit Suche und Sperre. Ausgänge eines Instruments werden zusammengemischt | ja |
 | Level Meter, Loudness Meter, Correlation, Tuner | Spektrum, LUFS, True Peak, Korrelation, Stimmgerät | ja |
-| Smart Tempo | Tempo einer Region erkennen, Projekt oder Region anpassen; nur gleichmäßiges Tempo | teilweise |
-| Stem Splitter, Varispeed | – | nein |
-| Flex Time, Flex Pitch | Schläge mit Markern verschieben und quantisieren, einzelne Tonhöhen in einstimmigen Aufnahmen bearbeiten | teilweise |
+| Smart Tempo | Tempo einer Region erkennen, auch schwankend, Projekt oder Region anpassen, Regionen folgen dem Projekttempo. Keine Anpassung schon während der Aufnahme | teilweise |
+| Stem Splitter | Drums, Bass, Voice und Other, berechnet ohne trainiertes Modell und deshalb mit mehr Übersprechen als in Logic | teilweise |
+| Varispeed | – | nein |
+| Flex Time, Flex Pitch | Schläge mit Markern verschieben und quantisieren, einzelne Tonhöhen in einstimmigen Aufnahmen bearbeiten. Verfahren für Akkorde, Schlagzeug, Einzelstimmen mit Formanten und Bandeffekt | teilweise |
 | Dolby Atmos | 3D-Panner mit festen Objekten, ADM-BWF-Austausch und 7.1.4-Export, kein Dolby-Encoder | teilweise |
 | Video | – | nein |
 
@@ -80,7 +81,7 @@ Die Bedienung der neuen Funktionen steht im [Abschnitt Studio](README.md#studio)
 
 ## Bewusst ausgelassen
 
-Der Aufwand steht hier in keinem Verhältnis zum Nutzen für dieses Werkzeug: Stem Splitter, Video, vollständige Notenbearbeitung, ein Synthesizer im Umfang von Alchemy mit großer Sample-Bibliothek, Dolby-Encoder, MPE, verschachtelte Ordner, Regionsautomation, Varispeed, Touch Bar und Logic Remote.
+Der Aufwand steht hier in keinem Verhältnis zum Nutzen für dieses Werkzeug: Video, vollständige Notenbearbeitung, ein Synthesizer im Umfang von Alchemy mit großer Sample-Bibliothek, Dolby-Encoder, MPE, verschachtelte Ordner, Regionsautomation, Varispeed, Touch Bar und Logic Remote.
 
 ## Leistung
 

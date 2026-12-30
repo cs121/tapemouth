@@ -11,7 +11,26 @@ Im Menü der Region:
 - **Adapt Project Tempo to Region** übernimmt das Tempo der Aufnahme für das Projekt.
 - **Fit Region to Project Tempo** dehnt die Aufnahme auf das Projekttempo.
 
-Beides braucht einen gleichmäßigen Puls.
+- **Follow Project Tempo On/Off** dehnt die Region künftig mit, wenn sich das Projekttempo ändert.
+
+Schwankt das Tempo der Aufnahme, bekommt das Projekt passende Tempowechsel, oder die Schläge rücken auf das Raster.
+
+## Verfahren wählen
+
+**Flex Mode** im Inspector bestimmt, wie Länge und Tonhöhe geändert werden:
+
+- **Automatic** wählt nach dem Material.
+- **Polyphonic** passt zu Akkorden und ganzen Mischungen.
+- **Rhythmic** hält Anschläge scharf.
+- **Monophonic** erhält den Charakter einer Stimme.
+- **Tape** ändert Tempo und Tonhöhe gemeinsam.
+- **Classic** ist das Verfahren früherer Versionen.
+
+Jede Dehnung geht von der ersten Aufnahme aus. Mehrfaches Ändern verschlechtert den Klang nicht.
+
+## In Stems zerlegen
+
+**Separate into Stems** im Menü der Region legt Drums, Bass, Voice und Other auf eigene Spuren. Zusammen ergeben sie das Original. Ein Rest der übrigen Instrumente bleibt in jedem Teil hörbar.
 
 ## Tonhöhe
 

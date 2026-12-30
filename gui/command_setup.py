@@ -110,6 +110,8 @@ def build_commands(window):
     tracks("flex_time", "Flex Time…", view.flex_time, "Ctrl+F")
     tracks("tempo_from_region", "Adapt Project Tempo to Region", view.tempo_from_region, "")
     tracks("region_to_tempo", "Fit Region to Project Tempo", view.region_to_tempo, "")
+    tracks("follow_tempo", "Follow Project Tempo On/Off", view.follow_tempo, "")
+    tracks("separate_stems", "Separate into Stems", view.separate_stems, "")
     tracks("midi_transform", "MIDI Transform…", view.piano.transform, "Ctrl+4")
     tracks("analyze_chords", "Analyze Chords of MIDI Region", view.analyze_chords, "")
 
@@ -209,7 +211,7 @@ def build_menus(window):
                                 "mute_region", "convert_loops", None, "take_folder", "take_next", "take_previous",
                                 "flatten_takes", None, "trim_start", "trim_end", "move_to_playhead",
                                 "crossfade", "strip_silence", "normalize_gain", "bounce_in_place", None,
-                                "flex_time", "tempo_from_region", "region_to_tempo", "midi_transform", "analyze_chords", None,
+                                "flex_time", "tempo_from_region", "region_to_tempo", "follow_tempo", "separate_stems", "midi_transform", "analyze_chords", None,
                                 "key_commands"))
     fill(bar.addMenu("&Track"), ("new_tracks", "new_audio_track", "new_instrument_track", None, "duplicate_track",
                                  "duplicate_track_regions", "delete_track", "delete_unused_tracks", "create_stack", None,

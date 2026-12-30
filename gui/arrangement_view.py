@@ -46,6 +46,7 @@ from gui.plugin_hosting import PluginHosting
 from gui.plugins import SettingsStore
 from gui.recording_panel import RecordingPanel
 from gui.region_editing import RegionEditing
+from gui.region_stretching import RegionStretching
 from gui.screensets import Screensets
 from gui.smart_controls import SmartControls
 from gui.start_page import StartPage
@@ -74,7 +75,7 @@ def range_frames(model, settings, bounds, frame_count):
     return first, last
 
 
-class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing, RegionEditing, ChannelEditing, PluginHosting,
+class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing, RegionStretching, RegionEditing, ChannelEditing, PluginHosting,
                       AutomationWriting, GeneratorClips, MidiRecording, QWidget):
     plugin_offset = QPoint(28, 28)
     stepped = Signal(object, int, int)  # a played key for step input, possibly from the MIDI thread
@@ -393,7 +394,7 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
                 self.add_commands(menu, ("crossfade", "normalize_gain", "strip_silence"))
                 if clip.take_list:
                     self.fill_takes(menu, row, index)
-                self.add_commands(menu, ("tempo_from_region", "region_to_tempo"))
+                self.add_commands(menu, ("tempo_from_region", "region_to_tempo", "follow_tempo", "separate_stems"))
                 menu.addAction("Flex Time…", self.flex_time)
                 menu.addAction("Flex Pitch…", self.flex_pitch)
                 menu.addAction("Region Effects…", self.edit_clip_effects)
@@ -524,6 +525,7 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
         self.update_controls()
         if not live or rerender:
             self.update_playing_effects()
+            self.check_tempo()
         self.refresh()
         try:
             for track in self.model.tracks:
@@ -1048,7 +1050,7 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
 
     def load_clip(self, sample_id, name, beat):
         duration, peaks = self.window.workstation.samples.arrangement_overview(sample_id)
-        return AudioClip(name=(name or "Audio")[:100], sample_id=sample_id, duration=duration,
+        return AudioClip(name=(name or "Audio")[:100], sample_id=sample_id, duration=duration, algorithm="auto",
                          beat=self.model.aligned_beat(beat)), peaks
 
     def import_clips(self, operation, row, count):

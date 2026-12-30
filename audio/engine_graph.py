@@ -20,6 +20,7 @@ from audio.flex_time import warp
 from audio.instruments import BEND_RANGE, drum_note
 from audio.midi_fx import apply_midi_fx
 from audio.native_effects import resolved
+from audio.region_stretch import method
 from audio.sampler import MAPS
 from audio.samples.waveform_edit import apply_sample_edits
 from audio.stream_cache import cache_for
@@ -117,7 +118,8 @@ def source_file(clip, rate, samples, events, draft=None):
                                                            lambda first, block: write(block)):
             return None
         data, source_rate = draft if draft is not None else samples.load_arrangement(clip.sample_id)
-        data = warp(apply_sample_edits(data, clip.sample_edits), clip.flex_time, source_rate)
+        data = apply_sample_edits(data, clip.sample_edits)
+        data = warp(data, clip.flex_time, source_rate, method(clip, data, source_rate) if clip.flex_time else "")
         if source_rate != rate:
             common = gcd(rate, source_rate)
             data = resample_poly(data, rate // common, source_rate // common, axis=0)
@@ -125,6 +127,8 @@ def source_file(clip, rate, samples, events, draft=None):
 
     origin = clip.sample_id if draft is None else ("draft", identity(np.asarray(draft[0]).tobytes(), draft[1]))
     key = "source", origin, [edit.model_dump() for edit in clip.sample_edits], [m.model_dump() for m in clip.flex_time], rate
+    if clip.flex_time and clip.algorithm != "classic":
+        key += clip.algorithm,
     return key, events.number(key, render)
 
 
@@ -143,6 +147,8 @@ def add_audio_region(events, clip, clock, rate, samples, cancelled, draft=None):
             return process_region(data, plain, first, last, rate, samples, cancelled)
 
         processing = [clip.transpose, [p.model_dump() for p in clip.flex_pitch], [e.model_dump_json() for e in clip.effects]]
+        if clip.algorithm != "classic" and (clip.transpose or clip.flex_pitch):
+            processing.append(clip.algorithm)
         audio, _ = events.number(("region", key, first, last, processing), render)
         begin = 0
     fades = {}
