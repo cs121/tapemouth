@@ -8,11 +8,10 @@ from PySide6.QtCore import QEvent, QPoint, QRect, Qt, QTimer, QUrl
 from PySide6.QtGui import QCursor, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QTextBrowser,
-    QVBoxLayout, QWidget,
+    QVBoxLayout,
 )
 
 from app.config import APP_NAME, VERSION
-from app.theme import COLORS
 from gui.starters import DEMOS, TEMPLATES
 from services import desktop_integration
 
