@@ -95,7 +95,7 @@ Seit dem 29.12.2026 rechnet eine eigene Engine in Echtzeit. Messung auf einem In
 | Speicher | 2,1 GiB | 140 MB | 287 MB |
 | Last eines Prozessorkerns | – | 29 % | 76 % |
 
-Seit Version 2.1 verteilen sich die Spuren auf bis zu fünf Kerne. Gemessen ohne Soundkarte bei 256 Samples Puffer: 24 Spuren brauchen im Mittel 24 % der verfügbaren Zeit (vorher 37–40 %), 64 Spuren 45 % (vorher 104–114 %, also zu langsam). Der Export von 20 Sekunden mit 64 Spuren dauert 10 statt 20 Sekunden. Eine einzelne Spur mit sehr vielen Plug-ins bleibt auf einem Kern.
+Seit Version 2.1 verteilen sich die Spuren auf bis zu fünf Kerne. Gemessen ohne Soundkarte bei 256 Samples Puffer: 24 Spuren brauchen im Mittel 24 % der verfügbaren Zeit (vorher 37–40 %), 64 Spuren 45 % (vorher 104–114 %, also zu langsam). Der Export von 20 Sekunden mit 64 Spuren dauert 10 statt 20 Sekunden. Eine einzelne Spur mit sehr vielen Plug-ins bleibt auf einem Kern. Bis zu 128 Spuren sind möglich, aber nicht in jeder Besetzung: Mit durchgehend dreistimmigen Synthesizer-Akkorden, EQ, Compressor und auf jeder zweiten Spur Hall liegt die Grenze der Echtzeit bei rund 64 Spuren. Darüber hilft Bounce in Place.
 
 ## Nur mit echten Geräten prüfbar
 
