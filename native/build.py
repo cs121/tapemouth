@@ -1,5 +1,6 @@
 """Build the engine and Sound Designer VST3s. Use --instruments for just the plug-ins, --tests for test fixtures."""
 
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -31,7 +32,8 @@ def main():
         wanted.append("aether-engine")
     if "--tests" in sys.argv:
         wanted.extend(("test-gain_VST3", "test-tone_VST3"))
-    subprocess.run([program, "--build", target, "--config", "Release", "--target", *wanted, "--parallel"], check=True)
+    jobs = str(os.cpu_count() or 2)  # without a number, make starts every compiler at once and runs out of memory
+    subprocess.run([program, "--build", target, "--config", "Release", "--target", *wanted, "--parallel", jobs], check=True)
 
 
 if __name__ == "__main__":
