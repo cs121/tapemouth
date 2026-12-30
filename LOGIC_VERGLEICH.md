@@ -26,7 +26,7 @@ Stand 29.12.2026. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 | Tempospur, Taktwechsel | Tempo- und Taktpunkte, gleitende Tempoänderungen, wechselndes Raster, MIDI-Import und -Export | ja |
 | Spuren ausblenden | Strg+H und H | ja |
 | Spuralternativen | bis zu 16 Fassungen je Spur | ja |
-| Track Stacks | aufklappbare Summenstapel mit eigener Hauptspur über acht Busse, keine verschachtelten Ordner | teilweise |
+| Track Stacks | aufklappbare Summenstapel mit eigener Hauptspur über 16 Busse, keine verschachtelten Ordner | teilweise |
 | Live Loops | acht Szenen, Zellen kombinieren, Zykluswechsel und Übernahme in die Spuren | teilweise |
 
 ## Aufnahme
@@ -60,11 +60,11 @@ Stand 29.12.2026. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 
 | Logic Pro | Tapemouth | Stand |
 | --- | --- | --- |
-| Kanalzüge, Sends, Busse, Stereo-Ausgang | acht Busse und ein gemeinsamer Hall | ja |
-| Channel EQ, Compressor, Limiter, Noise Gate, Hall, Delay, Modulation | vorhanden, je Typ ein Modell | teilweise |
+| Kanalzüge, Sends, Busse, Stereo-Ausgang | 16 Busse und ein gemeinsamer Hall, Sends vor oder nach dem Fader | ja |
+| Channel EQ, Compressor, Limiter, Noise Gate, Hall, Delay, Modulation | vorhanden, mit Modellen: Compressor vier, Hall vier, Vintage EQ drei, Stereo Delay drei. Dazu Multiband Compressor, De-Esser, Transient Shaper, Auto Filter und Guitar Amp. Spektrum im EQ, Anzeige der Pegelminderung | ja |
 | Gruppen | acht Gruppen für Volume, Mute und Solo, dazu VCA-Fader | ja |
 | Drumkit mit Kanalzug je Trommel | sechs Züge für Kick, Snare, Hi-Hat, Toms, Becken und Percussion, dazu der Zug des Kits | ja |
-| Side Chain | Compressor, Noise Gate und VST3-Plug-ins, Quelle ist jede andere Spur | ja |
+| Side Chain | Compressor, Noise Gate, Auto Filter und VST3-Plug-ins, Quelle ist jede andere Spur | ja |
 | Audio Units und VST | VST3 als Instrument und in jedem Insert-Slot von Spuren, Bussen und Ausgang, mit Automation aller Regler, Songtempo, Side Chain, Einstellungen und Latenzausgleich, getrennter Prozess, Plug-in-Manager mit Suche und Sperre. Ausgänge eines Instruments werden zusammengemischt | ja |
 | Level Meter, Loudness Meter, Correlation, Tuner | Spektrum, LUFS, True Peak, Korrelation, Stimmgerät | ja |
 | Smart Tempo | Tempo einer Region erkennen, Projekt oder Region anpassen; nur gleichmäßiges Tempo | teilweise |

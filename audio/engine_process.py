@@ -22,10 +22,10 @@ MAGIC = 0x41455247
 TIMEOUT = 60
 (CREATE, CLOSE, EVENTS, RESPONSE, DROP, GRAPH, COMMAND, RENDER, PLAY, HALT, DEVICES, DEVICE, SOUND, PLUGIN_SCAN,
  PLUGIN_LOAD, PLUGIN_STATE, PLUGIN_EDITOR, PLUGIN_DROP, LATENCY, PLUGIN_PARAMETERS, FEED, FEED_STOP,
- INPUT, DESCRIBE, PANEL, LISTEN, ADVANCE, SAMPLES, WAVETABLE, PLUGIN_PROGRAM) = range(1, 31)
+ INPUT, DESCRIBE, PANEL, LISTEN, ADVANCE, SAMPLES, WAVETABLE, PLUGIN_PROGRAM, INSPECT) = range(1, 32)
 TOUCH = np.dtype([("plugin", "<u8"), ("what", "<i8"), ("control", "<i8"), ("value", "<f8")])
 BEGIN, CHANGE, END, LATENCY_CHANGED = range(4)  # what happened in the window of a plug-in
-LEVELS = 276
+LEVELS = 548
 READING = np.dtype([("version", "<u8"), ("calls", "<u8"), ("underruns", "<u8"), ("position", "<i8"), ("preroll", "<i8"),
                     ("first", "<i8"), ("last", "<i8"), ("processed", "<i8"), ("loop", "<i4"), ("finished", "<i4"),
                     ("playing", "<i4"), ("load", "<f4"), ("levels", "<f4", LEVELS)])

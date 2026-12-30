@@ -17,17 +17,10 @@ namespace {
 enum Request {
     kCreate = 1, kClose, kEvents, kResponse, kDrop, kGraph, kCommand, kRender, kPlay, kHalt, kDevices, kDevice,
     kSound, kPluginScan, kPluginLoad, kPluginState, kPluginEditor, kPluginDrop, kLatency, kPluginParameters,
-    kFeed, kFeedStop, kInput, kDescribe, kPanel, kListen, kAdvance, kSamples, kWavetableFile, kPluginProgram
+    kFeed, kFeedStop, kInput, kDescribe, kPanel, kListen, kAdvance, kSamples, kWavetableFile, kPluginProgram, kInspect
 };
 constexpr uint32_t kMagic = 0x41455247;
 constexpr size_t kMaxMessage = size_t(1) << 30;
-
-struct Writer {
-    std::vector<uint8_t> data;
-    void bytes(const void* p, size_t n) { data.insert(data.end(), static_cast<const uint8_t*>(p), static_cast<const uint8_t*>(p) + n); }
-    template <typename T> Writer& put(T value) { bytes(&value, sizeof(value)); return *this; }
-    Writer& text(const std::string& s) { put<int64_t>(static_cast<int64_t>(s.size())); bytes(s.data(), s.size()); return *this; }
-};
 
 struct Editor : juce::DocumentWindow {
     std::function<void()> closed;
@@ -414,6 +407,7 @@ struct Host : juce::AudioIODeviceCallback {
                     for (int c = 0; c < 2; ++c) out.put(target->engine->scope[2 * (i % kScope) + c].load(std::memory_order_relaxed));
                 break;
             }
+            case kInspect: { auto i = instance(in.id()); const auto node = in.id(); i->inspect(node, in.integer(), out); break; }
             case kAdvance: advance(in, out); break;
             case kLatency: {
                 const int kind = in.integer(), rate = in.integer(), option = in.integer();
@@ -713,25 +707,25 @@ struct Host : juce::AudioIODeviceCallback {
 
     // The device "Manual" only runs on request, so that a test decides what is played and recorded when.
     void advance(Reader& in, Writer& out) {
-        constexpr int kStep = 128;
+        constexpr int kPart = 128;
         const auto frames = static_cast<int>(std::clamp<int64_t>(in.whole(), 0, 1 << 24));
         const int width = std::clamp(in.integer(), 0, 256);
         const auto sound = in.list<float>();
         if (sound.size() != static_cast<size_t>(width) * static_cast<size_t>(frames)) throw std::runtime_error("The input does not fit");
-        std::vector<std::vector<float>> source(static_cast<size_t>(width), std::vector<float>(kStep));
+        std::vector<std::vector<float>> source(static_cast<size_t>(width), std::vector<float>(kPart));
         std::vector<const float*> inputs;
         for (auto& channel : source) inputs.push_back(channel.data());
-        float left[kStep], right[kStep];
+        float left[kPart], right[kPart];
         float* outputs[] = {left, right};
         out.put<int64_t>(2 * static_cast<int64_t>(frames));
         for (int done = 0; done < frames;) {
-            const int n = std::min(kStep, frames - done);
+            const int n = std::min(kPart, frames - done);
             for (int c = 0; c < width; ++c)
                 for (int i = 0; i < n; ++i) source[static_cast<size_t>(c)][static_cast<size_t>(i)] = sound[static_cast<size_t>((done + i) * width + c)];
             exchange(inputs.data(), width, outputs, 2, n);
             for (int i = 0; i < n; ++i) out.put(left[i]).put(right[i]);
             done += n;
-            if (done % (64 * kStep) == 0) report_now(false);
+            if (done % (64 * kPart) == 0) report_now(false);
         }
         report_now(false);
     }

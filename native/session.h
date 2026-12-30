@@ -8,6 +8,13 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "engine.h"
 
+struct Writer {
+    std::vector<uint8_t> data;
+    void bytes(const void* p, size_t n) { data.insert(data.end(), static_cast<const uint8_t*>(p), static_cast<const uint8_t*>(p) + n); }
+    template <typename T> Writer& put(T value) { bytes(&value, sizeof(value)); return *this; }
+    Writer& text(const std::string& s) { put<int64_t>(static_cast<int64_t>(s.size())); bytes(s.data(), s.size()); return *this; }
+};
+
 struct Reader {
     const uint8_t* at;
     size_t left;
@@ -377,8 +384,8 @@ struct Instance {
         }
         for (auto n = in.count(16); n--;) e.children.push_back(read_effect(in, g, tracks, depth + 1));
         if (e.kind == kPlugin) e.steers = read_steers(in);
-        static constexpr int kNeeded[] = {3, 4, 41, 6, 6, 3, 2, 3, 2, 1, 3, 3, 1, 1, 1, 1, 0, 0};
-        if (e.kind < 0 || e.kind > kPlugin || static_cast<int>(e.params.size()) < kNeeded[e.kind] ||
+        static constexpr int kNeeded[] = {3, 4, 41, 7, 7, 3, 2, 3, 2, 1, 3, 3, 1, 1, 1, 1, 0, 0, 8, 7, 8, 14, 3, 3, 8, 6};
+        if (e.kind < 0 || e.kind >= kKinds || static_cast<int>(e.params.size()) < kNeeded[e.kind] ||
             (e.kind == kDrive && option != 1 && option != 2 && option != 4 && option != 8)) throw std::runtime_error("Invalid effect settings");
         auto owned = node(id, e.kind, option, plugin);
         e.node = owned.get();
@@ -431,7 +438,7 @@ struct Instance {
         for (auto n = in.count(16); n--;) c.effects.push_back(read_effect(in, g, tracks));
         for (auto n = in.count(24); n--;) {
             Route r{};
-            r.bus = in.integer(), r.delay = in.integer(), r.level = in.real();
+            r.bus = in.integer(), r.delay = in.integer(), r.level = in.real(), r.early = in.flag();
             if (r.bus < 0 || r.bus >= static_cast<int>(buses) || r.delay < 0 || r.delay > 16000) throw std::runtime_error("Invalid route");
             c.routes.push_back(r);
         }
@@ -444,6 +451,22 @@ struct Instance {
         c.latency = in.whole(), c.left = in.real(), c.right = in.real();
         c.volume = in.curve(), c.pan = in.curve();
         return c;
+    }
+
+    // What an insert does right now: how far it turns the sound down, and the sound it lets out.
+    void inspect(uint64_t id, int most, Writer& out) {
+        std::shared_ptr<Node> found;
+        {
+            const std::scoped_lock guard(lock);
+            if (const auto at = nodes.find(id); at != nodes.end()) found = at->second.lock();
+        }
+        for (int band = 0; band < 4; ++band) out.put(found ? found->reduction[band].load(std::memory_order_relaxed) : 0.f);
+        Scope* scope = found && most > 0 ? found->scope.load(std::memory_order_acquire) : nullptr;
+        if (found && most > 0 && !scope) found->scope.store(new Scope, std::memory_order_release);
+        const int64_t head = scope ? scope->head.load(std::memory_order_acquire) : 0;
+        const int64_t count = std::min<int64_t>({head, most, Scope::kSize / 2});
+        out.put<int64_t>(head).put<int64_t>(count);
+        for (auto i = head - count; i < head; ++i) out.put(scope->data[i % Scope::kSize].load(std::memory_order_relaxed));
     }
 
     void read_graph(Reader& in) {

@@ -163,7 +163,7 @@ class ProjectSession:
     # ----------------------------------------------------------------- files
     def new_sound(self):
         if self.may_discard():
-            self.replace_sound(self.default_sound(), arrangement=Arrangement())
+            self.replace_sound(self.default_sound(), arrangement=Arrangement(hall_style="hall"))
             self.mark_saved(None)
 
     def open_project(self):

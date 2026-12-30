@@ -90,6 +90,7 @@ enum { kSynthFields = sizeof(Synth) / sizeof(double) };
 struct Route {
     int bus, delay;
     double level;
+    bool early;  // taken before the fader
 };
 
 struct Feed {  // a track that arrives in another one, such as a drum in its kit

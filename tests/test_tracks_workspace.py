@@ -762,7 +762,7 @@ def test_plugin_knob_writes_automation(desk, tmp_path):
     view.begin_mix_gesture(window)
     for value in (-6.0, -12.0, -12.0):
         window.edit({"makeup_db": value})
-        assert window.body.knobs.controls["makeup_db"].knob.value() == pytest.approx(value, abs=0.1)
+        assert window.body.controls["makeup_db"].knob.value() == pytest.approx(value, abs=0.1)
         desk.pull(0.5)
         view.tick()
     view.end_mix_gesture(window)

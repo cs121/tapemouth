@@ -17,7 +17,21 @@ EffectKind = Literal["reverb", "convolution", "delay", "distortion", "saturation
                      "chorus", "phaser", "flanger", "eq", "lowpass", "highpass", "stereo_width", "shimmer",
                      "impact_rack", "spectral_rack", "tape_rack", "material_resonator", "filtered_delay",
                      "channel_eq", "compressor", "limiter", "noise_gate", "gain", "tremolo", "pitch_shift",
-                     "external"]
+                     "external", "vintage_eq", "stereo_delay", "multiband", "de_esser", "transient", "auto_filter",
+                     "amp"]
+# The models of an effect. The first one is what a project without this setting used.
+STYLES = {
+    "compressor": ("clean", "fet", "opto", "bus"),
+    "reverb": ("classic", "room", "hall", "plate", "chamber"),
+    "phaser": ("classic", "vintage", "deep"),
+    "vintage_eq": ("british", "american", "tube"),
+    "stereo_delay": ("digital", "tape", "analog"),
+    "auto_filter": ("lowpass", "bandpass", "highpass"),
+    "amp": ("clean", "crunch", "lead", "bass"),
+}
+NOTE_VALUES = {"1/32": 1 / 8, "1/16T": 1 / 6, "1/16": 1 / 4, "1/16D": 3 / 8, "1/8T": 1 / 3, "1/8": 1 / 2, "1/8D": 3 / 4,
+               "1/4T": 2 / 3, "1/4": 1.0, "1/4D": 1.5, "1/2": 2.0, "1/1": 4.0}  # in beats
+NoteValue = Literal["off", "1/32", "1/16T", "1/16", "1/16D", "1/8T", "1/8", "1/8D", "1/4T", "1/4", "1/4D", "1/2", "1/1"]
 
 RACK_NAMES = {"impact_rack": "Impact Designer", "spectral_rack": "Spectral Space", "tape_rack": "Broken Tape"}
 RACK_MACROS = {
@@ -123,6 +137,39 @@ class Effect(Model):
     semitones: float = Field(0, ge=-24, le=24)
     phase_invert: bool = False
     sidechain: str = Field("", pattern=r"^(?:[a-f0-9]{32})?$", description="Track whose level drives the dynamics")
+    style: str = Field("", description="Model of the effect, one of STYLES; empty means the first one")
+    detector_hz: float = Field(20, ge=20, le=500, description="The detector of a compressor ignores what lies below")
+    predelay_ms: float = Field(0, ge=0, le=250)
+    size: float = Field(0.5, ge=0, le=1)
+    damping: float = Field(0.4, ge=0, le=1, description="How fast the treble of a room fades")
+    low_cut: float = Field(20, ge=20, le=2000)
+    high_cut: float = Field(20000, ge=500, le=20000)
+    width: float = Field(1, ge=0, le=1)
+    time_right: float = Field(0.25, ge=0.001, le=2)
+    sync: NoteValue = Field("off", description="Note length that replaces the time")
+    sync_right: NoteValue = "off"
+    ping_pong: bool = False
+    drive: float = Field(0, ge=0, le=1)
+    low_db: float = Field(0, ge=-18, le=18)
+    mid_db: float = Field(0, ge=-18, le=18)
+    high_db: float = Field(0, ge=-18, le=18)
+    low_hz: float = Field(100, ge=30, le=500)
+    mid_hz: float = Field(1000, ge=200, le=7000)
+    high_hz: float = Field(10000, ge=2000, le=18000)
+    low_split: float = Field(120, ge=40, le=600)
+    mid_split: float = Field(900, ge=200, le=3000)
+    high_split: float = Field(5000, ge=1500, le=14000)
+    low_threshold: float = Field(-24, ge=-60, le=0)
+    low_mid_threshold: float = Field(-24, ge=-60, le=0)
+    high_mid_threshold: float = Field(-24, ge=-60, le=0)
+    high_threshold: float = Field(-24, ge=-60, le=0)
+    low_mid_db: float = Field(0, ge=-18, le=18)
+    high_mid_db: float = Field(0, ge=-18, le=18)
+    punch: float = Field(0, ge=-1, le=1)
+    sustain: float = Field(0, ge=-1, le=1)
+    emphasis: float = Field(0.3, ge=0, le=1)
+    sweep: float = Field(0.5, ge=-1, le=1, description="How far the level moves the filter")
+    speaker: bool = True
     plugin: ExternalPlugin | None = Field(None, description="The VST3 plug-in of the kind external")
     bands: list[EqBand] = Field(default_factory=list, max_length=8)
     automation: list[RackMixPoint] = Field(default_factory=list, max_length=128)
@@ -136,6 +183,8 @@ class Effect(Model):
             raise ValueError("Convolution requires an imported impulse response.")
         if (self.kind == "external") != (self.plugin is not None):
             raise ValueError("Only an external effect names a plug-in, and it has to.")
+        if self.style and self.style not in STYLES.get(self.kind, ()):
+            raise ValueError(f"{self.kind} has no model named {self.style}.")
         for points in (self.automation, *self.macro_automation.values()):
             if any(a.beat >= b.beat for a, b in zip(points, points[1:])):
                 raise ValueError("Automation needs strictly increasing beats.")
@@ -143,6 +192,11 @@ class Effect(Model):
             raise ValueError("A rack supports up to 12 distinct macro automation beats.")
         check_curves(self.parameter_automation, self.parameter_range)
         return self
+
+    @property
+    def model(self):
+        """The chosen model, or an empty text for effects with only one."""
+        return self.style or STYLES.get(self.kind, ("",))[0]
 
     @property
     def parameters(self):
@@ -200,19 +254,36 @@ class Modulation(Model):
 
 
 
-SIDECHAIN_KINDS = ("compressor", "noise_gate", "external")
+SIDECHAIN_KINDS = ("compressor", "noise_gate", "auto_filter", "external")
 DYNAMICS_FIELDS = ("threshold", "ratio", "knee", "attack_ms", "release_ms", "makeup_db")
 # Parameters that change the sound of each effect. Editors show these; the rest stay at their defaults.
 EFFECT_FIELDS = {
-    "reverb": ("time", "amount"), "convolution": ("ir_sample_id", "room_part", "time"),
+    "reverb": ("style", "time", "predelay_ms", "size", "damping", "low_cut", "high_cut", "motion", "width", "amount"), "convolution": ("ir_sample_id", "room_part", "time"),
     "delay": ("time", "amount"), "filtered_delay": ("time", "amount", "frequency"),
     "distortion": ("amount", "oversample"), "saturation": ("amount", "oversample"), "bitcrusher": ("amount",),
-    "chorus": ("rate", "amount"), "flanger": ("rate", "amount"), "phaser": ("rate", "amount", "frequency"),
+    "chorus": ("rate", "amount"), "flanger": ("rate", "amount"), "phaser": ("style", "rate", "amount", "frequency"),
     "eq": ("frequency", "amount"), "lowpass": ("frequency",), "highpass": ("frequency",),
     "stereo_width": ("amount",), "shimmer": ("amount",), "tremolo": ("rate", "amount"),
     "impact_rack": ("amount", "tone", "motion"), "spectral_rack": ("amount", "tone", "motion"),
     "tape_rack": ("amount", "tone", "motion"), "material_resonator": ("frequency", "amount", "tone", "motion"),
-    "channel_eq": ("bands", "makeup_db"), "compressor": DYNAMICS_FIELDS,
+    "channel_eq": ("bands", "makeup_db"), "compressor": ("style", *DYNAMICS_FIELDS, "detector_hz"),
     "limiter": ("makeup_db", "threshold", "release_ms"), "noise_gate": ("threshold", "attack_ms", "release_ms"),
     "gain": ("makeup_db", "pan", "phase_invert"), "pitch_shift": ("semitones",), "external": (),
+    "vintage_eq": ("style", "low_db", "low_hz", "mid_db", "mid_hz", "high_db", "high_hz", "drive"),
+    "stereo_delay": ("style", "sync", "time", "sync_right", "time_right", "amount", "ping_pong", "low_cut", "high_cut",
+                     "motion", "drive"),
+    "multiband": ("low_split", "mid_split", "high_split", "ratio", "attack_ms", "release_ms", "low_threshold", "low_db",
+                  "low_mid_threshold", "low_mid_db", "high_mid_threshold", "high_mid_db", "high_threshold", "high_db"),
+    "de_esser": ("frequency", "threshold", "amount"), "transient": ("punch", "sustain", "makeup_db"),
+    "auto_filter": ("style", "frequency", "emphasis", "sweep", "attack_ms", "release_ms", "motion", "rate", "drive"),
+    "amp": ("style", "amount", "low_db", "mid_db", "high_db", "makeup_db", "speaker"),
 }
+
+
+def shown_fields(effect):
+    """The controls that matter for the chosen model."""
+    fields = EFFECT_FIELDS[effect.kind]
+    if effect.kind == "reverb":
+        hidden = ("predelay_ms", "size", "damping", "low_cut", "high_cut", "motion", "width") if effect.model == "classic" else ("amount",)
+        return tuple(name for name in fields if name not in hidden)
+    return fields

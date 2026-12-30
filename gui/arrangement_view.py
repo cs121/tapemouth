@@ -80,7 +80,7 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
     def __init__(self, window):
         super().__init__()
         self.window = window
-        self.model = Arrangement()
+        self.model = Arrangement(hall_style="hall")
         self.playback = None
         self.meters = self.tuner = None
         self.start_beat = 0.0
@@ -538,7 +538,7 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
                 self.change(update)
             return
         if getattr(self.model, key) != value:
-            self.change(lambda: setattr(self.model, key, value), live=key not in ("bpm", "reverb_time"))
+            self.change(lambda: setattr(self.model, key, value), live=key not in ("bpm", "reverb_time", "hall_style"))
 
     # --------------------------------------------------------------- refresh
     def refresh(self):
@@ -1142,6 +1142,8 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
         self.recording_panel.tick()
         self.waveform_editor.tick()
         playback = self.playback
+        for window in self.plugin_windows:
+            window.follow_sound(playback)
         if playback is None:
             return
         self.window.preview.underruns = playback.underruns

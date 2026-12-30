@@ -8,6 +8,12 @@
 - Neuer Synthesizer: Wavetables mit eigenem Import, Saiten- und Körpermodell, zweites Filter, zweite Hüllkurve, zwei LFOs, freie Modulation, Mono und Legato mit Glide. Sägezahn, Rechteck und Dreieck klingen auch in hohen Lagen sauber, **Drive** erzeugt weniger Störgeräusche.
 - Fünf eigene VST3-Instrumente sind fest im Programm enthalten: Euclidean Drone, Vault Resonance, Slice Sampler, Material Resonator und HELIX. Sie laufen auch in anderen Hosts.
 - Die fünf Instrumente haben gruppierte Fenster mit Einheiten, Undo und zusammen 76 Presets. Drone, Muster und Echos folgen auf Wunsch dem Songtempo. Der Slice Sampler zerlegt Loops und hat eigene Klangregler je Pad.
+- Neue Effekte: Vintage EQ, Stereo Delay im Songtempo, Multiband Compressor, De-Esser, Transient Shaper, Auto Filter und Guitar Amp.
+- Compressor, Reverb und Phaser haben umschaltbare Modelle. Vorhandene Projekte klingen unverändert, dort bleibt **Classic** beziehungsweise **Clean** gewählt. Neue Projekte nutzen für den gemeinsamen Hall das Modell **Hall**.
+- Der Channel EQ zeigt das Spektrum, Dynamikeffekte zeigen die Pegelminderung.
+- 108 Einstellungen für Effekte und 42 für ganze Kanalzüge, bisher 21 und 11.
+- Regions- und Klangeffekte öffnen dieselben Regler wie im Mixer, mit denselben Einstellungen.
+- Bis zu 128 Spuren (bisher 64) und 16 Busse (bisher acht), Sends auf Wunsch vor dem Fader.
 - VST3-Plug-ins stehen jetzt in jedem Insert-Slot zwischen den eingebauten Effekten, auch auf Bussen, Trommelzügen und dem Stereo-Ausgang. Alte Projekte werden beim Öffnen übernommen.
 - Alle Regler von VST3-Plug-ins lassen sich automatisieren, auch mit Touch und Latch im Fenster des Plug-ins.
 - VST3-Plug-ins erhalten Tempo, Taktart und Position des Songs, nutzen Side Chain und bieten ihre Werkseinstellungen im Slot-Menü an. Ändert ein Plug-in seine Latenz, gleicht das Programm sie sofort aus.

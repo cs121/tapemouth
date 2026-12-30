@@ -19,6 +19,7 @@ from audio.engine_process import Message
 from audio.flex_time import warp
 from audio.instruments import BEND_RANGE, drum_note
 from audio.midi_fx import apply_midi_fx
+from audio.native_effects import resolved
 from audio.sampler import MAPS
 from audio.samples.waveform_edit import apply_sample_edits
 from audio.stream_cache import cache_for
@@ -33,7 +34,7 @@ EVENT = np.dtype([(name, "<i8") for name in ("start", "frames", "gate", "reach",
                                                "out_length", "out_at", "out_power")]
                  + [(name, "<i8") for name in ("cut", "pitch", "turn", "control", "articulation", "tied")])
 RECORDINGS, SYNTH, INSTRUMENT_PLUGIN = range(3)
-MAX_CHANNELS = 128  # native/engine.h: kMaxTracks
+MAX_CHANNELS = 256  # native/engine.h: kMaxTracks
 SYNTH_FIELDS = ("osc1", "osc2", "voices", "osc_mix", "osc2_pitch", "detune", "width", "sub", "noise", "fm", "fm_ratio",
                 "fm_decay", "cutoff", "resonance", "env_amount", "filter_decay", "vibrato", "vibrato_rate", "drive",
                 "attack", "decay", "sustain", "release", "shape1", "shape2", "warp1", "warp2", "warp_mode1", "warp_mode2",
@@ -132,6 +133,7 @@ def add_audio_region(events, clip, clock, rate, samples, cancelled, draft=None):
     key, (audio, frames) = source_file(clip, rate, samples, events, draft)
     begin, last = first, min(last, frames)
     if clip.flex_pitch or clip.transpose or clip.effects:
+        clip = clip.model_copy(update={"effects": resolved(clip.effects, clock.bpm_at(clip.beat))})
         plain = clip.model_copy(update={"fade_in": 0, "fade_out": 0, "gain_db": 0})
         path = events.files[audio]
 
@@ -331,7 +333,7 @@ class ChannelSpec:
     plugin: tuple = (0, 0)  # node, loaded instance
     steers: list = field(default_factory=list)  # automation of the plug-in instrument
     effects: list = field(default_factory=list)
-    routes: list = field(default_factory=list)  # [bus, delay, level]
+    routes: list = field(default_factory=list)  # [bus, delay, level, taken before the fader]
     feeds: list = field(default_factory=list)  # [row, delay]: channels that arrive here, such as the drums of a kit
     latency: int = 0  # of the arriving signal
     total: int = 0  # after the inserts
@@ -351,8 +353,8 @@ class ChannelSpec:
         for effect in self.effects:
             effect.write(message)
         message.whole(len(self.routes))
-        for bus, delay, level in self.routes:
-            message.whole(bus, delay).real(level)
+        for bus, delay, level, early in self.routes:
+            message.whole(bus, delay).real(level).whole(early)
         message.whole(len(self.feeds))
         for feed in self.feeds:
             message.whole(*feed)
@@ -411,6 +413,14 @@ def places(owner, effects):
         kind = (effect.kind,) if effect.plugin is None else (effect.kind, effect.plugin.plugin_id)
         yield (owner, *kind, counts[kind])
         counts[kind] += 1
+
+
+def hall_effect(arrangement):
+    """The reverb that all tracks share."""
+    if arrangement.hall_style == "classic":
+        return Effect(kind="reverb", time=arrangement.reverb_time, mix=1, amount=0.8)
+    return Effect(kind="reverb", style=arrangement.hall_style, time=arrangement.reverb_time, mix=1, motion=0.3, low_cut=120,
+                  size=min(1.0, 0.2 + arrangement.reverb_time * 0.6))
 
 
 def drum_strip(track, row, group):
@@ -530,7 +540,7 @@ class Compiler:
         buses = []
         for name in names:
             config = arrangement.groups.get(name, GroupBus()) if name is not None else None
-            effects = [Effect(kind="reverb", time=arrangement.reverb_time, mix=1, amount=0.8)] if config is None else config.effects
+            effects = [hall_effect(arrangement)] if config is None else config.effects
             gain = arrangement.reverb_return_db if config is None else config.gain_db
             bus = ChannelSpec(identity("bus", name), synth=synth_values(None))
             bus.effects = self.inserts(effects, ("bus", name), clock)
@@ -538,7 +548,13 @@ class Compiler:
             bus.latency = max((channels[row].total for row, _ in members[name]), default=0)
             self.align(bus, effects, rows, None, channels)
             for row, level in members[name]:
-                channels[row].routes.append([names[name], bus.latency - channels[row].total, level])
+                wait, track = bus.latency - channels[row].total, arrangement.tracks[row]
+                early = name in track.pre_sends and name in track.sends
+                if early and any(controls[row].gains):  # a muted track is silent there as well
+                    channels[row].routes.append([names[name], wait, track.sends[name], True])
+                level -= track.sends[name] if early else 0
+                if level:
+                    channels[row].routes.append([names[name], wait, level, False])
             buses.append(bus)
         output = ChannelSpec(identity("output"), synth=synth_values(None), left=master, right=master)
         output.effects = self.inserts(arrangement.master_effects if shared else (), ("output",), clock)
@@ -547,7 +563,7 @@ class Compiler:
         output.latency = max((channel.total for channel in [*direct, *buses]), default=0)
         self.align(output, arrangement.master_effects if shared else (), rows, None, channels)
         for channel in [*direct, *buses]:
-            channel.routes.append([len(buses), output.latency - channel.total, 1.0])
+            channel.routes.append([len(buses), output.latency - channel.total, 1.0, False])
         buses.append(output)
 
         frames = max(1, max(ends, default=0)) + round(settings.tail_seconds * rate) if ends else 0
@@ -639,6 +655,6 @@ def recording_mix(path, frames, rate):
     data["frames"], data["left"], data["right"] = frames, 1, 1
     data["in_power"] = data["out_power"] = 1
     events = Events(identity("recording", str(path)), [str(path)], data, [], frames)
-    track = ChannelSpec(identity("recording"), events, synth=synth_values(None), routes=[[0, 0, 1.0]])
+    track = ChannelSpec(identity("recording"), events, synth=synth_values(None), routes=[[0, 0, 1.0, False]])
     output = ChannelSpec(identity("output"), synth=synth_values(None))
     return EngineMix(rate, frames, MusicalTime().clock, [track], [output], [0], {}, 0, (), {})

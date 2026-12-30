@@ -9,6 +9,7 @@ from audio.cancellation import check_cancelled
 from audio.effect_racks import rack_chain
 from audio.filters import biquad, filter_blocks
 from audio.modulation import cycle_rate
+from audio.native_effects import native_effect, runs_native
 from audio.pitch import pitch_shift
 from audio.resonator import resonate
 from audio.shimmer import shimmer_return
@@ -64,9 +65,11 @@ def convolve(data, response, loop):
     return wet[:length]
 
 
-def process(data, effect, rate, rng, samples=None, loop=False, cancelled=None):
+def process(data, effect, rate, rng, samples=None, loop=False, cancelled=None, key=None):
     kind = effect.kind
     amount = effect.amount
+    if runs_native(effect):
+        return native_effect(data, effect, rate, loop, key)
     if kind in RACK_NAMES:
         return apply_effects(data, rack_chain(effect), rate, rng, cancelled, samples, loop)
     if kind == "channel_eq":
@@ -185,10 +188,11 @@ def sweep_parameters(data, effect, rate, rng, beats, curves, samples, loop, canc
         start = 0 if settle is None else max(0, (left - round(settle * rate)) // 4096 * 4096)
         stop = count if settle is None else min(count, right + margin)
         moved = effect.with_parameters(values(frame))
-        if key is not None:
+        if key is not None and not runs_native(effect):
             wet = getattr(dynamics, effect.kind)(data[start:stop], moved, rate, key[start:stop])
         else:
-            wet = process(data[start:stop], moved, rate, deepcopy(seeded), samples, loop, cancelled)
+            wet = process(data[start:stop], moved, rate, deepcopy(seeded), samples, loop, cancelled,
+                          None if key is None else key[start:stop])
         if frame > left:
             output[left:frame] += wet[left - start:frame - start] * (np.arange(frame - left) / (frame - left))[:, None]
         if right > frame:
@@ -262,10 +266,10 @@ def apply_effects(data, effects, rate, rng, cancelled=None, samples=None, loop=F
                 wet = sweep_parameters(output, effect, rate, rng, beats, curves, samples, loop, cancelled, key)
             elif automated and any(effect.macro_automation.values()):
                 wet = rack_automation(output, effect, rate, rng, beats, samples, loop, cancelled)
-            elif key is not None:
+            elif key is not None and not runs_native(effect):
                 wet = getattr(dynamics, effect.kind)(output, effect, rate, key)
             else:
-                wet = process(output, effect, rate, rng, samples, loop, cancelled)
+                wet = process(output, effect, rate, rng, samples, loop, cancelled, key)
             output = (1 - mix) * output + mix * wet
     return output[:, 0] if mono else output
 

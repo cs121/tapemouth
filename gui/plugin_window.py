@@ -7,14 +7,15 @@ from PySide6.QtWidgets import (
     QComboBox, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QMenu, QPushButton, QVBoxLayout, QWidget,
 )
 
-from app.theme import COLORS as C
-from audio.dynamics import compressor_curve, eq_response
+from audio.dynamics import eq_response
+from audio.engine_process import EngineError
 from gui.automation_writing import automation_mode
 from gui.chrome import clear
+from gui.effect_body import EffectBody
 from gui.icons import icon
 from gui.knob_panel import ModelKnobs, decibels, hertz
 from gui.plugins import FACTORY_SETTINGS, PLUGIN_NAMES, new_effect
-from models.processing import EFFECT_FIELDS, SIDECHAIN_KINDS, Effect
+from models.processing import SIDECHAIN_KINDS, Effect
 
 BAND_COLORS = ("#e2637f", "#e8a33d", "#c9c13f", "#57b85a", "#3fbcb4", "#4a90e2", "#7d6ae0", "#c46ad0")
 SHAPES = (("highpass", "High Pass"), ("lowshelf", "Low Shelf"), ("peak", "Parametric"), ("highshelf", "High Shelf"),
@@ -39,10 +40,38 @@ class EqGraph(QWidget):
         self.active = 2
         self.drag = None
         self.frequencies = np.geomspace(LOW, HIGH, 300)
+        self.spectrum = None
 
     def show_bands(self, bands):
         self.bands = bands
         self.update()
+
+    def follow(self, sound, rate):
+        """Show what the equaliser lets out. Falling levels sink slowly so that the eye can follow."""
+        if not len(sound):
+            if self.spectrum is not None:
+                self.spectrum = None
+                self.update()
+            return
+        window = np.hanning(len(sound))
+        levels = np.abs(np.fft.rfft(sound * window)) * 2 / window.sum()
+        peaks = np.maximum.reduceat(levels, self.first_bins(len(sound), rate))
+        # Music falls by about 4.5 dB per octave; tilted by that much a balanced mix looks level.
+        shown = 20 * np.log10(np.maximum(peaks, 1e-6)) + 4.5 * np.log2(self.frequencies / 1000)
+        self.spectrum = shown if self.spectrum is None else np.maximum(shown, self.spectrum - 1.2)
+        self.update()
+
+    def first_bins(self, length, rate):
+        """Where each point of the scale begins. Below 200 Hz several points share a bin."""
+        middles = np.sqrt(self.frequencies[1:] * self.frequencies[:-1])
+        return np.clip((np.concatenate(([LOW], middles)) * length / rate).astype(int), 1, length // 2)
+
+    def draw_spectrum(self, painter):
+        path = QPainterPath(QPointF(0, self.height()))
+        for index, value in enumerate(self.spectrum.tolist()):
+            path.lineTo(index * self.width() / (len(self.spectrum) - 1), min(1.0, max(0.0, -value / 84)) * self.height())
+        path.lineTo(self.width(), self.height())
+        painter.fillPath(path, QColor(120, 160, 190, 70))
 
     def x(self, frequency):
         return np.log(frequency / LOW) / np.log(HIGH / LOW) * self.width()
@@ -82,6 +111,8 @@ class EqGraph(QWidget):
             painter.drawLine(QPointF(0, self.y(mark)), QPointF(self.width(), self.y(mark)))
             painter.setPen(QColor("#7b8794"))
             painter.drawText(QPointF(4, self.y(mark) - 2), f"{mark:+d}" if mark else "0")
+        if self.spectrum is not None:
+            self.draw_spectrum(painter)
         for index, band in enumerate(self.bands):
             if band.enabled and (index == self.active or band.gain_db or not self.has_gain(band)):
                 self.draw_curve(painter, [band], QColor(BAND_COLORS[index]), 0.8, 45 if index == self.active else 22)
@@ -165,6 +196,7 @@ class ChannelEq(QWidget):
     edited = Signal(object)
     pressed = Signal()
     released = Signal()
+    frames, watches = 4096, True
 
     def __init__(self, effect):
         super().__init__()
@@ -188,7 +220,7 @@ class ChannelEq(QWidget):
             shape = QComboBox()
             for value, label in SHAPES:
                 shape.addItem(label, value)
-            shape.setMinimumWidth(74)
+            shape.setObjectName("BandShape")
             shape.currentIndexChanged.connect(
                 lambda _, index=index, shape=shape: self.set_band(index, {"shape": shape.currentData()}))
             table.addWidget(power, 0, index)
@@ -211,6 +243,9 @@ class ChannelEq(QWidget):
         self.graph.released.connect(self.released)
         table.addWidget(self.gain, 0, len(effect.bands), 5, 1)
         self.show_model(effect)
+
+    def follow(self, reduction, sound, rate):
+        self.graph.follow(sound, rate)
 
     def edit_band(self, index, update):
         bands = list(self.effect.bands)
@@ -245,75 +280,8 @@ class ChannelEq(QWidget):
                 button.setText(text)
 
 
-class CompressorGraph(QWidget):
-    """Static curve of a compressor or limiter: output over input level."""
-
-    def __init__(self, effect):
-        super().__init__()
-        self.effect = effect
-        self.setFixedSize(190, 170)
-
-    def show_model(self, effect):
-        self.effect = effect
-        self.update()
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.fillRect(self.rect(), QColor("#15181c"))
-        size = self.height()
-
-        def place(level, output):
-            return QPointF((level + 60) / 66 * self.width(), size - (output + 60) / 66 * size)
-
-        for mark in range(-60, 1, 12):
-            painter.setPen(QColor("#2a3037"))
-            painter.drawLine(place(mark, -60), place(mark, 6))
-            painter.drawLine(place(-60, mark), place(6, mark))
-        painter.setPen(QPen(QColor("#48515b"), 1, Qt.PenStyle.DashLine))
-        painter.drawLine(place(-60, -60), place(6, 6))
-        effect = self.effect
-        levels = np.linspace(-60, 6, 120)
-        if effect.kind == "limiter":
-            output = np.minimum(levels + effect.makeup_db, effect.threshold)
-        elif effect.kind == "noise_gate":
-            output = np.where(levels >= effect.threshold, levels, -90)
-        else:
-            output = levels + compressor_curve(levels, effect.threshold, effect.ratio, effect.knee) + effect.makeup_db
-        path = QPainterPath(place(levels[0], output[0]))
-        for level, value in zip(levels.tolist(), output.tolist()):
-            path.lineTo(place(level, value))
-        painter.setPen(QPen(QColor(C["knob"]), 2))
-        painter.drawPath(path)
-        painter.setPen(QPen(QColor(C["automation"]), 1, Qt.PenStyle.DotLine))
-        painter.drawLine(place(effect.threshold, -60), place(effect.threshold, 6))
-
-
-class GenericBody(QWidget):
-    edited = Signal(object)
-    pressed = Signal()
-    released = Signal()
-
-    def __init__(self, effect):
-        super().__init__()
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(16, 14, 16, 14)
-        self.graph = None
-        if effect.kind in ("compressor", "limiter", "noise_gate"):
-            self.graph = CompressorGraph(effect)
-            layout.addWidget(self.graph)
-            layout.addSpacing(8)
-        fields = [field for field in EFFECT_FIELDS[effect.kind] if field != "ir_sample_id"]
-        self.knobs = ModelKnobs("", effect, (*fields, "mix"), size=58)
-        self.knobs.edited.connect(self.edited)
-        self.knobs.pressed.connect(self.pressed)
-        self.knobs.released.connect(self.released)
-        layout.addWidget(self.knobs, 1)
-
-    def show_model(self, effect):
-        self.knobs.show_model(effect)
-        if self.graph is not None:
-            self.graph.show_model(effect)
+def effect_body(effect, bpm=120.0):
+    return ChannelEq(effect) if effect.kind == "channel_eq" else EffectBody(effect, bpm)
 
 
 class PluginWindow(QFrame):
@@ -331,11 +299,12 @@ class PluginWindow(QFrame):
         self.kind = effect.kind
         self.original = effect
         self.compared = None
+        self.watching = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addWidget(self.build_header())
-        self.body = ChannelEq(effect) if effect.kind == "channel_eq" else GenericBody(effect)
+        self.body = effect_body(effect, view.model.bpm)
         self.body.setObjectName("PluginBody")
         self.body.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.body.edited.connect(self.edit)
@@ -420,6 +389,23 @@ class PluginWindow(QFrame):
             shown = self.view.shown_effect(self.target, self.index, effect)
             if shown != effect:
                 self.body.show_model(shown)
+
+    def follow_sound(self, playback):
+        """Show the gain reduction or the spectrum while the song plays."""
+        if not self.body.watches or not self.isVisible():
+            return
+        node = None if playback is None else self.view.playing_node(playback, self.target, self.index)
+        if node is None or playback.session.process.long_requests:
+            if self.watching:
+                self.watching = False
+                self.body.follow(np.zeros(4), np.zeros(0), 48000)
+            return
+        try:
+            reduction, sound = playback.session.inspect(node, self.body.frames)
+        except EngineError:
+            return
+        self.watching = True
+        self.body.follow(reduction, sound, playback.session.rate)
 
     def commit(self, update, name=None):
         self.view.begin_mix_gesture(self)

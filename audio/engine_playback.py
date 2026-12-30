@@ -10,7 +10,7 @@ from audio.engine_plugins import PluginRack
 from audio.engine_process import PLAY, Message
 from audio.engine_session import EngineSession
 
-FIRST_BUS = 129  # native/engine.h: tracks from 0, buses from here, and the output right after the last track
+FIRST_BUS = 257  # native/engine.h: tracks from 0, buses from here, and the output right after the last track
 
 
 def track_strip(track, row):

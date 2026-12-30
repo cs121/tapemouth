@@ -254,6 +254,11 @@ QToolButton#Disclosure {{
 QLabel#PluginFooter {{ background: #2a2a2c; color: {C['text_dim']}; padding: 3px; border-top: 1px solid {C['border']}; }}
 QFrame#KnobGroup {{ background: rgba(0, 0, 0, 45); border: 1px solid rgba(0, 0, 0, 90); border-radius: 7px; }}
 QLabel[knobGroup="true"] {{ color: {C['text']}; font: 600 8pt "Segoe UI"; background: transparent; }}
+QFrame#PluginHeader QLabel, QFrame#KnobGroup QCheckBox {{ background: transparent; }}
+QComboBox#BandShape {{ font: 7.5pt "Segoe UI"; padding: 3px 2px; min-width: 70px; }}
+QComboBox#BandShape::drop-down {{ width: 0; border: 0; }}
+QPushButton#ModelButton {{ padding: 3px 12px; min-width: 54px; }}
+QPushButton#ModelButton:checked {{ background: {C['accent']}; color: white; }}
 QPushButton#BandButton {{ padding: 2px 6px; min-width: 22px; }}
 QScrollArea#SmartScroll {{ border: 0; }}
 QWidget#InspectorBody {{ background: {C['panel']}; }}

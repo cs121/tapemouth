@@ -10,7 +10,7 @@ import numpy as np
 from audio.engine_effects import render_response
 from audio.engine_graph import Compiler
 from audio.engine_plugins import PluginRack
-from audio.engine_process import (CLOSE, COMMAND, CREATE, DROP, EVENTS, GRAPH, HALT, LISTEN, PLAY, RENDER, RESPONSE, SAMPLES,
+from audio.engine_process import (CLOSE, COMMAND, CREATE, DROP, EVENTS, GRAPH, HALT, INSPECT, LISTEN, PLAY, RENDER, RESPONSE, SAMPLES,
                                   WAVETABLE, Message, shared)
 from audio.mixer import finalize
 
@@ -151,6 +151,14 @@ class EngineSession:
         answer = self.process.ask(LISTEN, Message().key(self.key).whole(since))
         head, count = answer.whole(), answer.whole()
         return head, np.frombuffer(answer.view, "<f4", count, answer.at).reshape(-1, 2)
+
+    def inspect(self, node, frames=0):
+        """Return (the gain reduction of up to four bands in dB, the latest `frames` of the sound after an insert)."""
+        answer = self.process.ask(INSPECT, Message().key(self.key, node).whole(frames))
+        reduction = np.frombuffer(answer.view, "<f4", 4)
+        answer.at = 16
+        answer.whole()
+        return reduction, np.frombuffer(answer.view, "<f4", answer.whole(), answer.at)
 
     def command(self, kind, strip, *, pitch=0, key=0, frames=0, wait=0, velocity=0.0, gain=1.0, right=None, release=-1.0,
                 bend=0.0, depth=0.0, stops=(0, 0), path="", articulation=-1):

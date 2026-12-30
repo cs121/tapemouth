@@ -9,10 +9,11 @@ from scipy.signal import resample_poly
 
 from audio.effect_racks import rack_chain
 from audio.resonator import mode_response
-from models.processing import EFFECT_FIELDS, Effect, ParameterPoint
+from models.processing import EFFECT_FIELDS, NOTE_VALUES, STYLES, Effect, ParameterPoint
 
 (GAIN, FILTER, CHANNEL_EQ, COMPRESSOR, GATE, LIMITER, TREMOLO, DELAY, DRIVE, CRUSH, CHORUS, PHASER, WIDTH, SHIMMER,
- CONVOLUTION, PITCH, RACK, PLUGIN) = range(18)
+ CONVOLUTION, PITCH, RACK, PLUGIN, REVERB, VINTAGE_EQ, STEREO_DELAY, MULTIBAND, DE_ESSER, TRANSIENT, AUTO_FILTER,
+ AMP) = range(26)
 SHAPES = {"lowpass": 0, "highpass": 1, "allpass": 2, "peak": 3, "lowshelf": 4, "highshelf": 5}
 KINDS = {
     "gain": GAIN, "eq": FILTER, "lowpass": FILTER, "highpass": FILTER, "channel_eq": CHANNEL_EQ,
@@ -20,8 +21,20 @@ KINDS = {
     "filtered_delay": DELAY, "distortion": DRIVE, "saturation": DRIVE, "bitcrusher": CRUSH, "chorus": CHORUS,
     "flanger": CHORUS, "phaser": PHASER, "stereo_width": WIDTH, "shimmer": SHIMMER, "reverb": CONVOLUTION,
     "convolution": CONVOLUTION, "material_resonator": CONVOLUTION, "pitch_shift": PITCH,
-    "impact_rack": RACK, "spectral_rack": RACK, "tape_rack": RACK,
+    "impact_rack": RACK, "spectral_rack": RACK, "tape_rack": RACK, "vintage_eq": VINTAGE_EQ, "stereo_delay": STEREO_DELAY,
+    "multiband": MULTIBAND, "de_esser": DE_ESSER, "transient": TRANSIENT, "auto_filter": AUTO_FILTER, "amp": AMP,
 }
+PLAIN = {  # effects whose controls go to the engine in the order of their nodes in native/studio_effects.h
+    REVERB: ("time", "predelay_ms", "size", "damping", "low_cut", "high_cut", "motion", "width"),
+    VINTAGE_EQ: ("low_db", "low_hz", "mid_db", "mid_hz", "high_db", "high_hz", "drive"),
+    MULTIBAND: ("low_split", "mid_split", "high_split", "ratio", "attack_ms", "release_ms", "low_threshold", "low_db",
+                "low_mid_threshold", "low_mid_db", "high_mid_threshold", "high_mid_db", "high_threshold", "high_db"),
+    DE_ESSER: ("frequency", "threshold", "amount"), TRANSIENT: ("punch", "sustain", "makeup_db"),
+    AUTO_FILTER: ("frequency", "emphasis", "sweep", "attack_ms", "release_ms", "motion", "rate", "drive"),
+    AMP: ("amount", "low_db", "mid_db", "high_db", "makeup_db", "speaker"),
+}
+DECAY = 4.6  # seconds until the reverb has faded by 60 dB, per second of its time
+LONGEST_DELAY = 4.0
 RESPONSE_FIELDS = {"reverb": ("time",), "convolution": ("time",), "material_resonator": ("frequency", "amount", "tone", "motion")}
 RESPONSE_STEPS = 24
 
@@ -31,13 +44,15 @@ def identity(*parts):
 
 
 def latency(kind, rate, option):
-    """Frames an effect looks ahead. native/effects.h computes the same numbers."""
+    """Frames an effect looks ahead. native/inserts.h computes the same numbers."""
     if kind in (COMPRESSOR, GATE):
         return 48
     if kind == LIMITER:
         return (max(3, round(rate * 0.003)) | 1) - 1 + 32
     if kind == DRIVE:
         return 20 if option > 1 else 0
+    if kind in (VINTAGE_EQ, AMP):
+        return 20
     return int(rate * 0.02) if kind == PITCH else 0
 
 
@@ -129,9 +144,35 @@ def fixed(value):
     return float(value), (), ()
 
 
+def note_seconds(note, bpm):
+    """How long a note lasts, halved until a delay can hold it."""
+    seconds = NOTE_VALUES[note] * 60 / bpm
+    while seconds > LONGEST_DELAY:
+        seconds /= 2
+    return seconds
+
+
+def delay_time(curves, field, note):
+    """The time of a delay. One that follows the tempo changes with it."""
+    if note == "off":
+        return curves.param(field)
+    clock, frames, values = curves.clock, [], []
+    for start, bpm in zip(clock.times, clock.bpms):
+        seconds = note_seconds(note, bpm)
+        if values and seconds != values[-1]:
+            frames += [start * curves.rate - 1, start * curves.rate]
+            values += [values[-1], seconds]
+        elif not values:
+            frames, values = [start * curves.rate], [seconds]
+    return (values[0], frames, values) if len(values) > 1 else (values[0], (), ())
+
+
 def describe(effect, owner, clock, rate, automated=True):
     """Return the EffectSpec of an insert. `owner` names its place, which keeps its state across changes."""
     kind, name = KINDS[effect.kind], effect.kind
+    style = STYLES[name].index(effect.model) if name in STYLES else 0
+    if name == "reverb" and style:
+        kind = REVERB
     curves = Curves(effect, clock, rate, automated)
     read = curves.param
     option, responses, children = 1, [], []
@@ -151,8 +192,9 @@ def describe(effect, owner, clock, rate, automated=True):
                 params += [fixed(SHAPES["peak"]), fixed(0), fixed(1000), fixed(0), fixed(0.71)]
     elif kind in (COMPRESSOR, GATE):
         fields = EFFECT_FIELDS[name]
-        params = [read(part) if part in fields else fixed(effect.parameter(part) if part != "makeup_db" else 0)
-                  for part in ("threshold", "ratio", "knee", "attack_ms", "release_ms", "makeup_db")]
+        params = [read(part) if part in fields else fixed({"makeup_db": 0, "detector_hz": 20}.get(part, effect.parameter(part)))
+                  for part in ("threshold", "ratio", "knee", "attack_ms", "release_ms", "makeup_db", "detector_hz")]
+        option = style + 1 if kind == COMPRESSOR else 1
     elif kind == LIMITER:
         params = [read("makeup_db"), read("threshold"), read("release_ms")]
     elif kind == TREMOLO:
@@ -165,10 +207,18 @@ def describe(effect, owner, clock, rate, automated=True):
     elif kind == CHORUS:
         params = [read("rate"), read("amount"), fixed(name == "flanger")]
     elif kind == PHASER:
-        params = [read("rate"), read("amount"), read("frequency")]
+        params, option = [read("rate"), read("amount"), read("frequency")], (1, 4, 8)[style]
     elif kind == CONVOLUTION:
         params = [read("amount") if name == "reverb" else fixed(1)]
         responses = response_steps(effect, curves, rate)
+    elif kind == STEREO_DELAY:
+        option = style + 1
+        params = [delay_time(curves, "time", effect.sync), delay_time(curves, "time_right", effect.sync_right), read("amount", lambda x: 0.95 * x),
+                  fixed(effect.ping_pong), *(read(part) for part in ("low_cut", "high_cut", "motion", "drive"))]
+    elif kind in PLAIN:
+        option = style if kind == REVERB else style + 1
+        params = [fixed(effect.speaker) if part == "speaker" else read(part, lambda x: DECAY * x) if (kind, part) == (REVERB, "time") else read(part)
+                  for part in PLAIN[kind]]
     elif kind == PITCH:
         params = [read("semitones")]
     elif kind == RACK:

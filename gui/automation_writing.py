@@ -10,7 +10,7 @@ import numpy as np
 from PySide6.QtWidgets import QMenu
 
 from gui.controls import from_fraction, to_fraction
-from gui.knob_panel import FIELDS, decibels, field_label, hertz
+from gui.knob_panel import FIELDS, decibels, field_label, field_text, hertz
 from models.arrangement import MAX_AUTOMATION_POINTS, PanPoint, VolumePoint
 from models.processing import ExternalPlugin, ParameterPoint
 
@@ -109,6 +109,8 @@ class ControlScale:
         field = name.split(".")[-1]
         _, self.format, self.curve = {"gain_db": (None, decibels, "linear"), "q": (None, "{:.2f}".format, "log")}.get(
             field, FIELDS.get(field, (None, hertz, "log")))
+        if field == name and name in FIELDS:
+            self.format = field_text(effect, name)
 
     def fraction(self, value):
         return to_fraction(value, self.low, self.high, self.curve)

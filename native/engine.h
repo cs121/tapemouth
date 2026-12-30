@@ -3,14 +3,14 @@
 #include <atomic>
 #include <cfenv>
 #include <chrono>
-#include "effects.h"
+#include "inserts.h"
 #include "pool.h"
 #include "synth.h"
 #if defined(__SSE2__) || defined(_M_X64)
 #include <xmmintrin.h>
 #endif
 
-constexpr int kMaxTracks = 128, kMaxBuses = 10, kVoices = kStringVoices, kLiveSamples = 32, kHeldKeys = 16;
+constexpr int kMaxTracks = 256, kMaxBuses = 18, kVoices = kStringVoices, kLiveSamples = 32, kHeldKeys = 16;
 constexpr int kLevels = 2 * (kMaxTracks + kMaxBuses);
 constexpr int kScope = 65536;
 
@@ -801,7 +801,7 @@ private:
             float* mix = mixes[r.bus].data();
             const auto level = static_cast<float>(r.level);
             for (int i = 0; i < n; ++i) {
-                const float* x = s.output.back(r.delay + n - 1 - i);
+                const float* x = (r.early ? s.key : s.output).back(r.delay + n - 1 - i);
                 mix[2 * i] += x[0] * level, mix[2 * i + 1] += x[1] * level;
             }
         }

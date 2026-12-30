@@ -5,6 +5,7 @@ from typing import Literal, get_args, get_origin
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
+from audio.engine_effects import DECAY
 from gui.chrome import clear
 from gui.controls import LabelledKnob
 from models.processing import RACK_MACROS
@@ -12,6 +13,10 @@ from models.processing import RACK_MACROS
 
 def percent(value):
     return f"{value * 100:.0f} %"
+
+
+def signed_percent(value):
+    return f"{value * 100:+.0f} %"
 
 
 def hertz(value):
@@ -52,6 +57,18 @@ FIELDS = {
     "makeup_db": ("Gain", decibels, "linear"), "pan": ("Balance", pan_text, "linear"),
     "semitones": ("Pitch", semitones, "linear"), "phase_invert": ("Phase Invert", None, None),
     "oversample": ("Oversampling", None, None), "room_part": ("Response", None, None),
+    "detector_hz": ("Low Cut", hertz, "log"), "predelay_ms": ("Pre-Delay", milliseconds, "linear"),
+    "size": ("Size", percent, "linear"), "damping": ("Damping", percent, "linear"), "low_cut": ("Low Cut", hertz, "log"),
+    "high_cut": ("High Cut", hertz, "log"), "time_right": ("Right Time", seconds, "log"), "sync": ("Left Note", None, None),
+    "sync_right": ("Right Note", None, None), "ping_pong": ("Ping-Pong", None, None), "low_db": ("Low Gain", decibels, "linear"),
+    "mid_db": ("Mid Gain", decibels, "linear"), "high_db": ("High Gain", decibels, "linear"), "low_hz": ("Low Freq", hertz, "log"),
+    "mid_hz": ("Mid Freq", hertz, "log"), "high_hz": ("High Freq", hertz, "log"), "low_split": ("Low / Low Mid", hertz, "log"),
+    "mid_split": ("Low / High Mid", hertz, "log"), "high_split": ("High Mid / High", hertz, "log"),
+    "low_threshold": ("Low Threshold", decibels, "linear"), "low_mid_threshold": ("Low Mid Thr.", decibels, "linear"),
+    "high_mid_threshold": ("High Mid Thr.", decibels, "linear"), "high_threshold": ("High Threshold", decibels, "linear"),
+    "low_mid_db": ("Low Mid Gain", decibels, "linear"), "high_mid_db": ("High Mid Gain", decibels, "linear"),
+    "punch": ("Attack", signed_percent, "linear"), "emphasis": ("Resonance", percent, "linear"),
+    "sweep": ("Envelope", signed_percent, "linear"), "speaker": ("Cabinet", None, None),
     # MIDI effects
     "arp_rate": ("Rate", None, None), "arp_order": ("Order", None, None), "octaves": ("Octaves", str, "linear"),
     "gate": ("Note Length", percent, "linear"), "chord": ("Chord", None, None), "shift": ("Transpose", semitones, "linear"),
@@ -88,7 +105,15 @@ FIELDS = {
     "gain_db": ("Gain", decibels, "linear"), "damp": ("Damping", percent, "linear"),
     "tune": ("Tune", semitones, "linear"), "kit_decay": ("Decay", lambda value: f"{value * 100:.0f} %", "linear"),
 }
-BIPOLAR = {"makeup_db", "gain_db", "pan", "semitones", "osc2_pitch", "env_amount", "tune", "shift", "velocity_offset", "echo_shift"}
+BIPOLAR = {"makeup_db", "gain_db", "pan", "semitones", "osc2_pitch", "env_amount", "tune", "shift", "velocity_offset", "echo_shift",
+           "low_db", "mid_db", "high_db", "low_mid_db", "high_mid_db", "punch", "sweep"}
+LABELS = {  # where a control means something else than usual
+    "limiter": {"makeup_db": "Input Gain", "threshold": "Ceiling"}, "delay": {"amount": "Feedback"},
+    "filtered_delay": {"amount": "Feedback"}, "reverb": {"time": "Decay"},
+    "stereo_delay": {"time": "Left Time", "amount": "Feedback", "motion": "Wow & Flutter"},
+    "de_esser": {"amount": "Range"}, "auto_filter": {"motion": "Depth"},
+    "amp": {"amount": "Gain", "low_db": "Bass", "mid_db": "Middle", "high_db": "Treble", "makeup_db": "Output"},
+}
 
 
 def field_label(model, name):
@@ -97,11 +122,17 @@ def field_label(model, name):
         return RACK_MACROS[kind][("amount", "tone", "motion").index(name)]
     if kind == "material_resonator" and name in ("amount", "tone", "motion"):
         return {"amount": "Material", "tone": "Damping", "motion": "Size"}[name]
-    if kind == "limiter":
-        return {"makeup_db": "Input Gain", "threshold": "Ceiling"}.get(name, FIELDS[name][0])
-    if kind in ("delay", "filtered_delay") and name == "amount":
-        return "Feedback"
-    return FIELDS[name][0]
+    return LABELS.get(kind, {}).get(name, FIELDS[name][0])
+
+
+def field_text(model, name):
+    """The function that writes a value with its unit."""
+    kind = getattr(model, "kind", None)
+    if kind == "reverb" and name == "time":
+        return lambda value: seconds(DECAY * value)
+    if kind == "transient" and name == "sustain":
+        return signed_percent
+    return FIELDS[name][1]
 
 
 def limits(model, name):
@@ -137,8 +168,8 @@ class ModelKnobs(QFrame):
         layout.addStretch()
         self.controls = {}
         for field in fields:
-            _, text, curve = FIELDS[field]
-            text = (texts or {}).get(field, text)
+            curve = FIELDS[field][2]
+            text = (texts or {}).get(field) or field_text(model, field)
             annotation = type(model).model_fields[field].annotation
             label, value = field_label(model, field), getattr(model, field)
             names = (choices or {}).get(field)
@@ -148,7 +179,7 @@ class ModelKnobs(QFrame):
             low, high = limits(model, field)
             options = {"color": color} if color else {}
             control = LabelledKnob(label, low, high, type(model).model_fields[field].default, text or str, size=size,
-                                   curve=curve, bipolar=field in BIPOLAR, integer=annotation is int or field in integers, **options)
+                                   curve=curve, bipolar=field in BIPOLAR or low == -1, integer=annotation is int or field in integers, **options)
             control.show_value(value)
             control.knob.pressed.connect(self.pressed)
             control.knob.released.connect(self.released)

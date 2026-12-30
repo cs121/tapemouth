@@ -283,7 +283,7 @@ class RegionEditing:
         first = min(clip.beat for clip in chosen)
         start = 0 if keyed or self.model.tempos else first
         shifted = [clip.model_copy(update={"beat": clip.beat - start, "mute": False}) for clip in chosen]
-        update = {"clips": shifted, "volume": [], "pan_points": [], "sends": {}, "group": None, "reverb_send": 0,
+        update = {"clips": shifted, "volume": [], "pan_points": [], "sends": {}, "pre_sends": [], "group": None, "reverb_send": 0,
                   "gain_db": 0, "pan": 0, "mute": False, "solo": False}
         if in_place:
             update["effects"] = []

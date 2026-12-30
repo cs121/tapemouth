@@ -13,6 +13,7 @@ from audio.patches import PATCHES
 from audio.renderer import wav_bytes
 from gui.automation_writing import INSTRUMENT, control_label, curve_of, device, device_kind, hosted_control, store_curve
 from gui.drum_designer import edit_drum_kit, import_sfz
+from gui.effect_body import STYLE_NAMES
 from gui.icons import icon
 from gui.plugin_window import PluginWindow
 from gui.plugins import channel_settings, effect_name, new_effect
@@ -25,6 +26,7 @@ from models.arrangement import (
 from models.instrument import Instrument
 from models.midi_fx import MAX_MIDI_FX, MIDI_FX_NAMES, MidiFx
 from models.preset import ExportSettings
+from models.processing import EFFECT_FIELDS, shown_fields
 from services.sound_library import available_patches
 
 HALL_SIZES = (("Closet", 0.05), ("Room", 0.15), ("Chamber", 0.3), ("Hall", 0.6), ("Cathedral", 1.2), ("Cavern", 2.0))
@@ -491,11 +493,17 @@ class ChannelEditing:
                 hall = level
             else:
                 sends[bus] = level
+        early = [key for key in dict.fromkeys(bus if key == replaces else key for key in track.pre_sends) if key in sends]
 
         def apply():
-            track.sends, track.reverb_send = sends, hall
+            track.sends, track.reverb_send, track.pre_sends = sends, hall, early
 
         self.change(apply)
+
+    def set_pre_fader(self, row, bus, on):
+        track = self.model.tracks[row]
+        early = [key for key in track.pre_sends if key != bus] + ([bus] if on else [])
+        self.change(lambda: setattr(track, "pre_sends", early))
 
     def set_send_level(self, row, bus, level, token):
         track = self.model.tracks[row]
@@ -671,6 +679,23 @@ class ChannelEditing:
         window.show()
         window.raise_()
 
+    def playing_node(self, playback, target, index):
+        """The number under which the engine runs an insert, or None while it does not."""
+        mix, (kind, *place) = playback.prepared, target
+        if kind == "track":
+            number = place[0]
+        elif kind == "drum":
+            number = mix.drums.get(place[0])
+        elif kind == "bus":
+            number = mix.names.get(place[0])
+        else:
+            number = -1 if kind == "master" else None
+        channels, effects = mix.buses if kind in ("bus", "master") else mix.tracks, self.effects_of(target)
+        if number is None or number >= len(channels) or not effects[index].enabled:
+            return None
+        running, at = channels[number].effects, sum(effect.enabled for effect in effects[:index])
+        return running[at].node if at < len(running) else None
+
     def plugin_closed(self, window):
         if window in self.plugin_windows:
             self.plugin_windows.remove(window)
@@ -705,6 +730,12 @@ class ChannelEditing:
                 action = menu.addAction(f"{label}  ({size:g} s)", partial(self.set_project_field, "reverb_time", size))
                 action.setCheckable(True)
                 action.setChecked(size == self.model.reverb_time)
+            menu.addSeparator()
+            for style, (label, tip) in STYLE_NAMES["reverb"].items():
+                action = menu.addAction(label, partial(self.set_project_field, "hall_style", style))
+                action.setToolTip(tip)
+                action.setCheckable(True)
+                action.setChecked(style == self.model.hall_style)
             menu.exec(position)
             return
         for category, chains in channel_settings().items():
@@ -859,7 +890,7 @@ class ChannelEditing:
         samples = self.window.workstation.samples
         settings = ExportSettings(bit_depth=32, tail_seconds=2 if track.effects else 0)
         source, seconds = isolated(self.model, track, {
-            "gain_db": 0, "pan": 0, "volume": [], "pan_points": [], "sends": {}, "group": None, "reverb_send": 0,
+            "gain_db": 0, "pan": 0, "volume": [], "pan_points": [], "sends": {}, "pre_sends": [], "group": None, "reverb_send": 0,
             "mute": False, "solo": False}, settings.tail_seconds)
 
         def render():
@@ -942,7 +973,8 @@ class ChannelEditing:
                 self.fill_control_menu(section, add, track, slot)
                 continue
             for name in effect.parameters:
-                if "." not in name or effect.bands[int(name.split(".")[0][4:])].enabled:
+                hidden = name in EFFECT_FIELDS[effect.kind] and name not in shown_fields(effect) and name not in effect.parameter_automation
+                if not hidden and ("." not in name or effect.bands[int(name.split(".")[0][4:])].enabled):
                     add(section, control_label(effect, name), (slot, name))
         menu.addSeparator()
         menu.addAction("Delete Automation of This Parameter", lambda: self.set_curve(

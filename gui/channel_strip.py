@@ -318,6 +318,11 @@ class ChannelStrip(QFrame):
         menu = QMenu(self)
         if bus is not None:
             menu.addAction("No Send", lambda: self.view.set_send(self.key, bus, None))
+            if bus != "hall":
+                early = menu.addAction("Pre Fader", lambda: self.view.set_pre_fader(self.key, bus, bus not in track.pre_sends))
+                early.setCheckable(True)
+                early.setChecked(bus in track.pre_sends)
+                early.setToolTip("The send keeps its level when the fader moves")
             menu.addSeparator()
         if not track.reverb_send:
             menu.addAction("Shared Hall", lambda: self.view.set_send(self.key, "hall", 0.35, replaces=bus))
@@ -469,7 +474,8 @@ class ChannelStrip(QFrame):
                 box.slot.setText("Send" if index == len(sends) else "")
                 box.slot.setToolTip("Click to add a send" if index == len(sends) else "")
             else:
-                box.slot.show_text("Hall" if box.bus == "hall" else self.view.bus_name(box.bus))
+                name = "Hall" if box.bus == "hall" else self.view.bus_name(box.bus)
+                box.slot.show_text(f"{name} · Pre" if box.bus in track.pre_sends else name)
                 with QSignalBlocker(box.knob):
                     box.knob.setValue(min(1, level))
         self.sends.setFixedHeight(max(1, rows * 19 + 2))

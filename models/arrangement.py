@@ -1,5 +1,5 @@
 from math import ceil, floor
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import ConfigDict, Field, model_validator
 
@@ -12,7 +12,7 @@ from models.preset import SoundSpecification
 from models.processing import Effect, ExternalPlugin
 from models.slice_kit import SliceKit
 
-MAX_TRACKS = 64
+MAX_TRACKS = 128
 MAX_CLIPS = 256
 MAX_NOTES = 8192
 MAX_CONTROL_POINTS = 20000
@@ -29,8 +29,8 @@ MAX_ALTERNATIVES = 16
 MAX_VCAS = 8
 MAX_INSERTS = 16
 MAX_SOURCE_FRAMES = 48000 * MAX_ARRANGEMENT_SECONDS
-BUSES = ("A", "B", "C", "D", "E", "F", "G", "H")
-GroupID = Literal["A", "B", "C", "D", "E", "F", "G", "H"]
+GroupID = Literal["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P"]
+BUSES = get_args(GroupID)
 SNAP_STEPS = {"beat": 1, "half": 0.5, "triplet": 1 / 3, "quarter": 0.25, "sixth": 1 / 6, "eighth": 0.125}
 QUANTIZE_STEPS = {"1/4": 1, "1/8": 0.5, "1/8T": 1 / 3, "1/16": 0.25, "1/16T": 1 / 6, "1/32": 0.125}
 
@@ -389,7 +389,8 @@ class AudioTrack(Model):
     automation: bool = Field(True, description="Read the automation curves")
     automation_mode: Literal["read", "touch", "latch"] = Field("read", description="Used while automation is on")
     midi_fx: list[MidiFx] = Field(default_factory=list, max_length=MAX_MIDI_FX)
-    sends: dict[GroupID, float] = Field(default_factory=dict, description="Linear post-fader send level per bus")
+    sends: dict[GroupID, float] = Field(default_factory=dict, description="Linear send level per bus")
+    pre_sends: list[GroupID] = Field(default_factory=list, description="Sends that ignore the fader and the panorama")
     volume: list[VolumePoint] = Field(default_factory=list, max_length=MAX_AUTOMATION_POINTS)
     group: GroupID | None = None
     mix_group: int = Field(0, ge=0, le=8, description="Tracks of one group share fader moves, mute and solo")
@@ -502,6 +503,7 @@ class Arrangement(MusicalTime):
     vcas: dict[int, VcaFader] = Field(default_factory=dict, max_length=MAX_VCAS)
     reverb_time: float = Field(0.3, ge=0.025, le=2)
     reverb_return_db: float = Field(-6, ge=-80, le=12)
+    hall_style: Literal["classic", "room", "hall", "plate", "chamber"] = "classic"  # new projects start with "hall"
 
     @property
     def has_routing(self):
