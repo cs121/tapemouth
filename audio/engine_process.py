@@ -1,5 +1,7 @@
 """Starts the audio engine and talks to it. The engine is a separate program, so a plug-in cannot take the window down."""
 
+from collections import deque
+from contextlib import contextmanager
 from itertools import count
 import json
 import os
@@ -20,7 +22,9 @@ MAGIC = 0x41455247
 TIMEOUT = 60
 (CREATE, CLOSE, EVENTS, RESPONSE, DROP, GRAPH, COMMAND, RENDER, PLAY, HALT, DEVICES, DEVICE, SOUND, PLUGIN_SCAN,
  PLUGIN_LOAD, PLUGIN_STATE, PLUGIN_EDITOR, PLUGIN_DROP, LATENCY, PLUGIN_PARAMETERS, FEED, FEED_STOP,
- INPUT, DESCRIBE, PANEL, LISTEN, ADVANCE, SAMPLES, WAVETABLE) = range(1, 30)
+ INPUT, DESCRIBE, PANEL, LISTEN, ADVANCE, SAMPLES, WAVETABLE, PLUGIN_PROGRAM) = range(1, 31)
+TOUCH = np.dtype([("plugin", "<u8"), ("what", "<i8"), ("control", "<i8"), ("value", "<f8")])
+BEGIN, CHANGE, END, LATENCY_CHANGED = range(4)  # what happened in the window of a plug-in
 LEVELS = 276
 READING = np.dtype([("version", "<u8"), ("calls", "<u8"), ("underruns", "<u8"), ("position", "<i8"), ("preroll", "<i8"),
                     ("first", "<i8"), ("last", "<i8"), ("processed", "<i8"), ("loop", "<i4"), ("finished", "<i4"),
@@ -95,6 +99,7 @@ class EngineProcess:
     def __init__(self, quiet=False):
         self.quiet = quiet  # a crash of this process is nothing the user has to hear about
         self.lock = Lock()
+        self.counting, self.long_requests = Lock(), 0
         self.numbers, self.instances = count(1), count(1)
         self.answers = {}
         self.readings = {}  # instance: (reading, time of arrival)
@@ -105,6 +110,7 @@ class EngineProcess:
         self.device = None  # what the open device reported
         self.opened = None  # the settings it was opened with, None once it has to be opened again
         self.last_words = b""  # what the engine wrote when it crashed
+        self.touches = deque(maxlen=4096)  # (plug-in, what, control, value) until the application looks
         self.loss = None  # why the device stopped, until the application has reacted
         path = binary()
         if not path.is_file():
@@ -167,6 +173,8 @@ class EngineProcess:
                         self.on_input(InputBlock(payload))
                 elif status == 3:
                     self.opened, self.loss = None, Unpacked(payload).text()
+                elif status == 4:
+                    self.touches.extend(np.frombuffer(payload, TOUCH).tolist())
                 elif status:
                     self.failure = Unpacked(payload).text()
                 else:
@@ -206,6 +214,17 @@ class EngineProcess:
         if entry[1]:
             raise EngineError(Unpacked(entry[2]).text())
         return Unpacked(entry[2])
+
+    @contextmanager
+    def long_request(self):
+        """While a plug-in loads or builds its window, no other plug-in answers."""
+        with self.counting:
+            self.long_requests += 1
+        try:
+            yield
+        finally:
+            with self.counting:
+                self.long_requests -= 1
 
     def devices(self):
         return json.loads(self.ask(DEVICES).text())
@@ -305,6 +324,14 @@ def device_loss():
         return None
     loss, process.loss = process.loss, None
     return loss
+
+
+def plugin_touches():
+    """What the user did in the windows of plug-ins since the last call. Never starts the engine."""
+    process, found = _shared, []
+    while process is not None and process.touches:
+        found.append(process.touches.popleft())
+    return found
 
 
 def shared():

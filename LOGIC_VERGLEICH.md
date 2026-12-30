@@ -64,8 +64,8 @@ Stand 29.12.2026. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 | Channel EQ, Compressor, Limiter, Noise Gate, Hall, Delay, Modulation | vorhanden, je Typ ein Modell | teilweise |
 | Gruppen | acht Gruppen für Volume, Mute und Solo, dazu VCA-Fader | ja |
 | Drumkit mit Kanalzug je Trommel | sechs Züge für Kick, Snare, Hi-Hat, Toms, Becken und Percussion, dazu der Zug des Kits | ja |
-| Side Chain | Compressor und Noise Gate, Quelle ist jede andere Spur | teilweise |
-| Audio Units und VST | VST3 je Spur als Instrument und Insert, eigenes Fenster, Zustand im Projekt, Latenzausgleich, getrennter Prozess, Plug-in-Manager mit Suche und Sperre | teilweise |
+| Side Chain | Compressor, Noise Gate und VST3-Plug-ins, Quelle ist jede andere Spur | ja |
+| Audio Units und VST | VST3 als Instrument und in jedem Insert-Slot von Spuren, Bussen und Ausgang, mit Automation aller Regler, Songtempo, Side Chain, Einstellungen und Latenzausgleich, getrennter Prozess, Plug-in-Manager mit Suche und Sperre. Ausgänge eines Instruments werden zusammengemischt | ja |
 | Level Meter, Loudness Meter, Correlation, Tuner | Spektrum, LUFS, True Peak, Korrelation, Stimmgerät | ja |
 | Smart Tempo | Tempo einer Region erkennen, Projekt oder Region anpassen; nur gleichmäßiges Tempo | teilweise |
 | Stem Splitter, Varispeed | – | nein |
@@ -73,7 +73,7 @@ Stand 29.12.2026. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 | Dolby Atmos | 3D-Panner mit festen Objekten, ADM-BWF-Austausch und 7.1.4-Export, kein Dolby-Encoder | teilweise |
 | Video | – | nein |
 
-Die Bedienung der neuen Funktionen steht im [Abschnitt Studio](README.md#studio). Der ADM-Export wurde mit dem EBU ADM Renderer auf Kanal- und Objektzuordnung geprüft. Eine Prüfung im Dolby Renderer und mit Plug-ins anderer Hersteller steht aus, getestet sind zwei eigene VST3-Test-Plug-ins.
+Die Bedienung der neuen Funktionen steht im [Abschnitt Studio](README.md#studio). Der ADM-Export wurde mit dem EBU ADM Renderer auf Kanal- und Objektzuordnung geprüft. Eine Prüfung im Dolby Renderer steht aus. VST3 ist mit 53 Beispiel-Plug-ins aus dem VST3 SDK (darunter die mda-Sammlung) und aus JUCE geprüft: Klang, Zustand, Automation, Fenster und wiederholtes Laden. Verbreitete kommerzielle Plug-ins sind noch nicht getestet. Plug-ins, deren Name Zeichen außerhalb von ASCII enthält, lädt JUCE derzeit nicht.
 
 ## Bewusst ausgelassen
 

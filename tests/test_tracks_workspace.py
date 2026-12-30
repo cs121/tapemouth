@@ -1101,3 +1101,14 @@ def test_windows_keep_separate_backups(desk, tmp_path, monkeypatch):
     answers += [buttons.Discard] * 3
     for window in (fourth.window, third.window, first):
         window.close()
+
+
+def test_an_edit_that_could_not_be_opened_again_is_taken_back(desk, tmp_path):
+    view = desk.view
+    view.set_model(Arrangement(tracks=[instrument_track(clips=[MidiClip(name="A", beats=4)])]))
+    desk.window.checkpoint()
+    view.change(lambda: view.model.tracks[0].clips.append(constant(tmp_path, desk)))
+    assert len(view.model.tracks[0].clips) == 1 and "belong on instrument tracks" in desk.errors.pop()
+    assert desk.window.write_project(tmp_path / "song.afproj")
+    desk.window.load(tmp_path / "song.afproj")
+    desk.wait()

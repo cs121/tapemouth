@@ -14,7 +14,7 @@ from audio.arrangement import (clip_frames, drum_gains, mix_controls, process_re
                                side_chain_sources)
 from audio.cancellation import check_cancelled
 from audio.drum_kit import CHOKE_SECONDS, drum_level, drum_parts
-from audio.engine_effects import EffectSpec, PLUGIN, describe, identity
+from audio.engine_effects import Curves, EffectSpec, PLUGIN, describe, identity, write_steers
 from audio.engine_process import Message
 from audio.flex_time import warp
 from audio.instruments import BEND_RANGE, drum_note
@@ -208,7 +208,7 @@ def add_notes(events, track, clip, start, end, clock, rate, samples):
     instrument = track.instrument
     notes = sorted((note for note in apply_midi_fx(clip.played_notes(), track.midi_fx) if note[0] < clip.beats),
                    key=lambda note: note[0])
-    hosted = track.plugin_instrument is not None and track.plugin_instrument.enabled
+    hosted = track.played_plugin is not None
 
     def frame(beat):
         return round(clock.span(clip.beat, clip.beat + beat) * rate)
@@ -329,6 +329,7 @@ class ChannelSpec:
     samples: object = None  # SampleData
     tables: tuple = (0, 0)  # wavetables of the two oscillators
     plugin: tuple = (0, 0)  # node, loaded instance
+    steers: list = field(default_factory=list)  # automation of the plug-in instrument
     effects: list = field(default_factory=list)
     routes: list = field(default_factory=list)  # [bus, delay, level]
     feeds: list = field(default_factory=list)  # [row, delay]: channels that arrive here, such as the drums of a kit
@@ -345,6 +346,7 @@ class ChannelSpec:
         message.array(self.synth, "<f8").key(self.samples.key if self.samples else 0, *self.tables)
         if self.source == INSTRUMENT_PLUGIN:
             message.key(*self.plugin)
+            write_steers(message, self.steers)
         message.whole(len(self.effects))
         for effect in self.effects:
             effect.write(message)
@@ -402,6 +404,15 @@ def synth_values(instrument, bpm=120):
     return (*map(float, numbers), float(not wheel), 10 ** (instrument.volume_db / 20))
 
 
+def places(owner, effects):
+    """Names the place of every insert. It keeps the state of an effect, and the running plug-in, while the chain is rearranged."""
+    counts = Counter()
+    for effect in effects:
+        kind = (effect.kind,) if effect.plugin is None else (effect.kind, effect.plugin.plugin_id)
+        yield (owner, *kind, counts[kind])
+        counts[kind] += 1
+
+
 def drum_strip(track, row, group):
     return identity(("drum", track.uid or row, group))
 
@@ -410,7 +421,7 @@ def playable(track):
     """The fields that decide what a track plays, without the ones the engine applies while it plays."""
     instrument = track.instrument
     if instrument is not None and track.kind == "instrument":
-        if track.plugin_instrument is not None and track.plugin_instrument.enabled:
+        if track.played_plugin is not None:
             return "plug-in", instrument.release
         if instrument.kind == "synth":
             return "synth", instrument.release, instrument.mode
@@ -454,18 +465,17 @@ class Compiler:
             self.known[row] = [clip.model_copy(deep=True) for clip in track.clips], played, list(track.midi_fx), clock, result, apart
         return result
 
-    def inserts(self, effects, plugins, owner, clock, automated=True):
-        counts, specs = Counter(), []
-        for effect in effects:
-            place = owner, effect.kind, counts[effect.kind]
-            counts[effect.kind] += 1
-            if effect.enabled:
+    def inserts(self, effects, owner, clock, automated=True):
+        specs = []
+        for effect, place in zip(effects, places(owner, effects)):
+            if not effect.enabled:
+                continue
+            if effect.plugin is None:
                 specs.append(describe(effect, place, clock, self.rate, automated))
-        for number, plugin in enumerate(plugins):
-            if plugin.enabled:
-                loaded = self.plugins.load(plugin, (owner, number), self.rate, False)
-                specs.append(EffectSpec(identity(owner, "plugin", loaded.key), PLUGIN, 0, [], (1.0, (), ()),
-                                        latency=loaded.latency, plugin=loaded.key))
+                continue
+            loaded, curves = self.plugins.load(effect.plugin, place, self.rate, False), Curves(effect, clock, self.rate, automated)
+            specs.append(EffectSpec(identity(owner, "plugin", loaded.key, loaded.latency), PLUGIN, 0, [], curves.param("mix"),
+                                    latency=loaded.latency, plugin=loaded.key, steers=curves.steers(loaded.numbers)))
         return specs
 
     def compile(self, arrangement, settings, track_index=None, drafts=None, cancelled=None, keep=False,
@@ -492,8 +502,9 @@ class Compiler:
                 channel.events = events.get(None)
             if track.kind == "instrument" and track.instrument is not None:
                 channel.synth = synth_values(track.instrument, clock.bpms[0])
-                if track.plugin_instrument is not None and track.plugin_instrument.enabled:
-                    loaded = self.plugins.load(track.plugin_instrument, (owner, "instrument"), rate, True)
+                if (plugin := track.played_plugin) is not None:
+                    loaded = self.plugins.load(plugin, (owner, "instrument"), rate, True)
+                    channel.steers = Curves(plugin, clock, rate).steers(loaded.numbers)
                     channel.source, channel.plugin = INSTRUMENT_PLUGIN, (identity(owner, "source", loaded.key), loaded.key)
                     channel.total = loaded.latency
                     channel.synth = (*channel.synth[:-1], 1.0)  # the volume belongs to the sound it replaces
@@ -504,7 +515,7 @@ class Compiler:
                         channel.samples = self.sample_map(track.instrument, keep)
             else:
                 channel.synth = synth_values(None)
-            channel.effects = self.inserts(track.played_effects, track.plugins, owner, clock)
+            channel.effects = self.inserts(track.played_effects, owner, clock)
             channel.left, channel.right = control.gains
             channel.volume = control.point_frames, control.point_gains
             channel.pan = control.pan_frames, control.pan_values
@@ -522,7 +533,7 @@ class Compiler:
             effects = [Effect(kind="reverb", time=arrangement.reverb_time, mix=1, amount=0.8)] if config is None else config.effects
             gain = arrangement.reverb_return_db if config is None else config.gain_db
             bus = ChannelSpec(identity("bus", name), synth=synth_values(None))
-            bus.effects = self.inserts(effects, (), ("bus", name), clock)
+            bus.effects = self.inserts(effects, ("bus", name), clock)
             bus.left = bus.right = 0.0 if config is not None and config.mute else 10 ** (gain / 20)
             bus.latency = max((channels[row].total for row, _ in members[name]), default=0)
             self.align(bus, effects, rows, None, channels)
@@ -530,7 +541,7 @@ class Compiler:
                 channels[row].routes.append([names[name], bus.latency - channels[row].total, level])
             buses.append(bus)
         output = ChannelSpec(identity("output"), synth=synth_values(None), left=master, right=master)
-        output.effects = self.inserts(arrangement.master_effects if shared else (), (), ("output",), clock)
+        output.effects = self.inserts(arrangement.master_effects if shared else (), ("output",), clock)
         direct = [channel for row, (channel, track) in enumerate(zip(channels, arrangement.tracks))
                   if not (shared and track.group) and row not in separate]
         output.latency = max((channel.total for channel in [*direct, *buses]), default=0)
@@ -567,7 +578,7 @@ class Compiler:
         strips, gains = [], drum_gains(track.drum_channels)
         for group, settings in track.drum_channels.items():
             channel = ChannelSpec(drum_strip(track, row, group), events.get(group), synth=synth_values(track.instrument))
-            channel.effects = self.inserts(settings.effects, (), ("drum", track.uid or row, group), clock)
+            channel.effects = self.inserts(settings.effects, ("drum", track.uid or row, group), clock)
             channel.left, channel.right = gains[group]
             strips.append((group, settings.effects, channel))
         return strips
@@ -619,7 +630,6 @@ class Compiler:
                 at += spec.delay
                 spec.key_delay = min(2 * MAX_DELAY, max(0, at - channels[key].total))
             at += spec.latency
-        at += sum(spec.latency for spec in channel.effects if spec.kind == PLUGIN)
         channel.total = at
 
 

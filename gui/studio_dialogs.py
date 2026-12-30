@@ -9,11 +9,8 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
-from audio.engine_plugins import enlist, register, registered
-from audio.plugin_catalog import PluginCatalog, standard_folders
 from audio.session import PLAYERS, STYLES, session_tracks
 from gui.inspector import number
-from gui.plugin_manager import PluginManager, PluginPicker
 from models.arrangement import BUSES, GroupBus, MAX_AUTOMATION_BEAT
 from models.musical_time import MAX_EVENTS, MeterChange, TempoChange
 
@@ -305,109 +302,3 @@ class StackDialog(StudioDialog):
 
         self.view.change(apply)
         super().accept()
-
-
-class PluginsDialog(StudioDialog):
-    """Changes apply at once, so a plug-in is heard while its own window is open."""
-
-    def __init__(self, view):
-        super().__init__(view, f"Plug-ins   ·   {view.track().name}",
-                         "Add VST3 plug-ins that you trust. Double-click one to open its window.", 520)
-        self.track = view.track()
-        self.chain = QListWidget()
-        self.chain.itemDoubleClicked.connect(lambda _: self.editor())
-        self.body.addWidget(self.chain)
-        self.body.addLayout(row(("Add…", self.add), ("Open", self.editor), ("On / Off", self.toggle),
-                                ("Remove", self.remove), None, ("Manager…", self.manage)))
-        self.resize(520, 360)
-        self.refresh()
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        buttons.rejected.connect(self.accept)
-        self.body.addWidget(buttons)
-
-    def refresh(self, selected=0):
-        instrument = self.track.plugin_instrument
-        self.items = ([instrument] if instrument else []) + self.track.plugins
-        self.chain.clear()
-        files = registered(self.view.window.workstation.samples)
-        for spec in self.items:
-            role = "Instrument" if spec is instrument else "Effect"
-            path = files.get(spec.plugin_id)
-            missing = ("    (not installed)" if not path or not Path(path).exists()
-                       else "    (blocked)" if PluginCatalog.of(self.view.window.workstation.samples).blocked(path) else "")
-            self.chain.addItem(f"{spec.name}    ·    {role}{missing}" + ("" if spec.enabled else "    (off)"))
-        self.chain.setCurrentRow(min(selected, len(self.items) - 1))
-
-    def current(self):
-        index = self.chain.currentRow()
-        return self.items[index] if index >= 0 else None
-
-    def manage(self):
-        PluginManager(self.view).exec()
-        self.refresh(self.chain.currentRow())
-
-    def add(self):
-        """Choose from the scanned plug-ins, or a file."""
-        picker = PluginPicker(self, self.view, self.track.kind == "instrument")
-        picker.exec()
-        if picker.chosen == "file":
-            self.add_file()
-        elif picker.chosen is not None:
-            path, plugin = picker.chosen
-            self.insert(lambda: (enlist(self.view.window.workstation.samples, path, plugin), plugin["instrument"]))
-
-    def add_file(self):
-        folder = next((folder for folder in standard_folders() if folder.is_dir()), Path.home())
-        path, _ = QFileDialog.getOpenFileName(self, "Add a plug-in", str(folder), "Plug-ins (*.vst3 *.component)")
-        if not path:
-            return
-        path = Path(path)
-        # A bundle is a folder. The chosen file lies somewhere inside it.
-        path = next((folder for folder in path.parents if folder.suffix == ".vst3"), path)
-        self.insert(lambda: register(self.view.window.workstation.samples, path))
-
-    def insert(self, find):
-        try:
-            spec, instrument = find()
-            missing = self.current()
-            if missing is not None and missing.name == spec.name and self.view.plugin_missing(missing):
-                self.view.change(lambda: setattr(missing, "plugin_id", spec.plugin_id))
-            elif instrument:
-                if self.track.kind != "instrument":
-                    raise ValueError("Select an instrument track to use a software instrument.")
-                self.view.change(lambda: setattr(self.track, "plugin_instrument", spec))
-            else:
-                if len(self.track.plugins) >= 8:
-                    raise ValueError("Remove a plug-in before adding another one.")
-                self.view.change(lambda: self.track.plugins.append(spec))
-            self.refresh(0 if instrument else len(self.items))
-        except (ValueError, RuntimeError, OSError) as exc:
-            self.warn(exc)
-
-    def editor(self):
-        spec = self.current()
-        if spec is None:
-            return
-        try:
-            self.view.attach_sound()
-            loaded = self.view.running_plugin(self.track, spec)
-            if loaded is None:
-                raise ValueError(f"{spec.name} is off or still loading.")
-            loaded.show_editor()
-        except (ValueError, RuntimeError, OSError) as exc:
-            self.warn(exc)
-
-    def toggle(self):
-        if (spec := self.current()) is not None:
-            self.view.change(lambda: setattr(spec, "enabled", not spec.enabled))
-            self.refresh(self.chain.currentRow())
-
-    def remove(self):
-        spec = self.current()
-        if spec is None:
-            return
-        if spec is self.track.plugin_instrument:
-            self.view.change(lambda: setattr(self.track, "plugin_instrument", None))
-        else:
-            self.view.change(lambda: setattr(self.track, "plugins", [p for p in self.track.plugins if p is not spec]))
-        self.refresh()

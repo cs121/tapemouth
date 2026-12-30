@@ -17,6 +17,12 @@ PLUGIN_NAMES = {
     "stereo_width": "Stereo Spread", "pitch_shift": "Pitch Shifter", "impact_rack": "Impact Designer",
     "spectral_rack": "Spectral Space", "tape_rack": "Broken Tape", "material_resonator": "Material Resonator",
 }
+
+
+def effect_name(effect):
+    return PLUGIN_NAMES[effect.kind] if effect.plugin is None else effect.plugin.name
+
+
 CATEGORIES = (
     ("Delay", ("delay", "filtered_delay")), ("Distortion", ("bitcrusher", "distortion", "saturation")),
     ("Dynamics", ("compressor", "limiter", "noise_gate")), ("EQ", ("channel_eq", "eq")),
@@ -138,7 +144,7 @@ def plugin_menu(parent, choose, effect=None, *, remove=None, bypass=None, open_w
     if effect is not None:
         menu.addAction("No Plug-in", remove)
         menu.addSeparator()
-        menu.addAction(f"Open {PLUGIN_NAMES[effect.kind]}", open_window)
+        menu.addAction(f"Open {effect_name(effect)}", open_window)
         action = menu.addAction("Bypass", bypass)
         action.setCheckable(True)
         action.setChecked(not effect.enabled)

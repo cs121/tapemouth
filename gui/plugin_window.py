@@ -392,19 +392,10 @@ class PluginWindow(QFrame):
             self.side_chain.setMinimumWidth(110)
             self.side_chain.setToolTip("Track whose level drives this plug-in")
             sources = QMenu(self.side_chain)
-            sources.aboutToShow.connect(lambda: self.fill_side_chain(sources))
+            sources.aboutToShow.connect(lambda: self.view.fill_side_chain(sources, self.target, self.index))
             self.side_chain.setMenu(sources)
             row.addWidget(self.side_chain)
         return clear(header)
-
-    def fill_side_chain(self, menu):
-        menu.clear()
-        for row, track in [(None, None), *self.view.side_chain_tracks(self.target)]:
-            action = menu.addAction("None" if track is None else f"{row + 1}  {track.name}",
-                                    lambda row=row: self.view.set_side_chain(self.target, self.index, row))
-            action.setCheckable(True)
-            action.setChecked(self.effect().sidechain == (track.uid if track is not None else "")
-                              and (track is None or bool(track.uid)))
 
     def effect(self):
         effects = self.view.effects_of(self.target)

@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QLineEdit
 
 from app.theme import COLORS as C, palette_color
 from audio.samples.sample_loader import AUDIO_SUFFIXES, OVERVIEW_BLOCKS
-from gui.automation_writing import ControlScale, automation_mode, control_label, curve_of, static_value
+from gui.automation_writing import ControlScale, automation_mode, control_label, curve_of, device, device_kind, static_value
 from gui.controls import fader_db, paint_knob
 from gui.global_lanes import GLOBAL_LANES, MARKER_LANE, RULER_HEIGHT, GlobalLanes
 from gui.icons import pixmap
@@ -767,20 +767,21 @@ class ArrangementTimeline(GlobalLanes, StackRows, TakeLanes, QAbstractScrollArea
         """The automation parameter shown on a track."""
         if row in self.lane_controls:
             slot, name, kind = self.lane_controls[row]
-            effects = self.arrangement.tracks[row].effects if self.valid_row(row) else ()
-            if slot < len(effects) and effects[slot].kind == kind:
-                return slot, name
+            if self.valid_row(row) and slot < len(self.arrangement.tracks[row].effects):
+                effect = device(self.arrangement.tracks[row], slot)
+                if effect is not None and device_kind(effect) == kind:
+                    return slot, name
             del self.lane_controls[row]
         return self.automation_param
 
     def control_scale(self, row, parameter):
-        return ControlScale(self.arrangement.tracks[row].effects[parameter[0]], parameter[1])
+        return ControlScale(device(self.arrangement.tracks[row], parameter[0]), parameter[1])
 
     def parameter_label(self, row):
         parameter = self.parameter(row)
         if parameter in ("volume", "pan"):
             return parameter.title()
-        return control_label(self.arrangement.tracks[row].effects[parameter[0]], parameter[1])
+        return control_label(device(self.arrangement.tracks[row], parameter[0]), parameter[1])
 
     def point_y(self, row, value):
         parameter = self.parameter(row)

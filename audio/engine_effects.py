@@ -9,7 +9,7 @@ from scipy.signal import resample_poly
 
 from audio.effect_racks import rack_chain
 from audio.resonator import mode_response
-from models.processing import EFFECT_FIELDS, ParameterPoint
+from models.processing import EFFECT_FIELDS, Effect, ParameterPoint
 
 (GAIN, FILTER, CHANNEL_EQ, COMPRESSOR, GATE, LIMITER, TREMOLO, DELAY, DRIVE, CRUSH, CHORUS, PHASER, WIDTH, SHIMMER,
  CONVOLUTION, PITCH, RACK, PLUGIN) = range(18)
@@ -55,6 +55,7 @@ class EffectSpec:
     key: int = -1
     delay: int = 0
     key_delay: int = 0
+    steers: list = field(default_factory=list)  # (control of the plug-in, frames, values)
 
     def write(self, message):
         message.key(self.node).whole(self.kind, self.option).key(self.plugin)
@@ -69,6 +70,8 @@ class EffectSpec:
         message.whole(len(self.children))
         for child in self.children:
             child.write(message)
+        if self.kind == PLUGIN:
+            write_steers(message, self.steers)
 
     def used_responses(self):
         yield from (response for _, response in self.responses)
@@ -81,6 +84,12 @@ def write_param(message, param):
     message.real(value).curve(frames, values)
 
 
+def write_steers(message, steers):
+    message.whole(len(steers))
+    for control, frames, values in steers:
+        message.whole(control).curve(frames, values)
+
+
 class Curves:
     """Reads the automation of an effect as curves over frames. Ramps stay straight in beats across tempo changes."""
 
@@ -90,6 +99,7 @@ class Curves:
         if automated:
             self.points = {name: [(p.beat, p.value) for p in points]
                            for name, points in effect.parameter_automation.items() if points}
+        if automated and isinstance(effect, Effect):
             for name, points in effect.macro_automation.items():
                 if points:
                     self.points.setdefault(name, [(p.beat, p.mix) for p in points])
@@ -108,6 +118,11 @@ class Curves:
             return value, (), ()
         marks, values = self.beats(name)
         return value, [self.clock.seconds(beat) * self.rate for beat in marks], [change(value) for value in values]
+
+
+    def steers(self, controls):
+        """The curves of a plug-in. `controls` numbers its controls by their ids; an unknown one is left out."""
+        return [(controls[name], *self.param(name)[1:]) for name in self.points if name in controls]
 
 
 def fixed(value):

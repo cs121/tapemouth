@@ -148,7 +148,7 @@ class ListEditor(QWidget):
         self.listing.clear()
         for item in self.items:
             if isinstance(item, Effect):
-                label = RACK_NAMES.get(item.kind, item.kind.replace("_", " ").title())
+                label = item.plugin.name if item.plugin else RACK_NAMES.get(item.kind, item.kind.replace("_", " ").title())
             elif isinstance(item, Partial):
                 label = f"Harmonic {item.harmonic}  ·  {item.amplitude:.2f}"
             elif isinstance(item, CurvePoint):
@@ -185,11 +185,14 @@ class ListEditor(QWidget):
             self.preview_changed.emit([*self.items[:row], candidate, *self.items[row + 1:]])
 
         if isinstance(item, Effect):
+            if item.plugin is not None:
+                QMessageBox.information(self, item.plugin.name, "Click its slot in the mixer to open this plug-in.")
+                return None
             if item.kind in RACK_NAMES or item.kind == "material_resonator":
                 return edit_rack(self, item, on_change=preview)
             return edit_model(self, item, f"{action} Effect",
                               excluded=("tone", "motion", "automation", "macro_automation", "sidechain",
-                                        "parameter_automation"), on_change=preview)
+                                        "parameter_automation", "plugin"), on_change=preview)
         return edit_model(self, item, f"{action} {self.item_type.__name__}")
 
     def publish(self):

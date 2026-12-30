@@ -152,11 +152,11 @@ class PluginManager(QDialog):
 
 
 class PluginPicker(QDialog):
-    """`chosen` is (path, plug-in), "file" or None."""
+    """Finds one of many plug-ins by its name. `chosen` is (path, plug-in) or None."""
 
-    def __init__(self, parent, view, instruments):
+    def __init__(self, parent, view, instrument):
         super().__init__(parent)
-        self.view, self.instruments, self.chosen = view, instruments, None
+        self.view, self.instrument, self.chosen = view, instrument, None
         self.setWindowTitle("Add Plug-in")
         self.resize(420, 420)
         self.setStyleSheet("QLabel { background: transparent; }")
@@ -170,33 +170,21 @@ class PluginPicker(QDialog):
         self.hint = QLabel()
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
-        layout.addLayout(button_row(("File…", self.choose_file), ("Manager…", self.manage), None, ("Add", self.choose),
-                                    ("Cancel", self.reject)))
+        layout.addLayout(button_row(None, ("Add", self.choose), ("Cancel", self.reject)))
         self.refresh()
 
     def refresh(self):
         catalog, needle = PluginCatalog.of(self.view.window.workstation.samples), self.search.text().strip().casefold()
         self.entries.clear()
-        for instrument in (True, False) if self.instruments else (False,):
-            for path, plugin in catalog.usable(instrument):
-                if needle in f"{plugin['name']} {plugin['maker']}".casefold():
-                    kind = "Instrument" if instrument else "Effect"
-                    item = QListWidgetItem(f"{plugin['name']}    ·    {plugin['maker']}    ·    {kind}", self.entries)
-                    item.setData(Qt.ItemDataRole.UserRole, (path, plugin))
+        for path, plugin in catalog.usable(self.instrument):
+            if needle in f"{plugin['name']} {plugin['maker']}".casefold():
+                item = QListWidgetItem(f"{plugin['name']}    ·    {plugin['maker']}", self.entries)
+                item.setData(Qt.ItemDataRole.UserRole, (path, plugin))
         self.entries.setCurrentRow(0)
-        self.hint.setText("" if self.entries.count() else "Nothing found." if needle else
-                          "No plug-ins yet. The Manager finds the ones on this computer.")
-
-    def manage(self):
-        PluginManager(self.view).exec()
-        self.refresh()
+        self.hint.setText("" if self.entries.count() else "Nothing found.")
 
     def choose(self):
         if (item := self.entries.currentItem()) is not None:
             path, plugin = item.data(Qt.ItemDataRole.UserRole)
             self.chosen = path, plugin
             self.accept()
-
-    def choose_file(self):
-        self.chosen = "file"
-        self.accept()

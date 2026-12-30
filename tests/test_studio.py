@@ -25,9 +25,10 @@ from gui.region_editing import cut
 from gui.region_studio import PitchDialog, ScoreDialog, analyse, prepare_score
 from gui.spatial_mixer import SpatialDialog
 from gui.stack_rows import STACK_ROW
-from gui.studio_dialogs import PlayersDialog, PluginsDialog, StackDialog, TimingDialog
+from gui.studio_dialogs import PlayersDialog, StackDialog, TimingDialog
 from models.arrangement import Arrangement, AudioClip, AudioTrack, ExternalPlugin, MidiClip, SpatialPosition, VolumePoint
 from models.musical_time import MeterChange, TempoChange
+from models.processing import Effect
 from models.preset import ExportSettings
 from services.generation import Workstation
 from test_tracks_workspace import RATE, constant, desk, instrument_track, note
@@ -138,10 +139,10 @@ def test_missing_plugin_is_reported(tmp_path):
     with pytest.raises(ValueError, match="no plug-in"):
         register(samples, tmp_path / "Example.vst3")
     track = instrument_track(clips=[MidiClip(name="A", beats=4, notes=[note(60, 0)])],
-                             plugins=[ExternalPlugin(plugin_id="a" * 32, name="Missing")])
+                             effects=[Effect(kind="external", plugin=ExternalPlugin(plugin_id="a" * 32, name="Missing"))])
     with pytest.raises(ValueError, match="Missing is not installed"):
         render_mix(Arrangement(tracks=[track]), samples, ExportSettings())
-    track.plugins[0].enabled = False
+    track.effects[0].enabled = False
     assert render_mix(Arrangement(tracks=[track]), samples, ExportSettings()).any()
     with pytest.raises(ValueError, match="Import audio"):
         render_mix(Arrangement(), samples, ExportSettings())
@@ -179,8 +180,7 @@ def test_studio_dialogs_stacks_and_launch(desk, monkeypatch):
     assert len(view.model.tracks) == 3 and view.clip().is_midi
     menu = QMenu()
     view.fill_studio(menu)
-    assert sum(not a.isSeparator() for a in menu.actions()) == 9
-    PluginsDialog(view).accept()
+    assert sum(not a.isSeparator() for a in menu.actions()) == 8
     stack = StackDialog(view)
     stack.tracks.item(1).setCheckState(Qt.CheckState.Checked)
     stack.collapsed.setChecked(True)

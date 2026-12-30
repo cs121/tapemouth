@@ -22,12 +22,13 @@ struct Silence {  // decaying filters must not slow the processor down with deno
 #endif
 };
 
-struct NoteSink {  // a plug-in instrument
+struct NoteSink {  // a hosted plug-in
     virtual ~NoteSink() = default;
     virtual void note(int offset, int pitch, double velocity) = 0;  // velocity 0 ends the note
     virtual void wheel(int offset, double bend, double depth) = 0;
     virtual void silence() = 0;
     virtual void clock(double /*bpm*/, double /*beat*/, const Meter&, double /*seconds*/, bool /*rolling*/) {}  // before each run
+    virtual void turn(int /*control*/, double /*value*/) {}
 };
 
 struct LiveSample {
@@ -603,6 +604,17 @@ private:
         }
     }
 
+    // Tells a plug-in where on the timeline its next block lies and moves its automated controls there.
+    void prepare(NoteSink& sink, const std::vector<Steer>& steers, double frame, bool rolling) const {
+        const double seconds = frame / rate, beat = beat_at(*current, seconds);
+        const auto tempo = std::upper_bound(current->tempos.begin() + 1, current->tempos.end(), seconds,
+                                            [](double value, const Tempo& entry) { return value < entry.seconds; }) - 1;
+        const auto meter = std::upper_bound(current->meters.begin() + 1, current->meters.end(), beat,
+                                            [](double value, const Meter& entry) { return value < entry.beat; }) - 1;
+        sink.clock(tempo->bpm, beat, *meter, seconds, rolling);
+        for (const Steer& s : steers) sink.turn(s.control, curve_at(s.curve, frame));
+    }
+
     bool plugin_notes(const Channel& t, int64_t position, int n, bool rolling, float* out) {
         Strip& s = *t.strip;
         auto* sink = dynamic_cast<NoteSink*>(t.plugin);
@@ -620,12 +632,7 @@ private:
                 if (at >= static_cast<double>(c.origin) && at <= end + kQuantum)
                     sink->wheel(0, (c.bend.empty() ? 0 : curve_at(c.bend, at)) / kBendRange, c.depth.empty() ? 0 : curve_at(c.depth, at));
             }
-        const double seconds = static_cast<double>(position) / rate, beat = beat_at(*current, seconds);
-        const auto tempo = std::upper_bound(current->tempos.begin() + 1, current->tempos.end(), seconds,
-                                            [](double value, const Tempo& entry) { return value < entry.seconds; }) - 1;
-        const auto meter = std::upper_bound(current->meters.begin() + 1, current->meters.end(), beat,
-                                            [](double value, const Meter& entry) { return value < entry.beat; }) - 1;
-        sink->clock(tempo->bpm, beat, *meter, seconds, rolling);
+        prepare(*sink, t.steers, static_cast<double>(position), rolling);
         float sound[2 * kQuantum]{};
         t.plugin->run(sound, n, nullptr);
         for (int i = 0; i < 2 * n; ++i) out[i] += static_cast<float>(sound[i] * t.synth.gain);
@@ -750,6 +757,9 @@ private:
                 const float* key = nullptr;
                 float keys[2 * kQuantum];
                 if (e.key >= 0) g.tracks[e.key].strip->key.copy(keys, n, e.key_delay), key = keys;
+                if (e.kind == kPlugin)
+                    if (auto* sink = dynamic_cast<NoteSink*>(e.node))
+                        prepare(*sink, e.steers, frame - e.delay, cursor.playing && cursor.preroll <= 0);
                 run_effect(e, data, n, frame, jumped, key);
                 frame -= e.latency + e.delay;
             }

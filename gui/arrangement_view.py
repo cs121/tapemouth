@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 
 from app.theme import COLORS
 from audio.engine_playback import EnginePlayback, ProjectSound
-from audio.engine_plugins import culprit, registered
+from audio.engine_plugins import culprit
 from audio.engine_process import device_loss, last_crash
 from audio.plugin_catalog import PluginCatalog
 from audio.engine_session import render_arrangement
@@ -24,7 +24,7 @@ from audio.patches import PATCHES
 from audio.samples.waveform_edit import apply_sample_edits
 from gui.arrangement_mixer import ArrangementMixer, channel_level
 from gui.arrangement_timeline import TOOLS, ArrangementTimeline, clip_peaks
-from gui.automation_writing import AutomationWriting
+from gui.automation_writing import INSTRUMENT, AutomationWriting
 from gui.bounce_dialog import FILE_FILTER, BounceDialog, write_audio
 from gui.browser_panel import BrowserPanel
 from gui.channel_editing import ChannelEditing, fill_color_menu
@@ -41,6 +41,7 @@ from gui.meters import MeterWindow, TunerWindow
 from gui.midi_recording import MidiRecording
 from gui.new_tracks import NewTracksDialog
 from gui.piano_roll import PianoRoll
+from gui.plugin_hosting import PluginHosting
 from gui.plugins import SettingsStore
 from gui.recording_panel import RecordingPanel
 from gui.region_editing import RegionEditing
@@ -48,7 +49,7 @@ from gui.screensets import Screensets
 from gui.smart_controls import SmartControls
 from gui.step_sequencer import StepSequencer
 from gui.takes import TakeEditing
-from gui.studio import Studio, PluginsDialog
+from gui.studio import Studio
 from models.arrangement import (
     MAX_CLIPS, MAX_MARKERS, MAX_NOTES, MAX_START_BEAT, MAX_TRACKS, Arrangement, AudioClip, AudioTrack, Marker, MidiClip,
 )
@@ -71,7 +72,7 @@ def range_frames(model, settings, bounds, frame_count):
     return first, last
 
 
-class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditing, ChannelEditing, AutomationWriting,
+class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditing, ChannelEditing, PluginHosting, AutomationWriting,
                       GeneratorClips, MidiRecording, QWidget):
     plugin_offset = QPoint(28, 28)
     stepped = Signal(object, int, int)  # a played key for step input, possibly from the MIDI thread
@@ -92,6 +93,7 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
         self.mix_gesture = None
         self.taps = []
         self.init_automation()
+        self.init_hosting()
         self.group_clutch = False
         self.selection = (-1, -1)
         self.selected_clips = set()
@@ -405,7 +407,6 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
             track = self.model.tracks[row]
             menu.addSeparator()
             self.add_commands(menu, ("duplicate_track", "delete_track", "hide_track", "flatten_track", None, "select_on_track"))
-            menu.addAction("VST3 / AU Plug-ins…", lambda: self.open_studio(PluginsDialog))
             menu.addAction("Edit Effect Chain…", lambda: self.edit_effects(row))
             menu.addAction("Export Track as Audio File…", self.export_track).setEnabled(bool(track.clips))
             if track.kind == "instrument":
@@ -462,6 +463,7 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
             self.timeline.loop = self.timeline.punch = False
             self.timeline.punch_bounds = None
             self.timeline.lane_controls.clear()
+            self.anchor_plugins()
             self.timeline.horizontalScrollBar().setValue(0)
             self.timeline.verticalScrollBar().setValue(0)
         self.timeline.peaks = {}
@@ -520,7 +522,13 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
         if not live or rerender:
             self.update_playing_effects()
         self.refresh()
-        self.window.checkpoint()
+        try:
+            for track in self.model.tracks:
+                track.check_rules()
+            self.window.checkpoint()
+        except ValueError as exc:  # such a project could be saved but never be opened again
+            self.window.restore(self.window.history[-1])
+            self.window.fail(f"The change was taken back: {exc}")
 
     def set_project_field(self, key, value):
         if key == "bpm" and (active := [p for p in self.model.tempos if p.beat <= self.current_beat()]):
@@ -1117,24 +1125,6 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
         self.live_render.request(lambda cancelled: self.project_sound.sync(model, settings, cancelled), lambda _: None,
                                  urgent=True)
 
-    def plugin_missing(self, spec):
-        path = registered(self.window.workstation.samples).get(spec.plugin_id)
-        return not path or not Path(path).exists()
-
-    def running_plugin(self, track, spec):
-        """The instance of a plug-in that sounds, or None while the engine does not play it."""
-        owner = "track", track.uid or self.model.tracks.index(track)
-        place = "instrument" if spec is track.plugin_instrument else next(
-            number for number, plugin in enumerate(track.plugins) if plugin is spec)
-        return self.project_sound.plugin(spec, (owner, place))
-
-    def collect_plugins(self):
-        """Take over what was changed in the windows of plug-ins, before the project is saved or exported."""
-        for track in self.model.tracks:
-            for spec in (*track.plugins, *([track.plugin_instrument] if track.plugin_instrument else ())):
-                if (loaded := self.running_plugin(track, spec)) is not None:
-                    spec.state = loaded.read_state()
-
     def attach_sound(self):
         """Open the output for live notes and monitoring while the project is stopped."""
         _, settings = self.window.current()
@@ -1148,6 +1138,7 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
             self.device_lost(loss)
         if (crash := last_crash()) is not None:
             self.engine_crashed(crash)
+        self.follow_plugins()
         self.recording_panel.tick()
         self.waveform_editor.tick()
         playback = self.playback
@@ -1183,18 +1174,26 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
                 "The audio engine has stopped, perhaps because of a plug-in. Play starts it again.")
             return
         key, path = found
-        specs = [spec for track in self.model.tracks for spec in (*track.plugins, track.plugin_instrument)
-                 if spec is not None and spec.plugin_id == key]
-        name = specs[0].name if specs else Path(path).stem
+        specs = [(target, slot, spec) for target, slot, spec, _ in self.hosted() if spec.plugin_id == key]
+        name = specs[0][2].name if specs else Path(path).stem
         buttons = QMessageBox.StandardButton
         answer = QMessageBox.question(self, "Plug-in Crash", (
             f"{name} has crashed and stopped the sound.\n\nBlock it and go on without it? "
             "Settings → Plug-in Manager allows it again."), buttons.Yes | buttons.No, buttons.Yes)
         if answer == buttons.Yes:
             PluginCatalog.of(self.window.workstation.samples).block(path, problem="Crashed while playing")
-            if active := [spec for spec in specs if spec.enabled]:
-                self.change(lambda: [setattr(spec, "enabled", False) for spec in active])
+            if specs:
+                self.change(lambda: self.turn_off(specs))
         self.window.statusBar().showMessage("Press Play to go on.")
+
+    def turn_off(self, places):
+        for target, slot, spec in places:
+            if slot == INSTRUMENT:
+                spec.enabled = False
+            else:
+                effects = list(self.effects_of(target))
+                effects[slot] = effects[slot].model_copy(update={"enabled": False})
+                self.store_effects(target, effects)
 
     def device_lost(self, reason):
         """Stop, but keep what was recorded. The next Play or Record opens the device again."""

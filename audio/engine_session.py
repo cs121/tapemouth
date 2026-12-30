@@ -178,7 +178,7 @@ def render_mix(arrangement, samples, settings, track_index=None, *, process=None
     if not arrangement.duration:
         raise ValueError("Import audio into the arrangement first.")
     session = EngineSession(samples, settings.sample_rate, process)
-    rack = PluginRack(samples, session.process)
+    rack = PluginRack(samples, session.process, offline=True)
     try:
         mix = Compiler(samples, settings.sample_rate, rack).compile(arrangement, settings, track_index, drafts, cancelled,
                                                                      separate=separate)

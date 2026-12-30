@@ -11,16 +11,15 @@ from audio.arrangement import render_order, side_chain_sources
 from audio.engine_session import render_arrangement
 from audio.patches import PATCHES
 from audio.renderer import wav_bytes
-from gui.automation_writing import control_label, curve_of, store_curve
-from gui.channel_strip import MAX_EFFECTS
+from gui.automation_writing import INSTRUMENT, control_label, curve_of, device, device_kind, hosted_control, store_curve
 from gui.drum_designer import edit_drum_kit, import_sfz
 from gui.icons import icon
 from gui.plugin_window import PluginWindow
-from gui.plugins import PLUGIN_NAMES, channel_settings, new_effect
+from gui.plugins import channel_settings, effect_name, new_effect
 from gui.region_editing import isolated
 from gui.track_icons import TRACK_ICONS
 from models.arrangement import (
-    BUSES, MAX_ALTERNATIVES, MAX_AUTOMATION_POINTS, MAX_TRACKS, MAX_VCAS, AudioTrack, GroupBus, MidiClip, TrackAlternative,
+    BUSES, MAX_ALTERNATIVES, MAX_AUTOMATION_POINTS, MAX_INSERTS, MAX_TRACKS, MAX_VCAS, AudioTrack, GroupBus, MidiClip, TrackAlternative,
     DrumChannel, VcaFader, overlaid,
 )
 from models.instrument import Instrument
@@ -72,6 +71,7 @@ class ChannelEditing:
 
         def add():
             self.model.tracks[row:row] = tracks
+            self.anchor_plugins()
             self.select(row, -1)
             self.reveal_selection()
 
@@ -79,6 +79,7 @@ class ChannelEditing:
 
     def duplicate_track(self, with_regions=False):
         if self.track() is not None:
+            self.collect_plugins(("track", self.selection[0]))
             copy = self.track().model_copy(deep=True, update={"uid": ""})
             if not with_regions:
                 copy.clips = []
@@ -89,6 +90,8 @@ class ChannelEditing:
         row = self.selection[0]
         if self.track() is None:
             return
+
+        self.collect_plugins(("track", row))
 
         def remove():
             self.close_plugins(("track", row))
@@ -536,7 +539,13 @@ class ChannelEditing:
 
     def set_effects(self, target, effects):
         self.close_plugins(target)
-        self.change(lambda: self.store_effects(target, [effect.model_copy(deep=True) for effect in effects]))
+        self.collect_plugins(target)
+
+        def store():
+            self.store_effects(target, [effect.model_copy(deep=True) for effect in effects])
+            self.anchor_plugins()
+
+        self.change(store)
 
     def set_effect(self, target, index, effect, token):
         effects = list(self.effects_of(target))
@@ -559,11 +568,11 @@ class ChannelEditing:
         effect = new_effect(kind, sample_id)
         if index < len(effects):
             effects[index] = effect
-        elif len(effects) < MAX_EFFECTS:
+        elif len(effects) < MAX_INSERTS:
             index = len(effects)
             effects.append(effect)
         else:
-            self.window.fail(f"A channel can hold up to {MAX_EFFECTS} plug-ins.")
+            self.window.fail(f"A channel can hold up to {MAX_INSERTS} plug-ins.")
             return
         self.set_effects(target, effects)
         if show:
@@ -577,7 +586,7 @@ class ChannelEditing:
                 if row != own and (own is None or own not in render_order([row], sources))]
 
     def set_side_chain(self, target, index, row):
-        """Drive a compressor or gate with the audio of another track; None listens to the channel itself."""
+        """Drive a plug-in with the audio of another track; None listens to the channel itself."""
         effects = list(self.effects_of(target))
 
         def apply():
@@ -590,31 +599,42 @@ class ChannelEditing:
 
         self.change(apply)
 
+    def fill_side_chain(self, menu, target, index):
+        menu.clear()
+        used = self.effects_of(target)[index].sidechain
+        for row, track in [(None, None), *self.side_chain_tracks(target)]:
+            action = menu.addAction("None" if track is None else f"{row + 1}  {track.name}",
+                                    partial(self.set_side_chain, target, index, row))
+            action.setCheckable(True)
+            action.setChecked(used == (track.uid if track is not None else "") and (track is None or bool(track.uid)))
+
     def remove_effect(self, target, index):
         effects = list(self.effects_of(target))
-        effects.pop(index)
+        self.collect_plugin(effects.pop(index).plugin)
         self.set_effects(target, effects)
 
     def bypass_effect(self, target, index):
         effects = self.effects_of(target)
         if index < len(effects):
             effect = effects[index]
+            self.collect_plugin(effect.plugin)
             self.set_effect(target, index, effect.model_copy(update={"enabled": not effect.enabled}), None)
 
     def move_effect(self, source, index, target, position, copy):
         """Drag an insert to another slot; Alt copies."""
+        self.collect_plugins(source, target)
         origin = list(self.effects_of(source))
         effect = origin[index]
         if source == target:
             if not copy:
                 origin.pop(index)
-            if len(origin) < MAX_EFFECTS:
+            if len(origin) < MAX_INSERTS:
                 origin.insert(min(position, len(origin)), effect.model_copy(deep=True))
                 self.set_effects(target, origin)
             return
         chain = list(self.effects_of(target))
-        if len(chain) >= MAX_EFFECTS:
-            self.window.fail(f"A channel can hold up to {MAX_EFFECTS} plug-ins.")
+        if len(chain) >= MAX_INSERTS:
+            self.window.fail(f"A channel can hold up to {MAX_INSERTS} plug-ins.")
             return
         chain.insert(min(position, len(chain)), effect.model_copy(deep=True))
         self.close_plugins(source)
@@ -625,6 +645,7 @@ class ChannelEditing:
                 origin.pop(index)
                 self.store_effects(source, origin)
             self.store_effects(target, chain)
+            self.anchor_plugins()
 
         self.change(move)
 
@@ -637,6 +658,9 @@ class ChannelEditing:
             self.open_plugin(target, index)
 
     def open_plugin(self, target, index):
+        if (plugin := self.effects_of(target)[index].plugin) is not None:
+            self.open_hosted(plugin)
+            return
         window = next((window for window in self.plugin_windows if (window.target, window.index) == (target, index)),
                       None)
         if window is None:
@@ -692,7 +716,7 @@ class ChannelEditing:
             for name in names:
                 section.addAction(name, partial(self.load_setting, target, name))
         menu.addSeparator()
-        menu.addAction("Copy Channel Strip Setting", lambda: setattr(self, "copied_effects", self.effects_of(target)))
+        menu.addAction("Copy Channel Strip Setting", lambda: self.copy_setting(target))
         paste = menu.addAction("Paste Channel Strip Setting", lambda: self.set_effects(target, self.copied_effects))
         paste.setEnabled(bool(self.copied_effects))
         menu.addAction("Save Channel Strip Setting As…", lambda: self.save_setting(target))
@@ -701,6 +725,10 @@ class ChannelEditing:
             menu.addSeparator()
             menu.addAction("Edit Effect Chain…", lambda: self.edit_effects(target[1]))
         menu.exec(position)
+
+    def copy_setting(self, target):
+        self.collect_plugins()
+        self.copied_effects = [effect.model_copy(deep=True) for effect in self.effects_of(target)]
 
     def load_setting(self, target, name):
         try:
@@ -711,6 +739,7 @@ class ChannelEditing:
     def save_setting(self, target):
         name, ok = QInputDialog.getText(self, "Save Channel Strip Setting", "Name", text=self.target_name(target))
         if ok and name.strip():
+            self.collect_plugins()
             try:
                 self.settings_store.save("channel-settings", name, self.effects_of(target))
             except OSError as exc:
@@ -722,20 +751,7 @@ class ChannelEditing:
         self.show_panel("smart")
 
     def edit_instrument_plugin(self, row):
-        track = self.model.tracks[row]
-        spec = track.plugin_instrument
-        try:
-            self.attach_sound()
-            loaded = self.running_plugin(track, spec)
-            if loaded is None:
-                # When the device is already attached, the insertion may still be queued.
-                self.project_sound.sync(self.sounding_model(), self.project_sound.settings)
-                loaded = self.running_plugin(track, spec)
-            if loaded is None:
-                raise ValueError(f"{spec.name} is off or still loading.")
-            loaded.show_editor()
-        except (ValueError, RuntimeError, OSError) as exc:
-            self.window.fail(str(exc))
+        self.open_hosted(self.model.tracks[row].plugin_instrument)
 
     def instrument_menu(self, row, position):
         menu = QMenu(self)
@@ -748,7 +764,16 @@ class ChannelEditing:
         menu.addAction("Import SFZ…", lambda: import_sfz(self, row))
         if self.model.tracks[row].instrument.kind == "drums":
             menu.addAction("Edit Drum Kit…", lambda: edit_drum_kit(self, row))
-        menu.addAction("VST3 / AU Plug-ins…", lambda: self.external_plugins(row))
+        self.fill_hosted_menu(menu.addMenu("VST3 / AU"), True, partial(self.insert_instrument, row))
+        if (plugin := self.model.tracks[row].plugin_instrument) is not None:
+            menu.addSeparator()
+            menu.addAction(f"Open {plugin.name}", lambda: self.edit_instrument_plugin(row))
+            self.fill_hosted_settings(menu.addMenu("Settings"), plugin)
+            action = menu.addAction("Bypass", lambda: self.change(lambda: setattr(plugin, "enabled", not plugin.enabled)))
+            action.setCheckable(True)
+            action.setChecked(not plugin.enabled)
+            menu.addAction(f"Remove {plugin.name}", lambda: self.change(
+                lambda: setattr(self.model.tracks[row], "plugin_instrument", None)))
         menu.exec(position)
 
     def set_midi_fx(self, row, effects):
@@ -847,7 +872,7 @@ class ChannelEditing:
             self.timeline.peaks[clip.source_key] = peaks
             self.close_plugins(("track", row))
             flat = track.model_copy(update={"kind": "audio", "instrument": None, "midi_fx": [], "effects": [],
-                                            "clips": [clip], "plugin_instrument": None, "plugins": [],
+                                            "clips": [clip], "plugin_instrument": None,
                                             "cells": {} if track.kind == "instrument" else track.cells,
                                             "alternatives": [], "alternative": 0})
 
@@ -902,16 +927,43 @@ class ChannelEditing:
         add(menu, "Pan", "pan")
         if track is None:
             return
-        if track.effects:
+        if self.last_touched is not None and self.last_touched[0] is track:
+            slot, name = self.last_touched[1]
+            label = next((label for key, label in self.hosted_controls(track, slot) if key == name), name)
+            menu.addAction(f"Last Touched: {label}", partial(self.show_hosted_control, track, slot, name))
+        if track.effects or track.played_plugin is not None:
             menu.addSeparator()
+        if track.played_plugin is not None:
+            self.fill_control_menu(menu.addMenu(track.plugin_instrument.name), add, track, INSTRUMENT)
         for slot, effect in enumerate(track.effects):
-            section = menu.addMenu(f"{slot + 1}  {PLUGIN_NAMES[effect.kind]}")
+            section = menu.addMenu(f"{slot + 1}  {effect_name(effect)}")
+            if effect.plugin is not None:
+                add(section, control_label(effect, "mix"), (slot, "mix"))
+                self.fill_control_menu(section, add, track, slot)
+                continue
             for name in effect.parameters:
                 if "." not in name or effect.bands[int(name.split(".")[0][4:])].enabled:
                     add(section, control_label(effect, name), (slot, name))
         menu.addSeparator()
         menu.addAction("Delete Automation of This Parameter", lambda: self.set_curve(
             track, current, [])).setEnabled(bool(curve_of(track, current)))
+
+    def fill_control_menu(self, menu, add, track, slot):
+        """The controls of a plug-in, those with a curve first and long lists in parts."""
+        effect, controls = device(track, slot), self.hosted_controls(track, slot)
+        written = [name for name in effect.parameter_automation if hosted_control(effect, name) is not None]
+        for name in written:
+            add(menu, control_label(effect, name), (slot, name))
+        if written:
+            menu.addSeparator()
+        controls = [(name, label) for name, label in controls if name not in written]
+        if not controls and not written:
+            menu.addAction("Press Play once to load its controls").setEnabled(False)
+        for first in range(0, len(controls), 30):
+            part = controls[first:first + 30]
+            section = menu if len(controls) <= 30 else menu.addMenu(f"{part[0][1][:24]} – {part[-1][1][:24]}")
+            for name, label in part:
+                section.addAction(label or "Control", partial(self.show_hosted_control, track, slot, name))
 
     def show_parameter(self, parameter):
         """Volume and pan show on every track, a plug-in control only on the selected one."""
@@ -921,7 +973,7 @@ class ChannelEditing:
             self.timeline.lane_controls.pop(row, None)
         else:
             slot, name = parameter
-            self.timeline.lane_controls[row] = slot, name, self.model.tracks[row].effects[slot].kind
+            self.timeline.lane_controls[row] = slot, name, device_kind(device(self.model.tracks[row], slot))
         self.timeline.redraw()
 
     # ------------------------------------------------------------- MIDI edit

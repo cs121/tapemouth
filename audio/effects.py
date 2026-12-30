@@ -240,6 +240,8 @@ def apply_effects(data, effects, rate, rng, cancelled=None, samples=None, loop=F
     output = data[:, None] if mono else data
     for effect in effects:
         check_cancelled(cancelled)
+        if effect.plugin is not None:
+            raise ValueError(f"{effect.plugin.name} works on tracks and buses, not inside a region or sound.")
         mix = effect.mix
         automated = beat_range is not None and (effect.automation or any(effect.macro_automation.values()))
         if automated:

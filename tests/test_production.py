@@ -21,7 +21,6 @@ from audio.engine_session import EngineSession, render_mix
 from audio.recording import BUFFER_SECONDS, DiskTake
 from gui.audio_settings import AudioDialog
 from gui.input_routing import InputRouting
-from gui.studio_dialogs import PluginsDialog
 from models.arrangement import Arrangement, AudioTrack, ExternalPlugin, MidiClip, Take, TrackAlternative
 from models.layer import SampleLayer
 from models.project import Project
@@ -148,7 +147,7 @@ def test_portable_project_carries_nested_media(desk, tmp_path):
         arrangement=Arrangement(tracks=[AudioTrack(
             name="Drums", clips=[clips[0]], cells={2: clips[3]},
             alternatives=[TrackAlternative(name="A"), TrackAlternative(name="B", clips=[clips[6]])],
-            plugins=[ExternalPlugin(name="Third party", plugin_id="c" * 32, enabled=False)],
+            effects=[Effect(kind="external", plugin=ExternalPlugin(name="Third party", plugin_id="c" * 32), enabled=False)],
         )], master_effects=[Effect(kind="convolution", ir_sample_id=ids[7], enabled=False)]))
     destination = tmp_path / "session.afpack"
     assert write_pack(destination, project, library) == len(ids)
@@ -194,7 +193,7 @@ def test_invalid_pack_cannot_install_partial_media(desk, tmp_path):
 def test_file_menu_pack_opens_copy_and_relinks(desk, tmp_path, monkeypatch):
     window = desk.window
     spec = ExternalPlugin(name="Warm", plugin_id="1" * 32, parameters={"tone": 0.76})
-    desk.view.set_model(Arrangement(tracks=[AudioTrack(name="Piano", plugins=[spec],
+    desk.view.set_model(Arrangement(tracks=[AudioTrack(name="Piano", effects=[Effect(kind="external", plugin=spec)],
                                                        clips=[constant(tmp_path, desk)])]))
     pack = tmp_path / "Piano.afpack"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: (str(pack), ""))
@@ -207,12 +206,12 @@ def test_file_menu_pack_opens_copy_and_relinks(desk, tmp_path, monkeypatch):
     local = tmp_path / "Warm.vst3"
     local.touch()
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: (str(local), ""))
-    monkeypatch.setattr("gui.studio_dialogs.register", lambda *a: (ExternalPlugin(name="Warm", plugin_id="2" * 32), False))
-    dialog = PluginsDialog(desk.view)
-    assert "(not installed)" in dialog.chain.item(0).text()
-    dialog.add_file()
-    dialog.accept()
-    restored = desk.view.track().plugins[0]
+    monkeypatch.setattr("gui.plugin_hosting.register", lambda *a: (ExternalPlugin(name="Warm", plugin_id="2" * 32), False))
+    view = desk.view
+    monkeypatch.setattr(view, "open_hosted", lambda spec: None)
+    assert view.plugin_missing(view.track().effects[0].plugin)
+    view.choose_hosted_file(False, lambda spec: view.insert_hosted(("track", 0), 0, spec))
+    restored = view.track().effects[0].plugin
     assert restored.plugin_id != spec.plugin_id and restored.parameters == spec.parameters
     assert window.dirty and str(local) not in window.project().model_dump_json()
 

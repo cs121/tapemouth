@@ -9,7 +9,7 @@ from audio.flex_time import source_audio, warp_peaks
 from audio.samples.waveform_edit import apply_sample_edits
 from gui.arrangement_timeline import clip_peaks
 from gui.list_editor import ListEditor, edit_model
-from models.arrangement import AudioClip
+from models.arrangement import MAX_INSERTS, AudioClip
 from models.preset import ExportSettings, with_vault_notes
 from models.processing import Effect, RACK_MACROS, RackMixPoint
 
@@ -209,7 +209,7 @@ class GeneratorClips:
         dialog.setWindowTitle(title)
         dialog.setMinimumWidth(350)
         layout = QVBoxLayout(dialog)
-        editor = ListEditor(effects, Effect, 0, 8)
+        editor = ListEditor(effects, Effect, 0, MAX_INSERTS if automation else 8)
         if live:
             editor.preview_changed.connect(preview)
         layout.addWidget(editor)

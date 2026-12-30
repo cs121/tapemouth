@@ -24,6 +24,12 @@ struct Strings;
 struct SampleMap;
 struct Wavetable;
 
+// The automation of one control of a hosted plug-in, from 0 to 1.
+struct Steer {
+    int control;
+    Curve curve;
+};
+
 struct IrStep {
     double frame;
     const Ir* ir;
@@ -37,6 +43,7 @@ struct Effect {
     Param mix;
     std::vector<IrStep> irs;
     std::vector<Effect> children;
+    std::vector<Steer> steers;
 };
 
 // Something that sounds at a place on the timeline: a pass of a region, a drum stroke, or without audio a note for the
@@ -99,6 +106,7 @@ struct Channel {
     const SampleMap* samples = nullptr;
     Strings* strings = nullptr;
     Node* plugin = nullptr;
+    std::vector<Steer> steers;  // of the plug-in instrument
     std::vector<Effect> effects;
     std::vector<Route> routes;
     std::vector<Feed> feeds;

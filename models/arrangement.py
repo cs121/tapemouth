@@ -9,7 +9,7 @@ from models.chords import ChordMark
 from models.musical_time import MAX_EVENTS, MusicalTime
 from models.midi_fx import MAX_MIDI_FX, MidiFx
 from models.preset import SoundSpecification
-from models.processing import Effect
+from models.processing import Effect, ExternalPlugin
 from models.slice_kit import SliceKit
 
 MAX_TRACKS = 64
@@ -27,6 +27,7 @@ MAX_SAMPLE_EDITS = 64
 MAX_TAKES = 32
 MAX_ALTERNATIVES = 16
 MAX_VCAS = 8
+MAX_INSERTS = 16
 MAX_SOURCE_FRAMES = 48000 * MAX_ARRANGEMENT_SECONDS
 BUSES = ("A", "B", "C", "D", "E", "F", "G", "H")
 GroupID = Literal["A", "B", "C", "D", "E", "F", "G", "H"]
@@ -344,22 +345,6 @@ class TrackAlternative(Model):
     clips: list[Region] = Field(default_factory=list, max_length=MAX_CLIPS)
 
 
-class ExternalPlugin(Model):
-    """A project never authorizes loading a binary. Only manually registered local IDs can run."""
-
-    plugin_id: str = Field(pattern=r"^[a-f0-9]{32}$")
-    name: str = Field(min_length=1, max_length=200)
-    enabled: bool = True
-    state: str = Field("", max_length=24_000_000, pattern=r"^[A-Za-z0-9+/=]*$", description="Everything the plug-in saves")
-    parameters: dict[str, float] = Field(default_factory=dict, max_length=4096)
-
-    @model_validator(mode="after")
-    def check_parameters(self):
-        if any(not 0 <= value <= 1 for value in self.parameters.values()):
-            raise ValueError("Plug-in parameters use normalized values from 0 to 1.")
-        return self
-
-
 class SpatialPosition(Model):
     x: float = Field(0, ge=-1, le=1)
     y: float = Field(1, ge=-1, le=1)
@@ -376,12 +361,11 @@ class DrumChannel(Model):
     pan: float = Field(0, ge=-1, le=1)
     mute: bool = False
     solo: bool = False
-    effects: list[Effect] = Field(default_factory=list, max_length=8)
+    effects: list[Effect] = Field(default_factory=list, max_length=MAX_INSERTS)
 
 
 class AudioTrack(Model):
     cells: dict[int, Region] = Field(default_factory=dict, max_length=SCENES)
-    plugins: list[ExternalPlugin] = Field(default_factory=list, max_length=8)
     plugin_instrument: ExternalPlugin | None = None
     spatial: SpatialPosition | None = None
     bed_channel: Literal["L", "R", "C", "LFE", "Lss", "Rss", "Lrs", "Rrs", "Lts", "Rts"] | None = None
@@ -392,12 +376,12 @@ class AudioTrack(Model):
     solo: bool = False
     takes_open: bool = Field(False, description="Show the takes below the track")
     hidden: bool = Field(False, description="Left out of the tracks area and the mixer, still heard")
-    effects: list[Effect] = Field(default_factory=list, max_length=8)
+    effects: list[Effect] = Field(default_factory=list, max_length=MAX_INSERTS)
     clips: list[Region] = Field(default_factory=list, max_length=MAX_CLIPS)
     alternatives: list[TrackAlternative] = Field(default_factory=list, max_length=MAX_ALTERNATIVES)
     alternative: int = Field(0, ge=0, description="Index of the active alternative")
     kind: Literal["audio", "instrument"] = "audio"
-    uid: str = Field("", pattern=r"^(?:[a-f0-9]{32})?$", description="Set once the track feeds a side chain")
+    uid: str = Field("", pattern=r"^(?:[a-f0-9]{32})?$", description="Set once the track feeds a side chain or holds a plug-in")
     instrument: Instrument | None = None
     color: int | None = Field(None, ge=0, lt=64)
     icon: str = Field("", max_length=20)
@@ -414,6 +398,18 @@ class AudioTrack(Model):
     drum_mix: dict[Literal["Kick", "Snare", "Hi-Hat", "Toms", "Cymbals", "Percussion"], DrumChannel] = Field(
         default_factory=dict, description="Empty while the kit is mixed as a whole")
     drums_open: bool = Field(False, description="Show the strips of the drums in the mixer")
+
+    @model_validator(mode="before")
+    @classmethod
+    def plugins_are_inserts(cls, data):
+        """Projects from before plug-ins could stand between the other inserts kept them in a list of their own."""
+        if isinstance(data, dict) and "plugins" in data:
+            data = dict(data)
+            if plugins := data.pop("plugins"):
+                data["effects"] = [*data.get("effects", ()), *(
+                    {"kind": "external", "mix": 1, "enabled": plugin.get("enabled", True), "plugin": plugin}
+                    for plugin in plugins)]
+        return data
 
     @property
     def is_drums(self):
@@ -443,8 +439,16 @@ class AudioTrack(Model):
             effect.model_copy(update={"parameter_automation": {}}) if effect.parameter_automation else effect
             for effect in self.effects]
 
+    @property
+    def played_plugin(self):
+        """The plug-in instrument that is heard, without its curves while the track ignores automation."""
+        plugin = self.plugin_instrument
+        if plugin is None or not plugin.enabled:
+            return None
+        return plugin if self.automation else plugin.model_copy(update={"parameter_automation": {}})
+
     @model_validator(mode="after")
-    def check_volume_order(self):
+    def check_rules(self):
         if any(left.beat >= right.beat for left, right in zip(self.volume, self.volume[1:])):
             raise ValueError("Volume automation points must be in strictly increasing beat order.")
         if any(left.beat >= right.beat for left, right in zip(self.pan_points, self.pan_points[1:])):
@@ -470,7 +474,7 @@ class GroupBus(Model):
     stack: bool = False
     collapsed: bool = False
     gain_db: float = Field(0, ge=-80, le=12)
-    effects: list[Effect] = Field(default_factory=list, max_length=8)
+    effects: list[Effect] = Field(default_factory=list, max_length=MAX_INSERTS)
     name: str = Field("", max_length=40)
     mute: bool = False
 
@@ -490,7 +494,7 @@ class Arrangement(MusicalTime):
     count_in: int = Field(1, ge=0, le=4, description="Bars counted in before recording")
     markers: list[Marker] = Field(default_factory=list, max_length=MAX_MARKERS)
     chords: list[ChordMark] = Field(default_factory=list, max_length=MAX_EVENTS)
-    master_effects: list[Effect] = Field(default_factory=list, max_length=8)
+    master_effects: list[Effect] = Field(default_factory=list, max_length=MAX_INSERTS)
     notes: str = Field("", max_length=20000)
     master_db: float = Field(0, ge=-80, le=12)
     tracks: list[AudioTrack] = Field(default_factory=list, max_length=MAX_TRACKS)

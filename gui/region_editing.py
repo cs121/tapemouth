@@ -287,9 +287,8 @@ class RegionEditing:
                   "gain_db": 0, "pan": 0, "mute": False, "solo": False}
         if in_place:
             update["effects"] = []
-            update["plugins"] = []
         samples = self.window.workstation.samples
-        settings = ExportSettings(bit_depth=32, tail_seconds=0 if in_place else 1 if track.every_effect or track.plugins else 0)
+        settings = ExportSettings(bit_depth=32, tail_seconds=0 if in_place else 1 if track.every_effect else 0)
         source, seconds = isolated(self.model, track, update, settings.tail_seconds)
 
         def render():

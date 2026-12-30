@@ -16,7 +16,8 @@ class Filter(Model):
 EffectKind = Literal["reverb", "convolution", "delay", "distortion", "saturation", "bitcrusher",
                      "chorus", "phaser", "flanger", "eq", "lowpass", "highpass", "stereo_width", "shimmer",
                      "impact_rack", "spectral_rack", "tape_rack", "material_resonator", "filtered_delay",
-                     "channel_eq", "compressor", "limiter", "noise_gate", "gain", "tremolo", "pitch_shift"]
+                     "channel_eq", "compressor", "limiter", "noise_gate", "gain", "tremolo", "pitch_shift",
+                     "external"]
 
 RACK_NAMES = {"impact_rack": "Impact Designer", "spectral_rack": "Spectral Space", "tape_rack": "Broken Tape"}
 RACK_MACROS = {
@@ -34,6 +35,54 @@ class RackMixPoint(Model):
 class ParameterPoint(Model):
     beat: float = Field(ge=0, le=4000)
     value: float
+
+
+def check_curves(curves, limits):
+    for name, points in curves.items():
+        low, high = limits(name)
+        if len(points) > 1024 or any(a.beat >= b.beat for a, b in zip(points, points[1:])):
+            raise ValueError("Automation needs up to 1024 points with strictly increasing beats.")
+        if any(not low <= point.value <= high for point in points):
+            raise ValueError(f"Automation of {name} leaves the range {low} to {high}.")
+
+
+class PluginControl(Model):
+    """A control of a plug-in that was moved or automated, so that it has a name while the plug-in is not loaded."""
+
+    name: str = Field(max_length=200)
+    value: float = Field(0, ge=0, le=1, description="Where it stands without automation")
+
+
+class ExternalPlugin(Model):
+    """A project never authorizes loading a binary. Only manually registered local IDs can run."""
+
+    plugin_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    name: str = Field(min_length=1, max_length=200)
+    enabled: bool = True
+    state: str = Field("", max_length=24_000_000, pattern=r"^[A-Za-z0-9+/=]*$", description="Everything the plug-in saves")
+    parameters: dict[str, float] = Field(default_factory=dict, max_length=4096)
+    controls: dict[str, PluginControl] = Field(default_factory=dict, max_length=256)
+    parameter_automation: dict[str, list[ParameterPoint]] = Field(
+        default_factory=dict, description="Curves of an instrument. An effect keeps them itself.")
+
+    @model_validator(mode="after")
+    def check_parameters(self):
+        if any(not 0 <= value <= 1 for value in self.parameters.values()):
+            raise ValueError("Plug-in parameters use normalized values from 0 to 1.")
+        check_curves(self.parameter_automation, self.parameter_range)
+        return self
+
+    def parameter_range(self, name):
+        if name not in self.controls:
+            raise ValueError(f"{self.name} has no control {name}.")
+        return 0, 1
+
+    def parameter(self, name):
+        return self.controls[name].value
+
+    def with_parameters(self, values):
+        return self.model_copy(update={"controls": self.controls | {
+            name: self.controls[name].model_copy(update={"value": value}) for name, value in values.items()}})
 
 
 class EqBand(Model):
@@ -74,6 +123,7 @@ class Effect(Model):
     semitones: float = Field(0, ge=-24, le=24)
     phase_invert: bool = False
     sidechain: str = Field("", pattern=r"^(?:[a-f0-9]{32})?$", description="Track whose level drives the dynamics")
+    plugin: ExternalPlugin | None = Field(None, description="The VST3 plug-in of the kind external")
     bands: list[EqBand] = Field(default_factory=list, max_length=8)
     automation: list[RackMixPoint] = Field(default_factory=list, max_length=128)
     macro_automation: dict[Literal["amount", "tone", "motion"], list[RackMixPoint]] = Field(default_factory=dict)
@@ -84,22 +134,21 @@ class Effect(Model):
     def check_convolution(self):
         if self.kind == "convolution" and not self.ir_sample_id:
             raise ValueError("Convolution requires an imported impulse response.")
+        if (self.kind == "external") != (self.plugin is not None):
+            raise ValueError("Only an external effect names a plug-in, and it has to.")
         for points in (self.automation, *self.macro_automation.values()):
             if any(a.beat >= b.beat for a, b in zip(points, points[1:])):
                 raise ValueError("Automation needs strictly increasing beats.")
         if len({point.beat for points in self.macro_automation.values() for point in points}) > 12:
             raise ValueError("A rack supports up to 12 distinct macro automation beats.")
-        for name, points in self.parameter_automation.items():
-            low, high = self.parameter_range(name)
-            if len(points) > 1024 or any(a.beat >= b.beat for a, b in zip(points, points[1:])):
-                raise ValueError("Automation needs up to 1024 points with strictly increasing beats.")
-            if any(not low <= point.value <= high for point in points):
-                raise ValueError(f"Automation of {name} leaves the range {low} to {high}.")
+        check_curves(self.parameter_automation, self.parameter_range)
         return self
 
     @property
     def parameters(self):
         """Names of the controls that can be automated. Bands of the Channel EQ read `band3.frequency`."""
+        if self.plugin is not None:
+            return ["mix", *self.plugin.controls]
         fields = [name for name in EFFECT_FIELDS[self.kind] if type(self).model_fields[name].annotation is float]
         bands = [f"band{index}.{name}" for index in range(len(self.bands)) for name in ("frequency", "gain_db", "q")]
         return ["mix", *fields, *(bands if self.kind == "channel_eq" else ())]
@@ -107,18 +156,26 @@ class Effect(Model):
     def parameter_range(self, name):
         if name not in self.parameters:
             raise ValueError(f"{self.kind} has no control named {name}.")
+        if self.plugin is not None and name != "mix":
+            return self.plugin.parameter_range(name)
         model, field = (EqBand, name.split(".")[1]) if "." in name else (type(self), name)
         limits = model.model_fields[field].metadata
         return (next(item.ge for item in limits if hasattr(item, "ge")),
                 next(item.le for item in limits if hasattr(item, "le")))
 
     def parameter(self, name):
+        if self.plugin is not None and name != "mix":
+            return self.plugin.parameter(name)
         if "." in name:
             band, field = name.split(".")
             return getattr(self.bands[int(band[4:])], field)
         return getattr(self, name)
 
     def with_parameters(self, values):
+        if self.plugin is not None:
+            update = {"mix": values["mix"]} if "mix" in values else {}
+            moved = {name: value for name, value in values.items() if name != "mix"}
+            return self.model_copy(update=update | {"plugin": self.plugin.with_parameters(moved)})
         update = {name: value for name, value in values.items() if "." not in name}
         bands = list(self.bands)
         for name, value in values.items():
@@ -143,7 +200,7 @@ class Modulation(Model):
 
 
 
-SIDECHAIN_KINDS = ("compressor", "noise_gate")
+SIDECHAIN_KINDS = ("compressor", "noise_gate", "external")
 DYNAMICS_FIELDS = ("threshold", "ratio", "knee", "attack_ms", "release_ms", "makeup_db")
 # Parameters that change the sound of each effect. Editors show these; the rest stay at their defaults.
 EFFECT_FIELDS = {
@@ -157,5 +214,5 @@ EFFECT_FIELDS = {
     "tape_rack": ("amount", "tone", "motion"), "material_resonator": ("frequency", "amount", "tone", "motion"),
     "channel_eq": ("bands", "makeup_db"), "compressor": DYNAMICS_FIELDS,
     "limiter": ("makeup_db", "threshold", "release_ms"), "noise_gate": ("threshold", "attack_ms", "release_ms"),
-    "gain": ("makeup_db", "pan", "phase_invert"), "pitch_shift": ("semitones",),
+    "gain": ("makeup_db", "pan", "phase_invert"), "pitch_shift": ("semitones",), "external": (),
 }

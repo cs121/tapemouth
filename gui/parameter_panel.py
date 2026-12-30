@@ -141,7 +141,7 @@ class ParameterPanel(QWidget):
                 getter = widget.isChecked
             elif get_origin(field.annotation) is Literal:
                 widget = QComboBox()
-                for choice in get_args(field.annotation):
+                for choice in (choice for choice in get_args(field.annotation) if choice != "external"):
                     widget.addItem(str(choice), choice)
                 widget.setCurrentIndex(widget.findData(value))
                 getter = widget.currentData
