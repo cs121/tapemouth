@@ -32,3 +32,13 @@ Jede Zeile ist eine Spur, jeder farbige Block eine Region. Regionen enthalten ei
 - **Strg+Umschalt+D** bündelt Spuren zu einem Stack mit gemeinsamem Fader.
 - **Strg+H** blendet eine Spur aus, **H** zeigt ausgeblendete.
 - Die Tasten **1** bis **9** merken sich Fensteraufteilungen.
+
+## Ganze Abschnitte umbauen
+
+Den Abschnitt als Cycle-Bereich markieren, dann per Rechtsklick auf das Lineal **Section in Cycle Range** wählen:
+
+- **Repeat Section** (**Strg+Alt+D**) wiederholt ihn direkt dahinter.
+- **Insert Silence** (**Strg+Alt+Z**) schafft an seinem Anfang Platz.
+- **Cut Section** (**Strg+Alt+X**) entfernt ihn und schließt die Lücke.
+
+Alle Spuren, Automation, Marker, Akkorde und Tempo gehen mit.

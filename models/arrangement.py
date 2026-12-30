@@ -16,10 +16,11 @@ MAX_TRACKS = 128
 MAX_CLIPS = 256
 MAX_NOTES = 8192
 MAX_CONTROL_POINTS = 20000
-CONTROLS = ("pitch_bend", "modulation", "aftertouch")
+CONTROLS = ("pitch_bend", "modulation", "aftertouch", "expression", "breath")
+NEUTRAL = {"expression": 1.0}  # where a controller rests, 0 for all others
 MAX_MARKERS = 128
-MAX_ARRANGEMENT_SECONDS = 1800
-MAX_START_BEAT = 1500
+MAX_ARRANGEMENT_SECONDS = 7200
+MAX_START_BEAT = 16000  # 4000 bars of 4/4
 MIN_EDIT_LENGTH = 0.001
 MAX_AUTOMATION_POINTS = 1024
 MAX_AUTOMATION_BEAT = MAX_START_BEAT + (MAX_ARRANGEMENT_SECONDS + 5) * 5
@@ -247,29 +248,29 @@ class ControlPoint(Model):
     value: float = Field(ge=-1, le=1)
 
 
-def control_points(pairs):
+def control_points(pairs, neutral=0.0):
     """Clean controller points from (beat, value) pairs. The later pair wins where two fall together."""
     cells = {round(beat * 96): (beat, value) for beat, value in sorted(pairs, key=lambda pair: pair[0])}
-    points, last = [], 0.0
+    points, last = [], neutral
     for beat, value in sorted(cells.values()):
-        if abs(value - last) > 1e-4 or (points and value == 0 != last):
+        if abs(value - last) > 1e-4 or (points and value == neutral != last):
             points.append(ControlPoint(beat=max(0, beat), value=max(-1, min(1, value))))
             last = value
     return points[:MAX_CONTROL_POINTS]
 
 
-def value_at(points, beat):
-    return next((point.value for point in reversed(points) if point.beat <= beat + 1e-6), 0.0)
+def value_at(points, beat, neutral=0.0):
+    return next((point.value for point in reversed(points) if point.beat <= beat + 1e-6), neutral)
 
 
-def overlaid(points, added, end=None):
+def overlaid(points, added, end=None, neutral=0.0):
     """Replace the curve under `added`. With `end`, the former value returns there."""
     if not added:
         return points
     first, last = added[0][0], added[-1][0] if end is None else end
     kept = [(point.beat, point.value) for point in points if point.beat < first - 1e-6]
-    resumed = [] if end is None else [(end, value_at(points, end))]
-    return control_points([*kept, *added, *resumed, *((p.beat, p.value) for p in points if p.beat > last + 1e-6)])
+    resumed = [] if end is None else [(end, value_at(points, end, neutral))]
+    return control_points([*kept, *added, *resumed, *((p.beat, p.value) for p in points if p.beat > last + 1e-6)], neutral)
 
 
 class MidiClip(RegionBase):
@@ -279,6 +280,8 @@ class MidiClip(RegionBase):
     pitch_bend: list[ControlPoint] = Field(default_factory=list, max_length=MAX_CONTROL_POINTS)
     modulation: list[ControlPoint] = Field(default_factory=list, max_length=MAX_CONTROL_POINTS)
     aftertouch: list[ControlPoint] = Field(default_factory=list, max_length=MAX_CONTROL_POINTS)
+    expression: list[ControlPoint] = Field(default_factory=list, max_length=MAX_CONTROL_POINTS)
+    breath: list[ControlPoint] = Field(default_factory=list, max_length=MAX_CONTROL_POINTS)
     transpose: int = Field(0, ge=-48, le=48)
     velocity: int = Field(0, ge=-99, le=99)
     quantize: Literal["off", "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"] = "off"
@@ -313,14 +316,14 @@ class MidiClip(RegionBase):
         return result
 
     def played_controls(self, name):
-        """Controller changes as heard: (beats from the region start, value). They return to zero at the region end."""
-        points = getattr(self, name)
+        """Controller changes as heard: (beats from the region start, value). They return to rest at the region end."""
+        points, neutral = getattr(self, name), NEUTRAL.get(name, 0.0)
         inside = [(point.beat - self.offset, point.value) for point in points
                   if 1e-6 < point.beat - self.offset < self.beats - 1e-6]
-        start = value_at(points, self.offset)
-        if not inside and not start:
+        start = value_at(points, self.offset, neutral)
+        if not inside and start == neutral:
             return []
-        return [(0.0, start), *inside, (self.beats, 0.0)]
+        return [(0.0, start), *inside, (self.beats, neutral)]
 
     @model_validator(mode="after")
     def check_control_order(self):
@@ -509,6 +512,7 @@ class Arrangement(MusicalTime):
     snap: Literal["off", "bar", "beat", "half", "triplet", "quarter", "sixth", "eighth"] = "beat"
     metronome: bool = False
     count_in: int = Field(1, ge=0, le=4, description="Bars counted in before recording")
+    automation_follows: bool = Field(True, description="Automation moves with the regions")
     markers: list[Marker] = Field(default_factory=list, max_length=MAX_MARKERS)
     chords: list[ChordMark] = Field(default_factory=list, max_length=MAX_EVENTS)
     master_effects: list[Effect] = Field(default_factory=list, max_length=MAX_INSERTS)

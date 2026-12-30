@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 from app.theme import COLORS as C
 from gui.chrome import caption, editor_tabs, info_label, local_bar, menu_button, tool_buttons
 from gui.midi_transform import TransformDialog
-from models.arrangement import MAX_NOTES, QUANTIZE_STEPS, MidiNote, overlaid
+from models.arrangement import NEUTRAL, MAX_NOTES, QUANTIZE_STEPS, MidiNote, overlaid
 from models.instrument import note_name
 
 RULER = 24
@@ -20,7 +20,8 @@ VELOCITY_LANE = 70
 BLACK = {1, 3, 6, 8, 10}
 SHORTEST = 1 / 64
 CELLS = 48  # drawn controller values per beat
-LANES = {"velocity": "Velocity", "pitch_bend": "Pitch Bend", "modulation": "Modulation", "aftertouch": "Aftertouch"}
+LANES = {"velocity": "Velocity", "pitch_bend": "Pitch Bend", "modulation": "Modulation", "aftertouch": "Aftertouch",
+         "expression": "Expression", "breath": "Breath"}
 TOOLS = (("pointer", "Pointer: select, move and resize notes"), ("pencil", "Pencil: draw notes"),
          ("eraser", "Eraser: delete notes"), ("velocity", "Velocity: drag notes up or down"))
 
@@ -249,7 +250,12 @@ class PianoCanvas(QAbstractScrollArea):
         if not self.stroke:
             return points
         cells = sorted(self.stroke)
-        return overlaid(points, [(cell / CELLS, self.stroke[cell]) for cell in cells], (cells[-1] + 1) / CELLS)
+        return overlaid(points, [(cell / CELLS, self.stroke[cell]) for cell in cells], (cells[-1] + 1) / CELLS,
+                        self.neutral)
+
+    @property
+    def neutral(self):
+        return NEUTRAL.get(self.lane, 0.0)
 
     def value_y(self, value):
         low, high = self.grid_bottom + 7, self.viewport().height() - 5
@@ -263,7 +269,7 @@ class PianoCanvas(QAbstractScrollArea):
         return 0.0 if abs(share - 0.5) < 0.04 else share * 2 - 1
 
     def paint_curve(self, painter, width):
-        neutral = self.value_y(0)
+        neutral = self.value_y(self.neutral)
         painter.setPen(QPen(QColor(255, 255, 255, 50), 1))
         painter.drawLine(QLineF(self.keys, neutral, width, neutral))
         clip = self.roll.clip
@@ -272,7 +278,7 @@ class PianoCanvas(QAbstractScrollArea):
             x = self.x(clip.beat + point.beat - clip.offset)
             corners += [QPointF(x, level), QPointF(x, level := self.value_y(point.value))]
         corners.append(QPointF(max(width, corners[-1].x()), level))
-        tint = QColor({"pitch_bend": "#c58af9", "modulation": "#5ac8d8"}.get(self.lane, "#e59a5c"))
+        tint = QColor({"pitch_bend": "#c58af9", "modulation": "#5ac8d8", "expression": "#7bc96f", "breath": "#8fb4ff"}.get(self.lane, "#e59a5c"))
         shade = QColor(tint)
         shade.setAlpha(60)
         painter.setPen(Qt.PenStyle.NoPen)
@@ -539,7 +545,7 @@ class PianoCanvas(QAbstractScrollArea):
         return max(0, self.beat(x) - clip.beat + clip.offset)
 
     def pen_value(self, point):
-        return 0.0 if self.tool == "eraser" else self.curve_value(point.y())
+        return self.neutral if self.tool == "eraser" else self.curve_value(point.y())
 
     def draw_cells(self, start, end, first, last):
         """Draw a straight line of controller values between two beats."""

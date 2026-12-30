@@ -116,7 +116,7 @@ def tempo_map(beats, group=4):
     if len(marks) > 1 and len(beats) - 1 - marks[-1] < group / 2:
         marks.pop()
     marks.append(len(beats) - 1)
-    return [(first, float(np.clip(60 * (last - first) / (beats[last] - beats[first]), 20, 300))) for first, last in zip(marks, marks[1:])]
+    return [(first, float(np.clip(60 * (last - first) / (beats[last] - beats[first]), 40, 300))) for first, last in zip(marks, marks[1:])]
 
 
 def estimate_tempo(data, rate):

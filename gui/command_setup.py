@@ -106,6 +106,10 @@ def build_commands(window):
     tracks("normalize_gain", "Normalize Region Gain", view.normalize_gain, "")
     tracks("strip_silence", "Remove Silence", view.strip_silence, "Ctrl+Shift+X")
     tracks("bounce_in_place", "Bounce Regions in Place", view.bounce_in_place, "Ctrl+Shift+B")
+    tracks("automation_follows", "Move Automation with Regions On/Off", view.toggle_automation_follows, "")
+    tracks("repeat_section", "Repeat Section", partial(view.edit_section, "repeat"), "Ctrl+Alt+D")
+    tracks("insert_silence", "Insert Silence", partial(view.edit_section, "silence"), "Ctrl+Alt+Z")
+    tracks("cut_section", "Cut Section", partial(view.edit_section, "cut"), "Ctrl+Alt+X")
     tracks("quantize", "Quantize Selected Notes", editor("quantize", view.flex_time), "Q")
     tracks("flex_time", "Flex Time…", view.flex_time, "Ctrl+F")
     tracks("tempo_from_region", "Adapt Project Tempo to Region", view.tempo_from_region, "")
@@ -211,6 +215,7 @@ def build_menus(window):
                                 "mute_region", "convert_loops", None, "take_folder", "take_next", "take_previous",
                                 "flatten_takes", None, "trim_start", "trim_end", "move_to_playhead",
                                 "crossfade", "strip_silence", "normalize_gain", "bounce_in_place", None,
+                                "repeat_section", "insert_silence", "cut_section", None,
                                 "flex_time", "tempo_from_region", "region_to_tempo", "follow_tempo", "separate_stems", "midi_transform", "analyze_chords", None,
                                 "key_commands"))
     fill(bar.addMenu("&Track"), ("new_tracks", "new_audio_track", "new_instrument_track", None, "duplicate_track",
@@ -223,7 +228,7 @@ def build_menus(window):
     rates.aboutToShow.connect(partial(window.arrangement.fill_repeat_rates, rates))
     fill(navigate, (None, "rewind", "bar_back", "bar_forward", "go_to_position", None, "tap_tempo", None, "cycle",
                                     "cycle_selection", "autopunch", None, "marker", "marker_previous", "marker_next"))
-    fill(bar.addMenu("&Mix"), ("mixer", "automation", None, "group_clutch", "clear_solo", "clear_mute"))
+    fill(bar.addMenu("&Mix"), ("mixer", "automation", "automation_follows", None, "group_clutch", "clear_solo", "clear_mute"))
 
     sound = bar.addMenu("&Sound")
     fill(sound, ("render", None))

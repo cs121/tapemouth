@@ -47,6 +47,7 @@ from gui.plugins import SettingsStore
 from gui.recording_panel import RecordingPanel
 from gui.region_editing import RegionEditing
 from gui.region_stretching import RegionStretching
+from gui.sections import SectionEditing
 from gui.screensets import Screensets
 from gui.smart_controls import SmartControls
 from gui.start_page import StartPage
@@ -75,7 +76,7 @@ def range_frames(model, settings, bounds, frame_count):
     return first, last
 
 
-class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing, RegionStretching, RegionEditing, ChannelEditing, PluginHosting,
+class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing, SectionEditing, RegionStretching, RegionEditing, ChannelEditing, PluginHosting,
                       AutomationWriting, GeneratorClips, MidiRecording, QWidget):
     plugin_offset = QPoint(28, 28)
     stepped = Signal(object, int, int)  # a played key for step input, possibly from the MIDI thread
@@ -100,7 +101,7 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
         self.group_clutch = False
         self.selection = (-1, -1)
         self.selected_clips = set()
-        self.clipboard = []
+        self.clipboard, self.clipboard_curves = [], []
         self.midi_editor = "piano"
         self.init_midi()
         self.build()
@@ -430,6 +431,7 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
         menu.addAction("Create Marker", lambda: self.create_marker(beat))
         self.fill_chords(menu.addMenu("Chord Track"), beat)
         self.add_commands(menu, ("cycle", "cycle_selection", "autopunch"))
+        self.add_commands(menu.addMenu("Section in Cycle Range"), ("repeat_section", "insert_silence", "cut_section"))
         menu.addAction("Clear Cycle Range", lambda: self.set_range(None))
         menu.addSeparator()
         self.add_commands(menu, ("global_tracks", "seconds_ruler"))

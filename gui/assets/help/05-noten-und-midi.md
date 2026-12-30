@@ -6,7 +6,7 @@
 
 - Mit dem Stift zeichnen, mit dem Zeiger verschieben, am rechten Rand die Länge ziehen.
 - **Alt** beim Ziehen kopiert.
-- Unten stehen Velocity, Pitch Bend, Modulation und Aftertouch. Die Beschriftung wechselt zwischen ihnen.
+- Unten stehen Velocity, Pitch Bend, Modulation, Aftertouch, Expression und Breath. Die Beschriftung wechselt zwischen ihnen.
 - **Q** rückt gewählte Noten auf das Raster. Der Inspector der Region macht dasselbe umkehrbar, mit Stärke und Swing.
 
 ## Step Sequencer

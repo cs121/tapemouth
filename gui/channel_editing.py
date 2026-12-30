@@ -21,7 +21,7 @@ from gui.region_editing import isolated
 from gui.track_icons import TRACK_ICONS
 from models.arrangement import (
     BUSES, MAX_ALTERNATIVES, MAX_AUTOMATION_POINTS, MAX_INSERTS, MAX_TRACKS, MAX_VCAS, AudioTrack, GroupBus, MidiClip, TrackAlternative,
-    DrumChannel, VcaFader, overlaid,
+    NEUTRAL, DrumChannel, VcaFader, overlaid,
 )
 from models.instrument import Instrument
 from models.midi_fx import MAX_MIDI_FX, MIDI_FX_NAMES, MidiFx
@@ -1016,7 +1016,7 @@ class ChannelEditing:
             if clip.beat <= beat < clip.beat + clip.beats:
                 shift = beat - clip.beat + clip.offset
                 merged = clip.notes + [note.model_copy(update={"start": note.start + shift}) for note in notes]
-                moved = {name: overlaid(getattr(clip, name), [(point.beat + shift, point.value) for point in points])
+                moved = {name: overlaid(getattr(clip, name), [(point.beat + shift, point.value) for point in points], neutral=NEUTRAL.get(name, 0.0))
                          for name, points in curves.items()}
                 self.edit_clip(row, index, clip.model_copy(update={
                     **moved, "notes": merged, "beats": max(clip.beats, end - clip.beat), "loop_beats": 0}))

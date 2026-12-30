@@ -47,7 +47,7 @@ class RackMixPoint(Model):
 
 
 class ParameterPoint(Model):
-    beat: float = Field(ge=0, le=4000)
+    beat: float = Field(ge=0, le=60000)
     value: float
 
 

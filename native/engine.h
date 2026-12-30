@@ -25,7 +25,8 @@ struct Silence {  // decaying filters must not slow the processor down with deno
 struct NoteSink {  // a hosted plug-in
     virtual ~NoteSink() = default;
     virtual void note(int offset, int pitch, double velocity) = 0;  // velocity 0 ends the note
-    virtual void wheel(int offset, double bend, double depth) = 0;
+    virtual void wheel(int offset, double bend) = 0;
+    virtual void control(int offset, int number, double value) = 0;  // a MIDI controller, 128 is the pressure of the channel
     virtual void silence() = 0;
     virtual void clock(double /*bpm*/, double /*beat*/, const Meter&, double /*seconds*/, bool /*rolling*/) {}  // before each run
     virtual void turn(int /*control*/, double /*value*/) {}
@@ -40,7 +41,7 @@ struct LiveSample {
     bool released = false, bends = false;
 };
 
-struct Command {
+struct Command {  // for a wheel `gain` is the level, `key` the MIDI controller and `velocity` its value
     enum Type { NoteOn, NoteOff, AllOff, Wheel, SampleOn } type = NoteOn;
     Strip* strip = nullptr;
     int pitch = 0;
@@ -82,7 +83,7 @@ struct Strip {
     int64_t articulation = -1;     // chosen by a live key switch
     double last_pitch = -1;        // where a glide begins
     int64_t order = 0, quiet = 0;
-    double left = 0, right = 0, bend = 0, depth = 0, to_bend = 0, to_depth = 0, wheel_phase = 0;
+    double left = 0, right = 0, bend = 0, depth = 0, to_bend = 0, to_depth = 0, wheel_phase = 0, loud = 1, to_loud = 1;
     float level = 1;  // fades the chain out and in when its effects are exchanged
     bool fresh = true;
 
@@ -476,6 +477,7 @@ private:
                 heard |= recordings(t, position, n, jumped ? 1 : 0, position, out);
             }
         }
+        if (t.source == 2 && t.events && rolling) move_controls(t, static_cast<double>(position), n);
         if (t.source && t.events && rolling) start_notes(t, position, n);
         if (t.source == 2) return plugin_notes(t, position, n, rolling, out) || heard;
         Strip& s = *t.strip;
@@ -483,17 +485,30 @@ private:
             if (!v.active || v.live) continue;
             heard = true;
             double from = 0, to = 0, wheel = 0;
+            const Curve* level = nullptr;
             if (v.control && t.events && v.control <= static_cast<int64_t>(t.events->controls.size()) && rolling) {
                 const Control& c = t.events->controls[static_cast<size_t>(v.control - 1)];
                 const bool shakes = t.synth.wheel_vibrato != 0;
                 from = bend_of(c, static_cast<double>(position), shakes), to = bend_of(c, static_cast<double>(position + n), shakes);
                 if (!c.depth.empty()) wheel = curve_at(c.depth, static_cast<double>(position + n));
+                if (!c.level.empty()) level = &c.level;
             }
             const int skip = static_cast<int>(std::min<int64_t>(n, std::max<int64_t>(0, -v.age)));
             v.age += skip;
-            if (skip < n) v.render(t, rate, out + 2 * skip, n - skip, from, to, wheel);
+            if (skip >= n) continue;
+            if (!level) { v.render(t, rate, out + 2 * skip, n - skip, from, to, wheel); continue; }
+            float own[2 * kQuantum]{};
+            v.render(t, rate, own + 2 * skip, n - skip, from, to, wheel);
+            add_scaled(own, n, curve_at(*level, static_cast<double>(position)), curve_at(*level, static_cast<double>(position + n)), out);
         }
         return heard;
+    }
+
+    static void add_scaled(const float* x, int n, double from, double to, float* out) {
+        for (int i = 0; i < n; ++i) {
+            const auto gain = static_cast<float>(from + (to - from) * i / n);
+            out[2 * i] += x[2 * i] * gain, out[2 * i + 1] += x[2 * i + 1] * gain;
+        }
     }
 
     double bend_of(const Control& c, double frame, bool shakes) const {
@@ -616,6 +631,20 @@ private:
         for (const Steer& s : steers) sink.turn(s.control, curve_at(s.curve, frame));
     }
 
+    // The controllers of a plug-in move before the notes of the same block begin.
+    void move_controls(const Channel& t, double at, int n) const {
+        auto* sink = dynamic_cast<NoteSink*>(t.plugin);
+        if (!sink) return;
+        const auto active = [&](const Control& c, const Curve& curve) {
+            return !curve.empty() && at + n > static_cast<double>(c.origin) && at <= curve.back().frame + kQuantum;
+        };
+        for (const Control& c : t.events->controls) {
+            if (active(c, c.bend)) sink->wheel(0, curve_at(c.bend, at) / kBendRange);
+            for (const auto& [number, curve] : c.raw)
+                if (active(c, curve)) sink->control(0, number, curve_at(curve, at));
+        }
+    }
+
     bool plugin_notes(const Channel& t, int64_t position, int n, bool rolling, float* out) {
         Strip& s = *t.strip;
         auto* sink = dynamic_cast<NoteSink*>(t.plugin);
@@ -626,13 +655,6 @@ private:
                 s.pending[i] = s.pending[--s.waiting];
             } else ++i;
         }
-        if (rolling && t.events)
-            for (const Control& c : t.events->controls) {
-                const auto at = static_cast<double>(position);
-                const double end = std::max(c.bend.empty() ? 0 : c.bend.back().frame, c.depth.empty() ? 0 : c.depth.back().frame);
-                if (at >= static_cast<double>(c.origin) && at <= end + kQuantum)
-                    sink->wheel(0, (c.bend.empty() ? 0 : curve_at(c.bend, at)) / kBendRange, c.depth.empty() ? 0 : curve_at(c.depth, at));
-            }
         prepare(*sink, t.steers, static_cast<double>(position), rolling);
         float sound[2 * kQuantum]{};
         t.plugin->run(sound, n, nullptr);
@@ -647,8 +669,8 @@ private:
         Strip& s = *c.strip;
         auto* sink = t->source == 2 ? dynamic_cast<NoteSink*>(t->plugin) : nullptr;
         if (c.type == Command::Wheel) {
-            s.to_bend = c.bend, s.to_depth = c.depth;
-            if (sink) sink->wheel(0, c.bend / kBendRange, c.depth);
+            s.to_bend = c.bend, s.to_depth = c.depth, s.to_loud = c.gain;
+            if (sink) c.key > 0 && c.key <= 128 ? sink->control(0, static_cast<int>(c.key), c.velocity) : sink->wheel(0, c.bend / kBendRange);
         } else if (c.type == Command::NoteOn) {
             if (sink) { sink->note(0, c.pitch, c.velocity); return; }
             if (c.articulation >= 0) { s.articulation = c.articulation; return; }  // a key switch
@@ -708,6 +730,10 @@ private:
         const double b0 = s.bend, d0 = s.depth, p0 = s.wheel_phase;
         s.bend = s.to_bend, s.depth = s.to_depth, s.wheel_phase += kWheelHz * n / rate;
         s.wheel_phase -= std::floor(s.wheel_phase);
+        const double before = std::exchange(s.loud, s.to_loud);
+        const bool quieter = before != 1 || s.loud != 1;
+        float own[2 * kQuantum]{};
+        float* const played = quieter ? own : out;
         const double shake = t.source == 1 && t.synth.wheel_vibrato == 0 ? 0 : kWheelDepth;
         const double from = b0 + shake * d0 * sine(p0), to = s.bend + shake * s.depth * sine(s.wheel_phase);
         bool heard = false;
@@ -723,8 +749,9 @@ private:
             heard = true;
             const int skip = static_cast<int>(std::min<int64_t>(n, std::max<int64_t>(0, -v.age)));
             v.age += skip;
-            if (skip < n) v.render(t, rate, out + 2 * skip, n - skip, from, to, s.depth);
+            if (skip < n) v.render(t, rate, played + 2 * skip, n - skip, from, to, s.depth);
         }
+        if (quieter) add_scaled(own, n, before, s.loud, out);
         for (LiveSample& x : s.samples) {
             if (!x.audio) continue;
             heard = true;

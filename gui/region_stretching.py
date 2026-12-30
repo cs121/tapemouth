@@ -10,7 +10,7 @@ from audio.region_stretch import restretched, tempo_factor
 from audio.renderer import wav_bytes
 from audio.stems import STEMS, separate
 from audio.tempo import estimate_tempo, is_steady, tempo_map, track_beats
-from models.arrangement import CONTROLS, FlexMarker, control_points
+from models.arrangement import CONTROLS, NEUTRAL, FlexMarker, control_points
 from models.musical_time import MAX_EVENTS, TempoChange
 from models.preset import ExportSettings
 
@@ -30,7 +30,8 @@ class RegionStretching:
             factor = beats / self.model.clip_beats(clip)
             notes = [note.model_copy(update={"start": note.start * factor, "length": note.length * factor})
                      for note in clip.notes]
-            curves = {name: control_points([(point.beat * factor, point.value) for point in getattr(clip, name)])
+            curves = {name: control_points([(point.beat * factor, point.value) for point in getattr(clip, name)],
+                                           NEUTRAL.get(name, 0.0))
                       for name in CONTROLS}
             self.edit_clip(row, index, clip.model_copy(update={**curves, "notes": notes, "beats": beats, "loop_beats": 0,
                                                                "offset": clip.offset * factor}))

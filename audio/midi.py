@@ -7,6 +7,7 @@ LINUX = sys.platform.startswith("linux")
 MIDI_DATA = 0x3C3
 CALLBACK_FUNCTION = 0x30000
 SUSTAIN_PEDAL = 0x40B0  # controller 64 on any channel
+NUMBERS = {"modulation": 1, "breath": 2, "expression": 11}
 
 
 class InputCaps(ctypes.Structure):
@@ -39,12 +40,12 @@ def decode_note(message):
 
 
 def decode_wheel(command, first, second):
-    """Return (name, value) for the pitch bend wheel, the modulation wheel and channel aftertouch."""
+    """Return (name, value) for the pitch bend wheel, channel aftertouch and the controllers in NUMBERS."""
     if command == 0xE0:
         value = (second << 7 | first) - 8192
         return "pitch_bend", value / (8191 if value > 0 else 8192)
-    if command == 0xB0 and first == 1:
-        return "modulation", second / 127
+    if command == 0xB0 and first in NUMBERS.values():
+        return next(name for name, number in NUMBERS.items() if number == first), second / 127
     if command == 0xD0:
         return "aftertouch", first / 127
     return None
@@ -53,8 +54,8 @@ def decode_wheel(command, first, second):
 def wheel_message(name, channel, value):
     if name == "aftertouch":
         return bytes([0xD0 | channel, round(max(0, value) * 127)])
-    if name == "modulation":
-        return bytes([0xB0 | channel, 1, round(max(0, value) * 127)])
+    if name in NUMBERS:
+        return bytes([0xB0 | channel, NUMBERS[name], round(max(0, value) * 127)])
     number = 8192 + round(value * (8191 if value > 0 else 8192))
     return bytes([0xE0 | channel, number & 127, number >> 7])
 
@@ -208,7 +209,7 @@ def take_events(notes):
 
 
 class MidiInput:
-    control = None  # called with ("pitch_bend", -1 to 1) or ("modulation" or "aftertouch", 0 to 1)
+    control = None  # called with ("pitch_bend", -1 to 1) or (another of CONTROLS, 0 to 1)
 
     def __init__(self, device, enqueue, control=None):
         supported()

@@ -58,10 +58,11 @@ struct Event {
 };
 static_assert(sizeof(Event) == 20 * 8);
 
-// Pitch bend in semitones, wheel depth, and the raw wheel values for plug-ins during one pass of a MIDI region.
+// Pitch bend in semitones, wheel depth, level, and the controllers of a plug-in during one pass of a MIDI region.
 struct Control {
     int64_t origin = 0;
-    Curve bend, depth;
+    Curve bend, depth, level;
+    std::vector<std::pair<int, Curve>> raw;  // by MIDI number, 128 is the pressure of the channel
 };
 
 struct Events {

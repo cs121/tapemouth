@@ -17,6 +17,10 @@
 - **Follow Tempo**: Audioregionen dehnen sich mit, wenn sich das Projekttempo ändert.
 - Tempoerkennung auch für Aufnahmen mit schwankendem Tempo.
 - **Separate into Stems** zerlegt eine Aufnahme in Drums, Bass, Voice und Other.
+- **Repeat Section**, **Insert Silence** und **Cut Section** bearbeiten den Cycle-Bereich über alle Spuren, mit Automation, Markern, Akkorden, Tempo und Takt.
+- Automation wandert beim Verschieben und Kopieren von Regionen mit. **Mix → Move Automation with Regions On/Off** schaltet das ab.
+- Expression (CC 11) und Breath (CC 2) aufnehmen, zeichnen, importieren und exportieren. VST3-Instrumente erhalten Aftertouch jetzt als Aftertouch, bisher kam er als Modulationsrad an.
+- Aufnahmen und Quelldateien bis zwei Stunden (bisher 30 Minuten), Songs bis 4000 Takte.
 - Neue Effekte: Rotor Cabinet, Vintage EQ, Stereo Delay im Songtempo, Multiband Compressor, De-Esser, Transient Shaper, Auto Filter und Guitar Amp.
 - Compressor, Reverb und Phaser haben umschaltbare Modelle. Vorhandene Projekte klingen unverändert, dort bleibt **Classic** beziehungsweise **Clean** gewählt. Neue Projekte nutzen für den gemeinsamen Hall das Modell **Hall**.
 - Der Channel EQ zeigt das Spektrum, Dynamikeffekte zeigen die Pegelminderung.

@@ -6,9 +6,10 @@ import numpy as np
 
 from audio.engine_session import render_arrangement
 from audio.renderer import wav_bytes
+from gui.automation_moving import cleared, laid, lifted
 from models.arrangement import (
     CONTROLS, MAX_ARRANGEMENT_SECONDS, MAX_CLIPS, MAX_NOTES, MAX_START_BEAT, MIN_EDIT_LENGTH, Arrangement, AudioTrack,
-    MidiClip, control_points,
+    NEUTRAL, MidiClip, control_points,
 )
 from models.preset import ExportSettings
 
@@ -252,7 +253,8 @@ class RegionEditing:
                     notes.append({"pitch": pitch, "start": piece.beat - start + note_start, "length": length,
                                   "velocity": velocity})
         return MidiClip(name=clips[0].name, beat=start, beats=end - start, color=clips[0].color,
-                        notes=notes[:MAX_NOTES], **{name: control_points(pairs) for name, pairs in changes.items()})
+                        notes=notes[:MAX_NOTES], **{
+                            name: control_points(pairs, NEUTRAL.get(name, 0.0)) for name, pairs in changes.items()})
 
     def joined_source(self, clips):
         model, first = self.model, clips[0]
@@ -332,6 +334,7 @@ class RegionEditing:
         if parts:
             top, start = min(row for row, _ in parts), min(clip.beat for _, clip in parts)
             self.clipboard = [(row - top, clip.beat - start, clip.model_copy(deep=True)) for row, clip in parts]
+            self.clipboard_curves = [self.region_curves(row, clip) for row, clip in parts]
 
     def cut_clips(self):
         self.copy_clips()
@@ -342,10 +345,21 @@ class RegionEditing:
             return
         start_row, start_beat = self.selection[0], self.playhead_beat()
         self.insert_regions([(start_row + row, clip.model_copy(update={"beat": start_beat + beat}, deep=True))
-                             for row, beat, clip in self.clipboard])
+                             for row, beat, clip in self.clipboard], self.clipboard_curves)
 
-    def insert_regions(self, copies):
-        """Add (row, region) pairs and select them."""
+    def region_curves(self, row, clip):
+        """The automation below a region, or nothing while it stays where it is."""
+        if not self.model.automation_follows:
+            return {}
+        return lifted(self.model.tracks[row], clip.beat, clip.beat + self.model.region_beats(clip))
+
+    def toggle_automation_follows(self):
+        self.change(lambda: setattr(self.model, "automation_follows", not self.model.automation_follows))
+        self.window.statusBar().showMessage("Automation moves with the regions." if self.model.automation_follows
+                                            else "Automation stays where it is when regions move.")
+
+    def insert_regions(self, copies, curves=()):
+        """Add (row, region) pairs and select them. `curves` holds the automation that comes along with each of them."""
         tracks = self.model.tracks
         if any(row >= len(tracks) for row, _ in copies):
             self.window.fail("Select a track with enough tracks below it for the copied regions.")
@@ -359,6 +373,8 @@ class RegionEditing:
                 for row, clip in copies:
                     selected.add((row, len(tracks[row].clips)))
                     tracks[row].clips.append(clip)
+                for (row, clip), below in zip(copies, curves):
+                    laid(tracks[row], below, clip.beat)
                 self.set_selection(min(selected), selected)
             self.change(paste)
             return True
@@ -372,7 +388,7 @@ class RegionEditing:
         start = min(clip.beat for _, _, clip in regions)
         end = max(self.model.beat_after(clip) for _, _, clip in regions)
         self.insert_regions([(row, clip.model_copy(update={"beat": clip.beat + end - start}, deep=True))
-                             for row, _, clip in regions])
+                             for row, _, clip in regions], [self.region_curves(row, clip) for row, _, clip in regions])
 
     def remove_clip(self):
         if self.timeline.marquee is not None:
@@ -434,6 +450,7 @@ class RegionEditing:
             return
 
         def move():
+            self.move_curves([(r, clip, r + row_delta, max(0, min(MAX_START_BEAT, clip.beat + beat_delta))) for r, _, clip in selected])
             if row_delta:
                 for old_row, old_index, _ in reversed(selected):
                     tracks[old_row].clips.pop(old_index)
@@ -457,16 +474,37 @@ class RegionEditing:
         anchor = self.model.tracks[row].clips[index]
         self.insert_regions([(r + target - row, clip.model_copy(update={"beat": max(0, clip.beat + beat - anchor.beat)},
                                                                 deep=True))
-                             for r, _, clip in self.selected_regions()])
+                             for r, _, clip in self.selected_regions()],
+                            [self.region_curves(r, clip) for r, _, clip in self.selected_regions()])
 
     def nudge(self, direction):
         step = direction * (self.model.snap_step or 1 / 16)
-        self.map_regions(lambda clip: clip.model_copy(update={"beat": max(0, min(MAX_START_BEAT, clip.beat + step))}))
+        self.shift_regions(step)
 
     def move_to_playhead(self):
         if regions := self.selected_regions():
             shift = min(MAX_START_BEAT, self.playhead_beat()) - min(clip.beat for _, _, clip in regions)
-            self.map_regions(lambda clip: clip.model_copy(update={"beat": min(MAX_START_BEAT, clip.beat + shift)}))
+            self.shift_regions(shift)
+
+    def shift_regions(self, beats):
+        moves = [(row, index, clip, max(0, min(MAX_START_BEAT, clip.beat + beats))) for row, index, clip in self.selected_regions()]
+
+        def shift():
+            self.move_curves([(row, clip, row, beat) for row, _, clip, beat in moves])
+            for row, index, clip, beat in moves:
+                self.model.tracks[row].clips[index] = clip.model_copy(update={"beat": beat})
+
+        if any(clip.beat != beat for _, _, clip, beat in moves):
+            self.change(shift)
+
+    def move_curves(self, moves):
+        """Move the automation below regions: [(row, region, new row, new beat)]."""
+        curves = [self.region_curves(row, clip) for row, clip, _, _ in moves]
+        for (row, clip, _, _), below in zip(moves, curves):
+            if below:
+                cleared(self.model.tracks[row], clip.beat, clip.beat + self.model.region_beats(clip))
+        for (_, _, row, beat), below in zip(moves, curves):
+            laid(self.model.tracks[row], below, beat)
 
     # ----------------------------------------------------------- region edit
     def edit_clip(self, row, index, clip, peaks=None, processed=None, rerender=False):

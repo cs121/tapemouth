@@ -97,12 +97,14 @@ struct PluginNode : Node, NoteSink, juce::AudioPlayHead {
     juce::MidiBuffer midi;
     PositionInfo now;
     std::vector<double> turned;
+    int bent = -1, sent[129];  // the last values, so that only changes are sent
     struct Pair { int left = -1, right = -1; } input, side;  // channels of the buffer, equal for a mono bus
     std::vector<Pair> outputs;
 
     PluginNode(std::shared_ptr<juce::AudioPluginInstance> instance, uint64_t key, double hz, bool instrument)
         : Node(kPlugin, hz, instrument ? 0 : instance->getLatencySamples()), plugin(std::move(instance)), id(key),
           turned(static_cast<size_t>(plugin->getParameters().size()), -1.0) {
+        std::fill(std::begin(sent), std::end(sent), -1);
         buffer.setSize(std::max({2, plugin->getTotalNumInputChannels(), plugin->getTotalNumOutputChannels()}), kQuantum);
         midi.ensureSize(4096);
         input = pair(true, 0), side = pair(true, 1);
@@ -154,9 +156,14 @@ struct PluginNode : Node, NoteSink, juce::AudioPlayHead {
         midi.addEvent(velocity > 0 ? juce::MidiMessage::noteOn(1, pitch, static_cast<float>(velocity))
                                    : juce::MidiMessage::noteOff(1, pitch), offset);
     }
-    void wheel(int offset, double bend, double depth) override {
-        midi.addEvent(juce::MidiMessage::pitchWheel(1, std::clamp(static_cast<int>(8192 + 8191 * bend), 0, 16383)), offset);
-        midi.addEvent(juce::MidiMessage::controllerEvent(1, 1, std::clamp(static_cast<int>(127 * depth), 0, 127)), offset);
+    void wheel(int offset, double bend) override {
+        const int now_at = std::clamp(static_cast<int>(8192 + 8191 * bend), 0, 16383);
+        if (std::exchange(bent, now_at) != now_at) midi.addEvent(juce::MidiMessage::pitchWheel(1, now_at), offset);
+    }
+    void control(int offset, int number, double goal) override {
+        const int now_at = std::clamp(static_cast<int>(std::lround(127 * goal)), 0, 127);
+        if (std::exchange(sent[number], now_at) == now_at) return;
+        midi.addEvent(number == 128 ? juce::MidiMessage::channelPressureChange(1, now_at) : juce::MidiMessage::controllerEvent(1, number, now_at), offset);
     }
     void silence() override { midi.addEvent(juce::MidiMessage::allNotesOff(1), 0); }
     void clock(double bpm, double beat, const Meter& meter, double seconds, bool rolling) override {
@@ -256,7 +263,11 @@ struct Instance {
         auto list = in.list<Event>();
         for (size_t n = in.count(24); n--;) {
             Control c;
-            c.origin = in.whole(), c.bend = in.curve(), c.depth = in.curve();
+            c.origin = in.whole(), c.bend = in.curve(), c.depth = in.curve(), c.level = in.curve();
+            for (auto k = in.count(16); k--;) {
+                const int number = std::clamp(in.integer(), 0, 128);
+                c.raw.emplace_back(number, in.curve());
+            }
             result->controls.push_back(std::move(c));
         }
         int64_t start = INT64_MIN, reach = INT64_MIN;

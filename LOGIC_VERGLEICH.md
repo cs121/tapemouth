@@ -24,8 +24,9 @@ Stand 30.12.2026. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 | Bounce in Place | Region und Spur | ja |
 | Cycle, Marker, Snap | vorhanden | ja |
 | Take-Ordner und Quick Swipe Comping | aufklappbare Takes, Ziehen über einen Take übernimmt den Abschnitt | ja |
-| Automation Read, Touch, Latch | Lautstärke, Panorama und alle Plug-in-Regler, keine Regionsautomation | ja |
+| Automation Read, Touch, Latch | Lautstärke, Panorama und alle Plug-in-Regler. Die Automation wandert mit den Regionen, eine eigene Regionsautomation gibt es nicht | ja |
 | Tempospur, Taktwechsel | Tempo- und Taktpunkte, gleitende Tempoänderungen, wechselndes Raster, MIDI-Import und -Export | ja |
+| Abschnitte wiederholen, Stille einfügen, Zeit ausschneiden | im Cycle-Bereich über alle Spuren, samt Automation, Markern, Akkorden, Tempo und Takt | ja |
 | Spuren ausblenden | Strg+H und H | ja |
 | Spuralternativen | bis zu 16 Fassungen je Spur | ja |
 | Track Stacks | aufklappbare Summenstapel mit eigener Hauptspur über 16 Busse, keine verschachtelten Ordner | teilweise |
@@ -49,7 +50,7 @@ Stand 30.12.2026. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 | Logic Pro | Tapemouth | Stand |
 | --- | --- | --- |
 | Piano Roll, Step Sequencer, Quantisierung, Musical Typing | vorhanden | ja |
-| Spielen mit Keyboard | Anschlag, Haltepedal, Pitch Bend, Modulationsrad und Aftertouch, kein MPE | teilweise |
+| Spielen mit Keyboard | Anschlag, Haltepedal, Pitch Bend, Modulationsrad, Aftertouch, Expression und Breath, kein MPE | teilweise |
 | MIDI FX | sechs Effekte, bis zu acht je Spur, auch beim Live-Spiel; kein Scripter oder Modulator | teilweise |
 | Alchemy, Sampler, Drum Machine Designer | Synthesizer mit Wavetables, Saiten- und Körpermodell, zwei Filtern und freier Modulation; Sampler mit Zonen, Anschlagstufen, Wechselsamples, Schleifen, Spielweisen und SFZ-Import; Drum Kit Designer mit Mikrofonen. Additive Obertöne in vier Stufen mit Überblendung, granularer Sampler. Morphing zwischen zwei Aufnahmen fehlt | ja |
 | Session Players | regelbasierte MIDI-Begleitung für Drums, Bass und Keys nach Akkordstufen oder Akkordspur | teilweise |

@@ -7,6 +7,7 @@ struct TestPlugin : juce::AudioProcessor, juce::AudioProcessorParameter::Listene
     juce::AudioParameterFloat *level, *crash, *clock, *late, *hand, *keyed;
     std::vector<float> delayed = std::vector<float>(2 * kDelay);
     int at = 0, held = 0, high = 0;
+    float loud = 1, wheel = 0, pressed = 0;  // expression, modulation wheel and channel pressure
 
     TestPlugin() : AudioProcessor(TEST_INSTRUMENT
             ? BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo()).withOutput("High", juce::AudioChannelSet::stereo())
@@ -44,12 +45,15 @@ struct TestPlugin : juce::AudioProcessor, juce::AudioProcessorParameter::Listene
                 int& keys = message.getNoteNumber() < 72 ? held : high;
                 if (message.isNoteOn()) ++keys;
                 else if (message.isNoteOff()) keys = std::max(0, keys - 1);
+                else if (message.isControllerOfType(11)) loud = static_cast<float>(message.getControllerValue()) / 127;
+                else if (message.isControllerOfType(1)) wheel = static_cast<float>(message.getControllerValue()) / 127;
+                else if (message.isChannelPressure()) pressed = static_cast<float>(message.getChannelPressureValue()) / 127;
                 else if (message.isAllNotesOff() || message.isAllSoundOff()) held = high = 0;
             }
             const float added = key && keyed->get() > 0.5f ? key[i] : 0.f;
             for (int c = 0; c < 2; ++c) {
                 auto& sample = audio.getWritePointer(c)[i];
-                if (TEST_INSTRUMENT) sample = held ? level->get() : 0.f;
+                if (TEST_INSTRUMENT) sample = held ? level->get() * loud * (1 + wheel - pressed / 2) : 0.f;
                 else sample = std::exchange(delayed[static_cast<size_t>(2 * at + c)], sample) * level->get() + added;
                 if (clock->get() > 0.5f) sample = beat;
                 if (TEST_INSTRUMENT && audio.getNumChannels() > 3) audio.getWritePointer(2 + c)[i] = high ? level->get() / 2 : 0.f;

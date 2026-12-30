@@ -18,6 +18,7 @@ from audio.engine_effects import Curves, EffectSpec, PLUGIN, describe, identity,
 from audio.engine_process import Message
 from audio.flex_time import warp
 from audio.instruments import BEND_RANGE, drum_note
+from audio.midi import NUMBERS
 from audio.midi_fx import apply_midi_fx
 from audio.native_effects import resolved
 from audio.region_stretch import method
@@ -25,7 +26,7 @@ from audio.sampler import MAPS
 from audio.samples.waveform_edit import apply_sample_edits
 from audio.stream_cache import cache_for
 from audio.wavetables import table_file
-from models.arrangement import GroupBus
+from models.arrangement import CONTROLS, NEUTRAL, GroupBus
 from models.instrument import FilterType, LfoShape, Source, Target, Warp, Waveform
 from models.musical_time import MusicalTime
 from models.processing import SIDECHAIN_KINDS, Effect
@@ -48,6 +49,7 @@ CHOICES = {name: {value: float(number) for number, value in enumerate(values)} f
     (("filter1", "filter2"), get_args(FilterType)), (("lfo1_shape", "lfo2_shape"), get_args(LfoShape)),
     (("mode",), ("poly", "mono", "legato"))) for name in names}
 SOURCES, TARGETS = get_args(Source), get_args(Target)
+CONTROLLERS = {**NUMBERS, "aftertouch": 128}  # MIDI numbers for plug-ins, 128 is the pressure of the channel
 REACH = {"fm": 10, "cutoff": 6, "cutoff 2": 6, "resonance": 10}  # of a full modulation, in the unit of its target
 MODULATIONS = 8
 SYNTH_SIZE = len(SYNTH_FIELDS) + 3 * MODULATIONS + 2
@@ -69,8 +71,10 @@ class Events:
             message.text(path)
         message.array(self.data, EVENT)
         message.whole(len(self.controls))
-        for origin, bend, depth in self.controls:
-            message.whole(origin).curve(*bend).curve(*depth)
+        for origin, bend, depth, level, raw in self.controls:
+            message.whole(origin).curve(*bend).curve(*depth).curve(*level).whole(len(raw))
+            for number, curve in raw:
+                message.whole(number).curve(*curve)
         return message
 
 
@@ -167,8 +171,10 @@ def add_audio_region(events, clip, clock, rate, samples, cancelled, draft=None):
                    cut=round(LOOP_FADE * rate) if length < period else 0, **fades)
 
 
-def wheel_curves(clip, clock, rate, origin):
-    """Pitch bend in semitones and vibrato depth. A step becomes a ramp of 8 ms."""
+def wheel_curves(clip, clock, rate, origin, used=()):
+    """What the wheels do during a pass of a region: pitch bend in semitones, vibrato depth and level for the own instruments,
+    and [(number, curve)] for a plug-in. `used` names what other regions of the track move, so that it returns to rest here.
+    A step becomes a ramp of 8 ms."""
     half = 0.004 * rate
 
     def curve(points, scale):
@@ -184,12 +190,19 @@ def wheel_curves(clip, clock, rate, origin):
                 values.append(value * scale)
         return frames, values
 
-    bend = curve(clip.played_controls("pitch_bend"), BEND_RANGE)
-    wheel, pressure = (curve(clip.played_controls(name), 1) for name in ("modulation", "aftertouch"))
-    if wheel[0] and pressure[0]:
-        marks = sorted({*wheel[0], *pressure[0]})
-        wheel = marks, np.minimum(1, np.interp(marks, *wheel) + np.interp(marks, *pressure))
-    return bend, wheel if wheel[0] else pressure
+    def played(name):
+        rest = NEUTRAL.get(name, 0.0)
+        return clip.played_controls(name) or ([(0.0, rest), (clip.beats, rest)] if name in used else [])
+
+    bend = curve(played("pitch_bend"), BEND_RANGE)
+    if used:
+        return bend, ([], []), ([], []), [(CONTROLLERS[name], curve(played(name), 1)) for name in CONTROLS[1:] if name in used]
+    depths = [found for name in ("modulation", "aftertouch", "breath") if (found := curve(clip.played_controls(name), 1))[0]]
+    if len(depths) > 1:
+        marks = sorted({at for frames, _ in depths for at in frames})
+        depths = [(marks, np.minimum(1, sum(np.interp(marks, *depth) for depth in depths)))]
+    frames, level = curve(clip.played_controls("expression"), 1)
+    return bend, depths[0] if depths else ([], []), (frames, [value * value for value in level]), []
 
 
 def add_midi_region(events, track, clip, clock, rate, samples, cancelled):
@@ -224,9 +237,10 @@ def add_notes(events, track, clip, start, end, clock, rate, samples):
 
     if hosted or instrument.kind != "drums":
         control = 0
-        bend, depth = wheel_curves(clip, clock, rate, start - clock.seconds(clip.beat) * rate)
-        if bend[0] or depth[0]:
-            events.controls.append((start, bend, depth))
+        used = {name for name in CONTROLS for other in track.clips if other.is_midi and getattr(other, name)} if hosted else ()
+        curves = wheel_curves(clip, clock, rate, start - clock.seconds(clip.beat) * rate, used)
+        if curves[3] or any(frames for frames, _ in curves[:3]):
+            events.controls.append((start, *curves))
             control = len(events.controls)
         placed = []
         for beat, length, pitch, velocity in notes:
