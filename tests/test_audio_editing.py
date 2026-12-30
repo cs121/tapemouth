@@ -197,3 +197,19 @@ def test_stems_add_up_and_take_the_mix_apart(tmp_path, desk):  # noqa: F811
     assert view.model.tracks[0].clips[0].mute and all(track.clips[0].beat == 3 for track in view.model.tracks[1:])
     desk.window.undo()
     assert len(view.model.tracks) == 1 and not view.model.tracks[0].clips[0].mute
+
+
+def test_changes_during_the_work_are_kept(tmp_path, desk):  # noqa: F811
+    view, samples = desk.view, desk.window.workstation.samples
+    sample = add(samples, tmp_path / "a.wav", drums(np.arange(0, 2, 0.5), 2))
+    clips = [AudioClip(name=name, sample_id=sample, duration=2, beat=beat) for name, beat in (("A", 0), ("B", 8))]
+    view.set_model(Arrangement(tracks=[AudioTrack(name="T", clips=clips)]))
+    desk.window.checkpoint()
+    view.stretch_region(0, 1, 6)
+    view.model.tracks[0].clips.pop(0)  # the region has another number now
+    desk.wait(lambda: view.model.tracks[0].clips[0].sample_id != sample)
+    assert view.model.tracks[0].clips[0].name == "B" and view.model.tracks[0].clips[0].length == pytest.approx(3, abs=1e-3)
+    view.stretch_region(0, 0, 4)
+    view.model.tracks[0].clips.clear()
+    desk.wait()
+    assert not view.model.tracks[0].clips and not desk.errors

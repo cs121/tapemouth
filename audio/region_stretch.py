@@ -105,9 +105,10 @@ def restretched(clip, factor, samples):
 
 
 def tempo_factor(clip, clock):
-    """How much longer a region has to get that follows the tempo, 1 while it fits."""
+    """How much longer a region has to get that follows the tempo, 1 while it fits or cannot follow any further."""
     if not clip.follow_bpm:
         return 1.0
     beats = clip.length * clip.follow_bpm / 60
     factor = clock.span(clip.beat, clip.beat + beats) / clip.length
-    return factor if abs(factor - 1) > 1e-4 else 1.0
+    stretched = clip.origin.factor if clip.origin is not None and clip.origin.result == clip.sample_id else 1
+    return factor if abs(factor - 1) > 1e-4 and SHORTEST <= stretched * factor <= LONGEST else 1.0

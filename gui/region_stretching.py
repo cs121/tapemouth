@@ -39,21 +39,36 @@ class RegionStretching:
         factor = self.model.clock.span(clip.beat, clip.beat + beats) / clip.length
         self.restretch({(row, index): factor}, lambda clip: clip.model_copy(update={"loop_beats": 0}))
 
+    def place_of(self, clip, row, index):
+        """Where a region is after work in the background, or None when it was changed or removed meanwhile."""
+        tracks = self.model.tracks
+        if row < len(tracks) and index < len(tracks[row].clips) and tracks[row].clips[index] == clip:
+            return row, index
+        return next(((r, i) for r, track in enumerate(tracks) for i, other in enumerate(track.clips) if other == clip), None)
+
     def restretch(self, factors, finish=lambda clip: clip, message="Stretching region…", update=None, joined=False):
         """Stretch the regions {(row, index): factor} and lay the results of `finish` in their places.
 
         `update` holds fields that change before. `joined` makes one undo step of this and the change before.
         """
         samples, tracks = self.window.workstation.samples, self.model.tracks
-        clips = {place: tracks[place[0]].clips[place[1]].model_copy(update=update or {}) for place in factors}
+        before = {(row, index): tracks[row].clips[index] for row, index in factors}
+        clips = {place: clip.model_copy(update=update or {}) for place, clip in before.items()}
 
         def work():
             return {place: restretched(clip, factors[place], samples) for place, clip in clips.items()}
 
         def finished(results):
+            found = {place: self.place_of(clip, *place) for place, clip in before.items()}
+            if not any(found.values()):
+                self.check_tempo()
+                return
+
             def apply():
-                for (row, index), (clip, peaks) in results.items():
-                    clip = finish(clip)
+                for place, (clip, peaks) in results.items():
+                    if found[place] is None:
+                        continue
+                    (row, index), clip = found[place], finish(clip)
                     self.timeline.peaks[clip.source_key] = peaks
                     self.model.tracks[row].clips[index] = clip
             steps = len(self.window.history)
@@ -106,12 +121,16 @@ class RegionStretching:
             return tracks
 
         def finished(tracks):
+            if (place := self.place_of(clip, row, index)) is None or not self.track_room(len(tracks)):
+                return
+
             def apply():
+                row, index = place
                 source = self.model.tracks[row]
                 source.clips[index] = clip.model_copy(update={"mute": True})
-                for place, (name, region, peaks) in enumerate(tracks):
+                for number, (name, region, peaks) in enumerate(tracks, 1):
                     self.timeline.peaks[region.source_key] = peaks
-                    self.model.tracks.insert(row + 1 + place, source.model_copy(deep=True, update={
+                    self.model.tracks.insert(row + number, source.model_copy(deep=True, update={
                         "uid": "", "name": name, "clips": [region], "cells": {}, "alternatives": [], "alternative": 0, "color": None}))
                 self.select(row + 1, 0)
             self.change(apply)
@@ -171,8 +190,8 @@ class RegionStretching:
         def show(result):
             if result is None:
                 self.window.fail("No beat found in this region.")
-            else:
-                use(row, index, *result)
+            elif (place := self.place_of(clip, row, index)) is not None:
+                use(*place, *result)
 
         self.window.start("Detecting tempo…", analyse, show)
 
