@@ -1,5 +1,9 @@
 # Changelog
 
+## Unveröffentlicht
+
+- Der MIDI-Import wählt zu jeder Stimme das passende Instrument, bisher klang alles außer Schlagzeug nach E-Piano. Installierte Aufnahmen haben Vorrang. **File → Import Audio or MIDI…** und der Browser legen für MIDI-Dateien immer neue Spuren an.
+
 ## 2.1.1 (2026-12-31)
 
 - Beat Bender knackst nicht mehr, wenn **Soft** hoch eingestellt ist und viele Schnitte dicht aufeinander folgen.

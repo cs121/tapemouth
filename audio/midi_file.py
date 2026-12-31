@@ -14,6 +14,8 @@ MAX_BYTES = 16 * 1024 * 1024
 class MidiPart:
     name: str
     channel: int
+    program: int | None = None  # General MIDI instrument, None when the file names none
+    hint: str = ""  # track and instrument name, when they describe this part alone
     notes: list = field(default_factory=list)
     wheels: dict = field(default_factory=dict)
 
@@ -29,6 +31,7 @@ class MidiSong:
     markers: list = field(default_factory=list)
     tempos: dict = field(default_factory=dict)
     meters: dict = field(default_factory=dict)
+    programs: dict = field(default_factory=dict)  # {channel: first program}, some files choose them all in one track
 
     def apply_time(self, model, offset=0):
         def bounded(bpm):
@@ -89,17 +92,20 @@ def read_midi(data):
         body = reader.take(length)
         if kind == b"MTrk":
             read_track(Reader(body), division, song)
-    song.parts = [part for part in song.parts if part.notes]
+    for part in song.parts:
+        if part.program is None:
+            part.program = song.programs.get(part.channel)
     return song
 
 
 def read_track(reader, division, song):
-    time, status, name = 0, 0, ""
-    held, parts = {}, {}
+    """Add one part for every channel and instrument of the track."""
+    time, status, name, instrument = 0, 0, "", ""
+    held, parts, programs, wheels = {}, {}, {}, {}
 
     def release(channel, pitch, end):
-        start, velocity = held.pop((channel, pitch))
-        part = parts.setdefault(channel, MidiPart("", channel))
+        start, velocity, program = held.pop((channel, pitch))
+        part = parts.setdefault((channel, program), MidiPart("", channel, program))
         beat = start / division
         if len(part.notes) < MAX_NOTES and beat < MAX_AUTOMATION_BEAT:
             part.notes.append(MidiNote(pitch=pitch, start=beat, length=max(1 / 64, (end - start) / division),
@@ -117,6 +123,8 @@ def read_track(reader, division, song):
             content = reader.take(reader.variable())
             if kind == 3 and not name:
                 name = content.decode("utf-8", "replace").strip()
+            elif kind == 4 and not instrument:
+                instrument = content.decode("utf-8", "replace").strip()
             elif kind == 6:
                 song.markers.append((time / division, content.decode("utf-8", "replace").strip()))
             elif kind == 0x51 and len(content) == 3:
@@ -143,17 +151,22 @@ def read_track(reader, division, song):
                 if (channel, first) in held:
                     release(channel, first, time)
                 if command == 0x90 and second:
-                    held[channel, first] = time, second
+                    held[channel, first] = time, second, programs.get(channel)
+            elif command == 0xC0:
+                programs[channel] = first
+                song.programs.setdefault(channel, first)
             elif (wheel := decode_wheel(command, first, second)) is not None and time / division < MAX_AUTOMATION_BEAT:
                 name_of_wheel, value = wheel
-                part = parts.setdefault(channel, MidiPart("", channel))
-                part.wheels.setdefault(name_of_wheel, []).append((time / division, value))
+                wheels.setdefault(channel, {}).setdefault(name_of_wheel, []).append((time / division, value))
         else:
             raise ValueError("The MIDI file contains an event without a status.")
     for channel, pitch in tuple(held):
         release(channel, pitch, time)
-    for channel, part in sorted(parts.items()):
-        part.name = name or f"MIDI Channel {channel + 1}"
+    found = sorted((part for part in parts.values() if part.notes), key=lambda part: part.channel)
+    for part in found:
+        if len(found) == 1:  # otherwise it is the name of the song
+            part.name, part.hint = name, f"{name} {instrument}".strip()
+        part.wheels = wheels.get(part.channel, {})
         part.notes.sort(key=lambda note: (note.start, note.pitch))
         song.parts.append(part)
 

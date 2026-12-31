@@ -20,7 +20,6 @@ from audio.engine_session import render_arrangement
 from audio.flex_time import warp_peaks
 from audio.live_instrument import LiveInstrument
 from audio.midi_file import read_midi, write_midi
-from audio.patches import PATCHES
 from audio.samples.waveform_edit import apply_sample_edits
 from gui.arrangement_mixer import ArrangementMixer, channel_level
 from gui.arrangement_timeline import TOOLS, ArrangementTimeline, clip_peaks
@@ -59,6 +58,7 @@ from models.arrangement import (
     MAX_CLIPS, MAX_MARKERS, MAX_NOTES, MAX_START_BEAT, MAX_TRACKS, Arrangement, AudioClip, AudioTrack, Marker, MidiClip,
 )
 from models.chords import ChordMark
+from services.midi_instruments import instruments_for
 from services.storage import atomic_write
 
 KEYS = tuple(f"{tonic} {mode}" for mode in ("major", "minor")
@@ -166,7 +166,7 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
             (timeline.selected, self.select), (timeline.selection_toggled, self.toggle_selection),
             (timeline.moved, self.move_clip), (timeline.edited, self.edit_clip),
             (timeline.range_selected, self.select_range), (timeline.seeked, self.seek),
-            (timeline.switched, self.toggle), (timeline.imported, self.import_files),
+            (timeline.switched, self.toggle), (timeline.imported, partial(self.import_files, onto=True)),
             (timeline.automation_edited, self.edit_automation), (timeline.waveform_requested, self.open_waveform_at),
         ):
             signal.connect(slot)
@@ -968,11 +968,11 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
         if files:
             self.import_files(files, self.selection[0], self.playhead_beat() if beat is None else beat)
 
-    def import_files(self, paths, row, beat):
+    def import_files(self, paths, row, beat, onto=False):
         midi = [path for path in map(Path, paths) if path.suffix.lower() in (".mid", ".midi")]
         audio = [path for path in map(Path, paths) if path not in midi]
         for path in midi:
-            self.import_midi(path, row, beat)
+            self.import_midi(path, row if onto else -1, beat)
         if not audio:
             return
 
@@ -990,7 +990,8 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
         self.import_clips(load, row, len(audio))
 
     def import_midi(self, path, row, beat):
-        """Import a MIDI file. A single part goes to the target instrument track, otherwise each part gets its own."""
+        """Import a MIDI file. A single part goes to the target instrument track, otherwise each part gets its own
+        with the instrument that fits it best."""
         try:
             song = read_midi(path.read_bytes())
         except (OSError, ValueError) as exc:
@@ -1007,10 +1008,12 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
         timing = model.model_copy()
         if first_import:
             song.apply_time(timing, beat)
+        sounds = [] if onto else instruments_for(song.parts)
+        names = [part.name or (path.stem if onto else sounds[number][0].patch) for number, part in enumerate(song.parts)]
         regions = []
-        for part in song.parts:
+        for name, part in zip(names, song.parts):
             end = max(note.start + note.length for note in part.notes)
-            regions.append(MidiClip(name=(part.name or path.stem)[:100], beat=beat, beats=timing.clock.ceil_bar(beat + end) - beat,
+            regions.append(MidiClip(name=name[:100], beat=beat, beats=timing.clock.ceil_bar(beat + end) - beat,
                                     notes=part.notes[:MAX_NOTES], **part.curves()))
 
         def add():
@@ -1022,8 +1025,7 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
                 model.tracks[row].clips.append(regions[0])
                 self.select(row, len(model.tracks[row].clips) - 1)
                 return
-            for part, region in zip(song.parts, regions):
-                instrument, effects = PATCHES["Drum Kit" if part.channel == 9 else "Keys"][0]
+            for (instrument, effects), region in zip(sounds, regions):
                 model.tracks.append(AudioTrack(name=region.name, kind="instrument", instrument=instrument,
                                                effects=effects, clips=[region]))
             self.select(len(model.tracks) - 1, 0)

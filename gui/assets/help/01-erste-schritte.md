@@ -16,7 +16,7 @@
 
 - **Vorlage.** Auf der Startseite oder unter **File → New from Template**. Die Spuren bringen passende Klänge und Effekte mit.
 - **Leer.** **Strg+Alt+N** öffnet **New Tracks**: Software-Instrument, Audio oder Drum Kit.
-- **Vorhandene Dateien.** Audio- oder MIDI-Dateien in das Fenster ziehen. Jede Datei bekommt eine Spur.
+- **Vorhandene Dateien.** Audio- oder MIDI-Dateien in das Fenster ziehen. Jede Audiodatei bekommt eine Spur, bei MIDI-Dateien jede Stimme eine Spur mit passendem Instrument.
 
 ## Ton einrichten
 
