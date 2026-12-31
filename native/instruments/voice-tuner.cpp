@@ -42,7 +42,7 @@ class VoiceTuner final : public Effect {
     PitchFinder finder;
     float period = 0, smoothLow = 0, slowLow = 0, correction = 0, target = 0, vowel = 0, sung = 60, steady = 0;
     bool voiced = false, held = false;
-    int unsure = 0, trailDue = 0;
+    int unsure = 0, leaps = 0, trailDue = 0;
     std::bitset<128> notes;
     Trail trail;
 
@@ -61,7 +61,7 @@ class VoiceTuner final : public Effect {
         period = rate * 0.008f;
         correction = target = vowel = steady = smoothLow = slowLow = 0;
         voiced = held = false;
-        unsure = 0;
+        unsure = leaps = 0;
         notes.reset();
         for (auto& s : singers) s = {};
     }
@@ -74,7 +74,8 @@ class VoiceTuner final : public Effect {
         const float before = sung;
         if (sure) {
             const float midi = midiOf(finder.hertz);
-            if (voiced && std::abs(midi - sung) > 9 && ++unsure < 4) return;  // most likely the wrong octave
+            if (voiced && std::abs(midi - sung) > 9 && ++leaps < 4) return;  // most likely the wrong octave, unless it stays
+            leaps = 0;
             sung = midi;
             period = rate / finder.hertz;
         }

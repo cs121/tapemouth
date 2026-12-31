@@ -238,6 +238,14 @@ int main(int argc, char** argv) {
             check(std::abs(r.first - r.second) < 0.06f, juce::String("voice ") + name + ": " + juce::String(r.first, 2) + " instead of " + juce::String(r.second, 2));
         }
         std::printf("\n");
+        synth->apply({"Check/Leap", {{"speed", 0}, {"human", 0}}});
+        for (const float second : {69.f, 45.f, 67.f, 47.f, 76.f}) {  // leaps without a pause, sung 30 cents beside: the new note counts, not the old one
+            const auto leap = voice(4, {hertzOf(57.3f), hertzOf(second + 0.3f)}, 1, 0, false);
+            const auto out = run(*synth, leap);
+            const float first = pitchOf(out, 24000, 20000), next = pitchOf(out, 60000, 30000), back = pitchOf(out, 108000, 30000);
+            std::printf("  leap to %.0f: %.2f %.2f %.2f\n", second, first, next, back);
+            check(std::abs(first - 57) < 0.1f && std::abs(next - second) < 0.1f && std::abs(back - 57) < 0.1f, "large leaps are followed");
+        }
         synth->apply({"Check/Voices", {{"scale", 1}, {"speed", 0}, {"human", 0}, {"voice1Level", 1}, {"width", 0}}});
         const auto two = run(*synth, sung);
         check(tone(two, 48000, 65536, 261.63) > 0.1f * tone(two, 48000, 65536, 220), "a third in C major above A: " + juce::String(tone(two, 48000, 65536, 261.63)) + " " + juce::String(tone(two, 48000, 65536, 220)));
