@@ -49,7 +49,7 @@ const Reels& reels() {
                 for (int h = 1; h < 24; h += 2) b.push_back({0.5f * float(h) * hz, 0.34f * std::pow(float(h), -1.2f), 15});
                 break;
             default:  // wires and plates, no harmonic series
-                for (const auto& p : {Band{1, 1, 3.5f}, {1.414f, 0.42f, 3.5f}, {2.76f, 0.5f, 3.5f}, {3.53f, 0.24f, 3.5f}, {5.4f, 0.28f, 3.5f}, {6.93f, 0.15f, 3.5f}, {8.93f, 0.12f, 3.5f}, {12.4f, 0.06f, 3.5f}})
+                for (const auto& p : std::initializer_list<Band>{{1, 1, 3.5f}, {1.414f, 0.42f, 3.5f}, {2.76f, 0.5f, 3.5f}, {3.53f, 0.24f, 3.5f}, {5.4f, 0.28f, 3.5f}, {6.93f, 0.15f, 3.5f}, {8.93f, 0.12f, 3.5f}, {12.4f, 0.06f, 3.5f}})
                     if (p.hz * hz < 13000) b.push_back({p.hz * hz, p.level, p.cents});
             }
             return b;

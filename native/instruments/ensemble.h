@@ -2,6 +2,8 @@
 #pragma once
 #include "instrument.h"
 #include "../dsp.h"
+#include <map>
+#include <mutex>
 
 namespace tapemouth {
 struct Band { float hz, level, cents; };  // cents: how far the players stray

@@ -1,3 +1,4 @@
+#include "drone-reels.h"
 #include "editor.h"
 
 using namespace tapemouth;
@@ -18,7 +19,7 @@ const std::array<SamplePtr, 5>& sources() {
             s->data.setSize(k == 0 ? 1 : 2, size);
             s->data.clear();
             Random random;
-            static const auto sine = [] {
+            static const auto curve = [] {
                 std::array<float, 4097> table;
                 for (size_t i = 0; i < table.size(); ++i) table[i] = std::sin(tau * float(i) / 4096);
                 return table;
@@ -26,7 +27,7 @@ const std::array<SamplePtr, 5>& sources() {
             const auto look = [](double turns) {
                 const double x = (turns - std::floor(turns)) * 4096;
                 const int i = int(x);
-                return sine[size_t(i)] + (sine[size_t(i) + 1] - sine[size_t(i)]) * float(x - i);
+                return curve[size_t(i)] + (curve[size_t(i) + 1] - curve[size_t(i)]) * float(x - i);
             };
             const auto partial = [&](int channel, int turns, float gain, float phase, float sway = 0, int swayTurns = 1) {
                 auto* p = s->data.getWritePointer(channel);
@@ -87,6 +88,7 @@ const std::array<SamplePtr, 5>& sources() {
 class EuclideanDrone final : public Instrument {
     const float& sourceKind = knob("source", "Source", 0, 4, 0, {.help = "Built-in sound that the grains are cut from. A loaded file replaces it.",
                                    .choices = {"Pad", "Strings", "Choir", "Glass", "Wind"}});
+    const float& reel = knob("reel", "Reel", 0, 10, 0, {.help = "Ten more sources, old tapes and new rhythms. They sound instead of the one on the left.", .choices = kReels});
     const float& start = knob("start", "Source start", 0, 0.99f, 0, {.label = "Start", .help = "Where the used part of the source begins.", .smooth = false});
     const float& end = knob("end", "Source end", 0.01f, 1, 1, {.label = "End", .help = "Where the used part of the source ends.", .smooth = false});
     const float& position = knob("position", "Position", 0, 1, 0, {.help = "Offset of the read position inside the source."});
@@ -143,8 +145,8 @@ class EuclideanDrone final : public Instrument {
     float damping = 2, seconds = 16;
     juce::Reverb room;
 
-    const Sample& source() const { return sample(0) ? *sample(0) : *sources()[size_t(sourceKind)]; }
-    void prepare() override { sources(); room.setSampleRate(rate); }
+    const Sample& source() const { return sample(0) ? *sample(0) : reel > 0 ? *droneReels()[size_t(reel) - 1] : *sources()[size_t(sourceKind)]; }
+    void prepare() override { auto more = std::async(std::launch::async, [] { droneReels(); }); sources(), more.get(); room.setSampleRate(rate); }
     void silence() override { for (auto& v : voices) v.key = -1; room.reset(); shownPhase = -1; }
     int active() const override { int n = 0; for (auto& v : voices) n += v.key >= 0; return n; }
 
@@ -259,7 +261,7 @@ class EuclideanDrone final : public Instrument {
 
     Design design() const override {
         return {1000, 700, {
-            {"Source", {16, 64, 476, 210}, kCyan, {"source", "position", "pitch", "reverse"}, 4},
+            {"Source", {16, 64, 476, 210}, kCyan, {"source", "reel", "position", "pitch", "reverse"}, 5},
             {"Grains", {504, 64, 480, 210}, kViolet, {"grainSize", "density", "spray", "spread", "pan", "shape", "harmony", "harmonyMix"}, 8},
             {"Tone", {16, 286, 476, 116}, kBlue, {"cutoff", "resonance", "attack", "release", "space", "level"}, 6},
             {"Cycle", {504, 286, 240, 116}, kMint, {"sync", "bars", "cycle"}, 3},
@@ -276,7 +278,7 @@ class EuclideanDrone final : public Instrument {
         e.lane({16, 558, 968, 44}, "transpose", {}, kAmber);
         e.cloud({520, 90, 448, 92});
     }
-    SamplePtr builtin(int) const override { return sources()[size_t(find("source")->get())]; }
+    SamplePtr builtin(int) const override { const int k = int(find("reel")->get()); return k > 0 ? droneReels()[size_t(k) - 1] : sources()[size_t(find("source")->get())]; }
     std::vector<Preset> presets() const override {
         return {
             {"Ambient/Magical Ambience", {}},
@@ -311,6 +313,23 @@ class EuclideanDrone final : public Instrument {
             {"Texture/Glass Dust", routed({{"level", 1}, {"source", 3}, {"harmony", 1}, {"harmonyMix", 0.6f}, {"pitch", 12}, {"grainSize", 35}, {"density", 40}, {"spray", 2.5f}, {"cutoff", 7000}, {"depth", 0.5f}, {"transposeHits", 0}, {"bend", 0}, {"space", 0.55f}, {"pan", 0.8f}, {"curve1Length", 6}},
                 {{Motion::curve1, "density", 0.35}, {Motion::wheel, "grainSize", 0.5}})},
             {"Texture/Velvet Noise", {{"level", 1}, {"source", 4}, {"grainSize", 90}, {"density", 70}, {"spray", 1}, {"cutoff", 1800}, {"depth", 2}, {"filterSteps", 16}, {"filterHits", 11}, {"bars", 3}, {"transposeHits", 0}, {"bend", 0}, {"space", 0.35f}}},
+            {"Vintage/Wobbly Loop", routed({{"level", 0.8f}, {"reel", 1}, {"bars", 4}, {"cutoff", 1400}, {"depth", 0.8f}, {"spray", 0.02f}, {"textureHits", 0}, {"bend", 0.25f}, {"transposeHits", 0}, {"attack", 0.3f}, {"release", 1.4f}, {"space", 0.35f}, {"curve1Length", 7}},
+                {{Motion::curve1, "pitch", 0.004}, {Motion::wheel, "cutoff", 0.3}})},
+            {"Vintage/Numbers at Midnight", {{"level", 1}, {"reel", 2}, {"bars", 5}, {"cutoff", 3200}, {"depth", 1}, {"filterSteps", 13}, {"filterHits", 4}, {"grainSize", 320}, {"density", 16}, {"spray", 0.05f}, {"textureSteps", 11}, {"textureHits", 2}, {"texture", 0.5f}, {"bend", 0.6f}, {"transposeHits", 0}, {"pan", 0.5f}, {"attack", 0.4f}, {"release", 1.8f}, {"space", 0.45f}}},
+            {"Vintage/Dusty Upright", {{"level", 0.9f}, {"reel", 3}, {"bars", 4}, {"cutoff", 2600}, {"depth", 0.5f}, {"grainSize", 240}, {"density", 22}, {"spray", 0.005f}, {"textureHits", 0}, {"bend", 0.2f}, {"transposeHits", 0}, {"pan", 0.2f}, {"attack", 0.02f}, {"release", 1.2f}, {"space", 0.4f}}},
+            {"Vintage/Ballroom Ghosts", routed({{"level", 0.8f}, {"reel", 4}, {"bars", 5}, {"cutoff", 2000}, {"depth", 0.8f}, {"grainSize", 600}, {"density", 12}, {"spray", 0.15f}, {"textureHits", 0}, {"bend", 0.4f}, {"transposeHits", 0}, {"pan", 0.4f}, {"attack", 1.2f}, {"release", 3}, {"space", 0.8f}, {"curve1Length", 8}},
+                {{Motion::curve1, "cutoff", -0.2}, {Motion::wheel, "spray", 0.4}})},
+            {"Vintage/Old Power Station", {{"level", 0.7f}, {"reel", 5}, {"bars", 4}, {"cutoff", 420}, {"depth", 2.6f}, {"filterSteps", 7}, {"filterHits", 3}, {"resonance", 0.45f}, {"textureSteps", 13}, {"textureHits", 2}, {"texture", 0.4f}, {"bend", 0}, {"transposeHits", 0}, {"attack", 0.6f}, {"release", 2}, {"space", 0.55f}}},
+            {"Vintage/Reversed Reel", {{"level", 0.8f}, {"reel", 3}, {"reverse", 1}, {"bars", 5}, {"cutoff", 1800}, {"depth", 1}, {"grainSize", 500}, {"density", 14}, {"spray", 0.03f}, {"textureHits", 0}, {"bend", 0.5f}, {"interval1", 12}, {"interval2", 7}, {"interval3", 12}, {"interval4", 0}, {"transposeSteps", 9}, {"transposeHits", 2}, {"attack", 0.8f}, {"release", 2.6f}, {"space", 0.7f}}},
+            {"Modern/Concrete Grid", routed({{"level", 1}, {"reel", 6}, {"bars", 2}, {"cutoff", 1100}, {"depth", 3}, {"filterSteps", 16}, {"filterHits", 7}, {"resonance", 0.35f}, {"grainSize", 75}, {"density", 64}, {"spray", 0}, {"textureHits", 0}, {"bend", 0}, {"transposeHits", 0}, {"pan", 0.2f}, {"attack", 0.005f}, {"release", 0.25f}, {"space", 0.2f}, {"curve1Length", 7}},
+                {{Motion::curve1, "cutoff", 0.25}, {Motion::wheel, "resonance", 0.5}})},
+            {"Modern/Warehouse Rumble", {{"level", 0.75f}, {"reel", 7}, {"bars", 2}, {"cutoff", 260}, {"depth", 2}, {"filterSteps", 16}, {"filterHits", 5}, {"resonance", 0.2f}, {"grainSize", 90}, {"density", 48}, {"spray", 0}, {"textureHits", 0}, {"bend", 0}, {"transposeHits", 0}, {"pan", 0.1f}, {"attack", 0.005f}, {"release", 0.4f}, {"space", 0.3f}}},
+            {"Modern/Vapour Trail", routed({{"level", 1}, {"reel", 8}, {"bars", 5}, {"harmony", 2}, {"harmonyMix", 0.3f}, {"cutoff", 2400}, {"depth", 1.4f}, {"spray", 0.3f}, {"textureHits", 0}, {"bend", 0}, {"transposeHits", 0}, {"pan", 0.7f}, {"attack", 1.4f}, {"release", 3.4f}, {"space", 0.75f}, {"curve1Length", 8}},
+                {{Motion::curve1, "cutoff", 0.2}, {Motion::pressure, "harmonyMix", 0.4}})},
+            {"Modern/Vowel Machine", {{"level", 1}, {"reel", 9}, {"bars", 2}, {"cutoff", 900}, {"depth", 3}, {"filterSteps", 16}, {"filterHits", 9}, {"grainSize", 110}, {"density", 44}, {"spray", 0}, {"textureHits", 0}, {"bend", 0}, {"transposeSteps", 16}, {"transposeHits", 3}, {"interval1", 12}, {"interval2", 7}, {"interval3", 12}, {"interval4", -12}, {"pan", 0.3f}, {"attack", 0.01f}, {"release", 0.35f}, {"space", 0.28f}}},
+            {"Modern/Glitch Weather", {{"level", 1}, {"reel", 10}, {"bars", 3}, {"cutoff", 4200}, {"depth", 1.4f}, {"filterSteps", 11}, {"filterHits", 4}, {"grainSize", 80}, {"density", 48}, {"spray", 0.01f}, {"textureSteps", 13}, {"textureHits", 3}, {"texture", 0.7f}, {"bend", 0}, {"transposeSteps", 9}, {"transposeHits", 2}, {"pan", 0.8f}, {"attack", 0.01f}, {"release", 0.8f}, {"space", 0.45f}}},
+            {"Modern/Slow Hydraulics", routed({{"level", 0.6f}, {"reel", 7}, {"pitch", -5}, {"bars", 4}, {"cutoff", 340}, {"depth", 3.4f}, {"filterSteps", 13}, {"filterHits", 5}, {"resonance", 0.6f}, {"grainSize", 300}, {"density", 24}, {"spray", 0.1f}, {"textureSteps", 9}, {"textureHits", 2}, {"texture", 0.5f}, {"bend", 5}, {"bendSteps", 7}, {"bendHits", 2}, {"transposeHits", 0}, {"attack", 0.3f}, {"release", 2.4f}, {"space", 0.6f}, {"curve1Length", 8}},
+                {{Motion::curve1, "resonance", 0.25}, {Motion::wheel, "cutoff", 0.35}})},
         };
     }
 public:

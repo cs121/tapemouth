@@ -9,6 +9,12 @@
 - **Separate into Stems** trennt mit einem trainierten Modell in Drums, Bass, Voice, Guitar, Piano und Other, deutlich sauberer als bisher. Die gewünschten Stems lassen sich wählen, die Arbeit zeigt ihren Fortschritt und lässt sich abbrechen. Das Modell (136 MB) lädt das Programm nach Bestätigung einmalig. Das bisherige Verfahren bleibt als **Quick** ohne Download.
 - HELIX: neue Bank **Vintage** mit 24 Klängen im Stil klassischer analoger Synthesizer, von Brass und Strings über Glocken bis zu Leads und Bässen.
 - HELIX: neue Seite **Analog** mit Oszillator-Sync, dessen Hüllkurvenfahrt, Pulsbreitenmodulation und einem Filter mit bis zu 24 dB je Oktave. Bestehende Projekte und Presets klingen unverändert. Ältere Versionen von HELIX öffnen neu gespeicherte Presets und Projekte nicht.
+- Fünf weitere Plug-ins haben Presets **Vintage** und **Modern**, zusammen 63. Bestehende Projekte und Presets klingen unverändert.
+  - Slice Sampler: acht neue Kits, von klassischen Drumcomputern bis Trap, Techno, Drum & Bass und Lo-Fi, gewählt mit **Bank**.
+  - Chord Vocoder: **Waves** für dichte Akkorde, **Sub** und **Drive**.
+  - Material Resonator: gestimmte Körper für E-Piano, Celesta, Kalimba, Handpan und Vibraphon, dazu **Pickup** und **Tremolo**.
+  - Vault Resonance: Streicher, Chor, Flöte, Orchester und Drähte als **Source**, **Tape** für den Klang alter Tonbänder.
+  - Euclidean Drone: zehn neue Quellen mit **Reel**, von Kurzwelle und altem Klavier bis zu Rhythmen für Techno.
 
 ## 2.1.1 (2026-12-31)
 

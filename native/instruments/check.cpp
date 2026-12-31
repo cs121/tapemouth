@@ -130,6 +130,24 @@ int main(int argc, char** argv) {
         synth->apply(synth->presets().front());
     }
 
+    if (synth->find("reel")) {  // every reel is a loop without a seam and sounds on the played note
+        for (int kind = 1; kind <= 10; ++kind) {
+            synth->apply({"Check/Reel", {{"reel", kind}, {"cutoff", 9000}, {"depth", 0}, {"spray", 0}, {"bend", 0}, {"textureHits", 0}, {"transposeHits", 0}, {"space", 0}, {"cycle", 6}}});
+            const auto reel = synth->builtin(0);
+            float steepest = 0, seam = 0;
+            for (int c = 0; c < 2; ++c) {
+                const float* p = reel->data.getReadPointer(c);
+                for (int i = 1; i < reel->size(); ++i) steepest = std::max(steepest, std::abs(p[i] - p[i - 1]));
+                seam = std::max(seam, std::abs(p[0] - p[reel->size() - 1]));
+            }
+            check(seam <= steepest, "no seam in " + reel->name + ": " + juce::String(seam) + " of " + juce::String(steepest));
+            const auto sound = render(*synth, {{0, juce::MidiMessage::noteOn(1, 45, 0.8f)}}, 6);
+            float on = 0, off = 0;
+            for (int h : {1, 2, 4, 8}) for (double c = -20; c <= 20; c += 5) on += tone(sound, 48000, 192000, 110 * h * std::exp2(c / 1200)), off += tone(sound, 48000, 192000, 110 * h * std::exp2((c + 150) / 1200));
+            check(on > 1.5f * off, reel->name + " sounds on the note: " + juce::String(on) + " beside " + juce::String(off));
+            check(db(loudest(sound)) > -30, reel->name + " is loud enough: " + juce::String(db(loudest(sound))));
+        }
+    }
     if (synth->find("harmony")) {
         const auto play = [&](int harmony) {
             synth->apply({"Check/Harmony", {{"harmony", harmony}, {"harmonyMix", 1}, {"depth", 0}, {"cutoff", 6000}, {"spread", 0}, {"textureHits", 0}, {"bend", 0}, {"transposeHits", 0}, {"space", 0}}});
