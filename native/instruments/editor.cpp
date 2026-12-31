@@ -1,17 +1,22 @@
 #include "editor.h"
 
 namespace tapemouth {
+void write(juce::Graphics& g, juce::Rectangle<int> at, const juce::String& s, float size, juce::Colour c, int align, bool bold) {
+    g.setFont(juce::FontOptions(size, bold ? juce::Font::bold : juce::Font::plain));
+    g.setColour(c);
+    g.drawFittedText(s, at, juce::Justification(align), 1, 0.8f);
+}
+bool Editor::offers(int source) const {
+    if (!synth.role.effect) return true;
+    if (source == Motion::key) return synth.role.key;
+    return synth.role.midi || (source != Motion::wheel && source != Motion::pressure);
+}
+
 namespace {
 using juce::Colour;
 using juce::Justification;
 using juce::Rectangle;
 constexpr int kTitle = 26, kRow = 88;
-
-void write(juce::Graphics& g, Rectangle<int> at, const juce::String& s, float size, Colour c, int align = Justification::centred, bool bold = false) {
-    g.setFont(juce::FontOptions(size, bold ? juce::Font::bold : juce::Font::plain));
-    g.setColour(c);
-    g.drawFittedText(s, at, Justification(align), 1, 0.8f);
-}
 
 // ---------------------------------------------------------------------- drawings
 class Wave final : public Display {
@@ -340,7 +345,7 @@ class Motions final : public Display {
         Editor& editor;
         const int source;
         int count = 0;
-        Chip(Editor& e, int s) : editor(e), source(s) { setMouseCursor(juce::MouseCursor::DraggingHandCursor); setTitle(kSources[size_t(s)].name); }
+        Chip(Editor& e, int s) : editor(e), source(s) { setMouseCursor(juce::MouseCursor::DraggingHandCursor); setTitle(e.synth.sourceName(s)); }
         void paint(juce::Graphics& g) override {
             const Colour c(kSources[size_t(source)].colour);
             const auto box = getLocalBounds().toFloat().reduced(0.5f);
@@ -348,7 +353,7 @@ class Motions final : public Display {
             g.fillRoundedRectangle(box, 6);
             g.setColour(c.withAlpha(count ? 0.95f : 0.45f));
             g.drawRoundedRectangle(box, 6, 1);
-            write(g, getLocalBounds().reduced(8, 0), kSources[size_t(source)].name, 13, Colour(kText), count ? Justification::centredLeft : Justification::centred, true);
+            write(g, getLocalBounds().reduced(8, 0), editor.synth.sourceName(source), 13, Colour(kText), count ? Justification::centredLeft : Justification::centred, true);
             if (count) write(g, getLocalBounds().reduced(8, 0), juce::String(count), 13, c, Justification::centredRight, true);
         }
         void mouseEnter(const juce::MouseEvent&) override { repaint(); }
@@ -460,7 +465,7 @@ public:
             const auto id = "curve" + juce::String(k + 1);
             for (const char* what : {"Length", "Mode", "Rate", "Smooth"}) addAndMakeVisible(dials.emplace_back(e, id + what, kSources[size_t(Motion::curve1 + k)].colour));
         }
-        for (int s = Motion::curve1; s < Motion::count; ++s) addAndMakeVisible(chips.emplace_back(e, s));
+        for (int s = Motion::curve1; s < Motion::count; ++s) if (e.offers(s)) addAndMakeVisible(chips.emplace_back(e, s));
     }
     void resized() override {
         const int side = 196, wide = (getWidth() - side - 16) / 2;
@@ -481,7 +486,7 @@ public:
             curves[size_t(k)].setBounds(area.withTrimmedRight(8));
         }
         const int left = getWidth() - side + 8, w = (side - 22) / 2;
-        for (int i = 0; i < 5; ++i) chips[size_t(2 + i)].setBounds(left + i % 2 * (w + 6), 6 + i / 2 * 34, w, 26);
+        for (int i = 0; i < int(chips.size()) - 2; ++i) chips[size_t(2 + i)].setBounds(left + i % 2 * (w + 6), 6 + i / 2 * 34, w, 26);
     }
     void refresh() override {
         help = "Drag a name onto a dial to move it. The dot beside the dial sets how far, a right-click removes it.";
@@ -504,7 +509,7 @@ public:
             g.setColour(Colour(kLine));
             g.drawRoundedRectangle(area.toFloat().reduced(0.5f), 9, 1);
         }
-        write(g, {getWidth() - side + 8 + (side - 22) / 2 + 6, 74, (side - 22) / 2, 26}, "drag to a dial", 12, Colour(kQuiet));
+        write(g, {getWidth() - side + 8 + (int(chips.size()) % 2 ? (side - 22) / 2 + 6 : 0), 74, (side - 22) / 2, 26}, "drag to a dial", 12, Colour(kQuiet));
     }
 };
 } // namespace
@@ -658,11 +663,11 @@ void Field::menuAt() {
     if (!movable()) { type(); return; }
     juce::PopupMenu menu_, sources;
     menu_.addItem(1, "Type a value...");
-    for (int s = Motion::curve1; s < Motion::count; ++s) sources.addItem(10 + s, kSources[size_t(s)].name);
+    for (int s = Motion::curve1; s < Motion::count; ++s) if (editor.offers(s)) sources.addItem(10 + s, editor.synth.sourceName(s));
     menu_.addSubMenu("Move with", sources);
     for (int n = 0; n < Motion::slots; ++n)
         if (const int source = int(editor.slot(n, Editor::source).get()); source && int(editor.slot(n, Editor::aim).get()) == target->code)
-            menu_.addItem(100 + n, "Remove " + juce::String(kSources[size_t(source)].name) + "   " + editor.slot(n, Editor::reach).text(editor.slot(n, Editor::reach).get()));
+            menu_.addItem(100 + n, "Remove " + editor.synth.sourceName(source) + "   " + editor.slot(n, Editor::reach).text(editor.slot(n, Editor::reach).get()));
     menu_.setLookAndFeel(&getLookAndFeel());
     menu_.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this), [self = juce::Component::SafePointer<Field>(this)](int id) {
         if (!self || !id) return;
@@ -691,7 +696,7 @@ void Field::Grip::mouseDrag(const juce::MouseEvent& e) {
     if (slot < 0 || e.mods.isPopupMenu()) return;
     auto& p = field.editor.slot(slot, Editor::reach);
     p.setValueNotifyingHost(p.convertTo0to1(std::clamp(from - float(e.getDistanceFromDragStartY()) / 120, -1.f, 1.f)));
-    field.editor.tell(juce::String(kSources[size_t(field.editor.slot(slot, Editor::source).get())].name) + " moves " + field.parameter->label + " by " + p.text(p.get()));
+    field.editor.tell(field.editor.synth.sourceName(int(field.editor.slot(slot, Editor::source).get())) + " moves " + field.parameter->label + " by " + p.text(p.get()));
 }
 void Field::Grip::mouseUp(const juce::MouseEvent& e) {
     if (slot >= 0 && !e.mods.isPopupMenu()) field.editor.slot(slot, Editor::reach).endChangeGesture();
@@ -898,7 +903,8 @@ void Editor::Canvas::paint(juce::Graphics& g) {
         write(g, title, s, 14, Colour(group.colour), Justification::centredLeft, true);
     }
     const int right = getWidth() - 16;
-    write(g, {right - 124, 12, 124, 18}, juce::String(e.shownVoices) + (e.shownVoices == 1 ? " voice" : " voices"), 12, Colour(kQuiet), Justification::centredRight);
+    write(g, {right - 124, 12, 124, 18}, !e.synth.role.effect ? juce::String(e.shownVoices) + (e.shownVoices == 1 ? " voice" : " voices")
+          : e.synth.getLatencySamples() ? juce::String(1000 * e.synth.getLatencySamples() / std::max(1., e.synth.getSampleRate()), 1) + " ms latency" : juce::String("no latency"), 12, Colour(kQuiet), Justification::centredRight);
     const float db = juce::Decibels::gainToDecibels(e.shownMeter, -60.f);
     for (int i = 0; i < 20; ++i) {
         const bool on = db > -60 + 3 * float(i);
@@ -918,7 +924,7 @@ void Editor::Canvas::paintOverChildren(juce::Graphics& g) {
     g.fillRoundedRectangle(tag.toFloat(), 6);
     g.setColour(Colour(look.colour));
     g.drawRoundedRectangle(tag.toFloat(), 6, 1.5f);
-    write(g, tag, look.name, 13, Colour(kText), Justification::centred, true);
+    write(g, tag, editor.synth.sourceName(editor.carried), 13, Colour(kText), Justification::centred, true);
 }
 
 void Editor::timerCallback() {
@@ -1046,7 +1052,7 @@ void Editor::connect(int source, Field& field) {
     int free = -1;
     for (int n = Motion::slots; --n >= 0;) {
         const int now = int(slot(n, Part::source).get());
-        if (now == source && int(slot(n, aim).get()) == field.target->code) { tell(juce::String(kSources[size_t(source)].name) + " already moves this dial"); return; }
+        if (now == source && int(slot(n, aim).get()) == field.target->code) { tell(synth.sourceName(source) + " already moves this dial"); return; }
         if (now == 0) free = n;
     }
     if (free < 0) { tell("All " + juce::String(Motion::slots) + " connections are in use. Remove one first."); return; }
@@ -1060,7 +1066,7 @@ void Editor::connect(int source, Field& field) {
         p.endChangeGesture();
     }
     field.refresh();
-    tell(juce::String(kSources[size_t(source)].name) + " moves " + field.parameter->label + ". Drag the dot beside the dial to set how far.");
+    tell(synth.sourceName(source) + " moves " + field.parameter->label + ". Drag the dot beside the dial to set how far.");
 }
 void Editor::disconnect(int n) {
     remember();
@@ -1109,7 +1115,7 @@ void Editor::vary() {
         for (auto& c : synth.controls) {
             auto& p = *c.parameter;
             const auto& id = p.paramID;
-            if (p.stepped() || p.look.motion || !p.look.smooth || id == "level" || id == "frequency" || id == "bpm" || id.endsWithIgnoreCase("pitch")) continue;
+            if (p.stepped() || p.look.motion || !p.look.smooth || id == "level" || id == "mix" || id == "frequency" || id == "bpm" || id.endsWithIgnoreCase("pitch")) continue;
             if (id.startsWith("pad") && (p.get() == p.initial || random.nextFloat() < 0.5f)) continue;
             const float before = p.get();
             const float v = std::clamp(p.convertTo0to1(before) + 0.16f * (2 * random.nextFloat() - 1), 0.f, 1.f);

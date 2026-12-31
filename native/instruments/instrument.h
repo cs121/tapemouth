@@ -206,11 +206,14 @@ struct VoiceBase {
     Stereo last;
 };
 
+// What the host connects. An effect gets its input in place, `key` adds a side chain.
+struct Role { bool effect = false, key = false, midi = true; };
+
 class Instrument : public juce::AudioProcessor {
 public:
-    explicit Instrument(juce::String name, int groups = 0, int variants = 0, int padOutputs = 0);
+    explicit Instrument(juce::String name, int groups = 0, int variants = 0, int padOutputs = 0, Role role = {});
     const juce::String getName() const override { return title; }
-    bool acceptsMidi() const override { return true; }
+    bool acceptsMidi() const override { return role.midi; }
     bool producesMidi() const override { return false; }
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
@@ -220,12 +223,15 @@ public:
     bool isBusesLayoutSupported(const BusesLayout& layout) const override {
         for (int i = 1; i < layout.outputBuses.size(); ++i)
             if (!layout.outputBuses[i].isDisabled() && layout.outputBuses[i] != juce::AudioChannelSet::stereo()) return false;
-        return layout.getMainInputChannelSet().isDisabled()
+        for (int i = 1; i < layout.inputBuses.size(); ++i)
+            if (const auto& bus = layout.inputBuses[i]; !bus.isDisabled() && bus != juce::AudioChannelSet::mono() && bus != juce::AudioChannelSet::stereo()) return false;
+        return (role.effect ? layout.getMainInputChannelSet() == juce::AudioChannelSet::stereo() : layout.getMainInputChannelSet().isDisabled())
             && layout.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
     }
     void prepareToPlay(double sampleRate, int) final;
     void releaseResources() final {}
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) final;
+    void processBlockBypassed(juce::AudioBuffer<float>&, juce::MidiBuffer&) final;
     void reset() final;
     void getStateInformation(juce::MemoryBlock&) final;
     void setStateInformation(const void*, int) final;
@@ -262,7 +268,9 @@ public:
     bool isDown(int key) const { return (lit[size_t(key) / 64].load() >> (key % 64)) & 1; }
 
     const juce::String title;
+    const Role role;
     const int groups, variants;
+    juce::String sourceName(int source) const;  // of the modulation
     std::deque<Control> controls;
     juce::String kitFolder;  // for the window, until the plug-in is closed
     std::atomic<float> meter{0}, shownPhase{-1}, zoom{1};
@@ -281,7 +289,9 @@ protected:
     virtual void silence() = 0;
     virtual int active() const = 0;
     virtual void note(int key, float velocity) = 0;
-    virtual void render(float* left, float* right, int frames) = 0;
+    virtual void render(float* left, float* right, int frames) = 0;  // an effect finds its input there
+    const float* key[2]{};                  // side chain of this block, read it from blockOffset on
+    const float* onlyDifference = nullptr;  // a switch: play what the effect takes away
     const Sample* sample(int index) const { return banks[size_t(reading)].slots[size_t(index)].get(); }
 
     // Free voices first, then the oldest released one, then the oldest.
@@ -307,9 +317,17 @@ private:
     void off(int key);
     void allOff();
     void readTransport();
+    void follow(const float* left, const float* right, int offset, int frames);
+    Stereo delayed(Stereo);
     void publish(const Bank& bank);
     static SamplePtr load(const juce::File& file, juce::String& problem);
     const float& level;
+    const float* mix = nullptr;
+    std::vector<Stereo> dry;  // the input, as late as the effect
+    size_t dryAt = 0;
+    std::array<float, 2> heard{};  // loudness of input and side chain
+    float soon = 0, lately = 0;  // two followers: an attack lifts the first above the second
+    int sinceAttack = 0;
     float loudness = 0, bendTarget = 1, wheelTarget = 0, smoothing = 1, falling = 1;
     unsigned clock = 0;
     bool pedal = false, fresh = true;
@@ -366,6 +384,16 @@ struct Rhythm {
         const float release = std::min(1.f, (1 - x) / (1 - hold));
         return std::min(1.f, x / std::min(0.5f, attack * count)) * release * release;
     }
+};
+
+// An effect: everything of an instrument without the notes.
+class Effect : public Instrument {
+public:
+    Effect(juce::String name, Role r) : Instrument(std::move(name), 0, 0, 0, r) {}
+protected:
+    double getTailLengthSeconds() const override { return 0.1; }
+    int active() const override { return 1; }
+    void note(int, float) override {}
 };
 
 const juce::StringArray kOffOn{"Off", "On"};

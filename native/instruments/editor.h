@@ -10,6 +10,8 @@ constexpr uint32_t kBack = 0xff0a1015, kPanel = 0xff101a21, kField = 0xff0c141a,
 
 class Editor;
 
+void write(juce::Graphics&, juce::Rectangle<int>, const juce::String&, float size, juce::Colour, int align = juce::Justification::centred, bool bold = false);
+
 // Name and colour of everything that can move a dial.
 struct SourceLook { const char* name; uint32_t colour; };
 constexpr std::array<SourceLook, Motion::count> kSources{{{"Off", kQuiet}, {"Curve 1", kMint}, {"Curve 2", kViolet}, {"Velocity", kAmber},
@@ -126,6 +128,7 @@ public:
     enum Part { source, reach, aim };
     Parameter& slot(int n, Part what) const { return *slots[size_t(n)][size_t(what)]; }
     int connections(int source) const;
+    bool offers(int source) const;  // whether this plug-in ever hears from it
     Instrument& synth;
     int pad = 0;
 private:

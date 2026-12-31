@@ -1,4 +1,4 @@
-"""Turn Sound Designer recipes into initial states of the separately loadable VST3 instruments."""
+"""The VST3 instruments and effects that come with the program. Recipes of the Sound Designer become initial states."""
 
 from base64 import b64encode
 from io import BytesIO
@@ -15,9 +15,14 @@ from models.preset import ExportSettings
 INSTRUMENTS = {"euclidean-drone": "Euclidean Drone", "vault-resonance": "Vault Resonance",
                "slice-sampler": "Slice Sampler", "material-resonator": "Material Resonator",
                "helix": "HELIX"}
+SOUND_EFFECTS = {"Voice Tuner": "Puts a voice in tune and adds voices that sing along",
+                 "Chord Vocoder": "Lets a voice speak through chords or through another track",
+                 "Beat Bender": "Repeats, reverses, stops and cuts the beat in steps",
+                 "Resonance Tamer": "Finds ringing and harsh frequencies and turns only them down",
+                 "Track Unmasker": "Makes room for another track, only where both get in each other's way"}
 
 
-def _register(samples, name):
+def _register(samples, name, instrument=True):
     """Only invoked by an explicit menu choice. Keep the project's local registration and blocklist rules."""
     path = instrument_folder() / f"{name}.vst3"
     catalog = PluginCatalog.of(samples)
@@ -35,7 +40,7 @@ def _register(samples, name):
             scanner.close()
         entry = catalog.entries[str(path)]
     for plugin in entry["plugins"]:
-        if plugin["instrument"] and plugin["maker"] == "Tapemouth" and plugin["name"] == name:
+        if plugin["instrument"] == instrument and plugin["maker"] == "Tapemouth" and plugin["name"] == name:
             return enlist(samples, path, plugin)
     raise ValueError(f"Cannot load {name}.vst3. " + (entry["problem"] or "Unexpected plug-in identity."))
 
@@ -69,6 +74,10 @@ def instrument_state(name, controls, sources):
         state.write(np.clip(np.rint(audio.T * 32768), -32768, 32767).astype("<i2").tobytes())
     state.write(pack("<i", -1))
     return _component_state(state.getvalue())
+
+
+def sound_effect(workstation, name):
+    return _register(workstation.samples, name, instrument=False)
 
 
 def _rhythm(prefix, rhythm):

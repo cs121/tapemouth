@@ -14,11 +14,11 @@ if(MSVC)
 endif()
 
 add_custom_target(instruments)
-function(sound_instrument target product code category)
+function(tapemouth_plugin target product code synth midi categories)
     juce_add_plugin(${target}
         PRODUCT_NAME "${product}" COMPANY_NAME "Tapemouth" BUNDLE_ID org.tapemouth.${target}
         PLUGIN_MANUFACTURER_CODE Tmth PLUGIN_CODE ${code}
-        FORMATS VST3 IS_SYNTH TRUE NEEDS_MIDI_INPUT TRUE VST3_CATEGORIES Instrument ${category}
+        FORMATS VST3 IS_SYNTH ${synth} NEEDS_MIDI_INPUT ${midi} VST3_CATEGORIES ${categories}
         COPY_PLUGIN_AFTER_BUILD TRUE VST3_COPY_DIR "${CMAKE_BINARY_DIR}/VST3")
     target_sources(${target} PRIVATE ${target}.cpp)
     # juce_add_plugin links this source-only module into every shared-code target.
@@ -30,16 +30,25 @@ function(sound_instrument target product code category)
     add_dependencies(instruments ${target}_VST3)
 endfunction()
 
-sound_instrument(euclidean-drone "Euclidean Drone" Eudr Synth)
-sound_instrument(vault-resonance "Vault Resonance" Vars Synth)
-sound_instrument(material-resonator "Material Resonator" Mtre Synth)
-sound_instrument(slice-sampler "Slice Sampler" Slsp Sampler)
+tapemouth_plugin(euclidean-drone "Euclidean Drone" Eudr TRUE TRUE "Instrument;Synth")
+tapemouth_plugin(vault-resonance "Vault Resonance" Vars TRUE TRUE "Instrument;Synth")
+tapemouth_plugin(material-resonator "Material Resonator" Mtre TRUE TRUE "Instrument;Synth")
+tapemouth_plugin(slice-sampler "Slice Sampler" Slsp TRUE TRUE "Instrument;Sampler")
+tapemouth_plugin(voice-tuner "Voice Tuner" Vctn FALSE TRUE "Fx;Pitch Shift")
+tapemouth_plugin(chord-vocoder "Chord Vocoder" Chvc FALSE TRUE "Fx;Filter")
+tapemouth_plugin(beat-bender "Beat Bender" Bbnd FALSE TRUE "Fx;Delay")
+tapemouth_plugin(resonance-tamer "Resonance Tamer" Rstm FALSE FALSE "Fx;EQ")
+tapemouth_plugin(track-unmasker "Track Unmasker" Trum FALSE FALSE "Fx;Dynamics")
 
-# Each instrument without a host: cmake --build ... --target instruments-check, then run the programs.
+# Each plug-in without a host: cmake --build ... --target instruments-check, then run the programs.
 add_custom_target(instruments-check)
-foreach(target euclidean-drone vault-resonance material-resonator slice-sampler)
-    add_executable(${target}-check EXCLUDE_FROM_ALL check.cpp)
-    target_link_libraries(${target}-check PRIVATE ${target} instrument-runtime)
-    set_target_properties(${target}-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/checks/$<0:>")
-    add_dependencies(instruments-check ${target}-check)
-endforeach()
+function(plugin_check source)
+    foreach(target ${ARGN})
+        add_executable(${target}-check EXCLUDE_FROM_ALL ${source})
+        target_link_libraries(${target}-check PRIVATE ${target} instrument-runtime)
+        set_target_properties(${target}-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/checks/$<0:>")
+        add_dependencies(instruments-check ${target}-check)
+    endforeach()
+endfunction()
+plugin_check(check.cpp euclidean-drone vault-resonance material-resonator slice-sampler)
+plugin_check(effect-check.cpp voice-tuner chord-vocoder beat-bender resonance-tamer track-unmasker)

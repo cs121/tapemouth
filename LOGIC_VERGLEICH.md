@@ -65,7 +65,7 @@ Stand 30.12.2026. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 | Logic Pro | Tapemouth | Stand |
 | --- | --- | --- |
 | Kanalzüge, Sends, Busse, Stereo-Ausgang | 16 Busse und ein gemeinsamer Hall, Sends vor oder nach dem Fader | ja |
-| Channel EQ, Compressor, Limiter, Noise Gate, Hall, Delay, Modulation | vorhanden, mit Modellen: Compressor vier, Hall vier, Vintage EQ drei, Stereo Delay drei. Dazu Multiband Compressor, De-Esser, Transient Shaper, Auto Filter, Guitar Amp und Rotor Cabinet. Spektrum im EQ, Anzeige der Pegelminderung | ja |
+| Channel EQ, Compressor, Limiter, Noise Gate, Hall, Delay, Modulation | vorhanden, mit Modellen: Compressor vier, Hall vier, Vintage EQ drei, Stereo Delay drei. Dazu Multiband Compressor, De-Esser, Transient Shaper, Auto Filter, Guitar Amp und Rotor Cabinet. Als eigene VST3-Effekte Tonhöhenkorrektur, Vocoder, Beat-Effekt, Resonanzunterdrückung und spektrales Side Chain. Spektrum im EQ, Anzeige der Pegelminderung | ja |
 | Gruppen | acht Gruppen für Volume, Mute und Solo, dazu VCA-Fader | ja |
 | Drumkit mit Kanalzug je Trommel | sechs Züge für Kick, Snare, Hi-Hat, Toms, Becken und Percussion, dazu der Zug des Kits | ja |
 | Side Chain | Compressor, Noise Gate, Auto Filter und VST3-Plug-ins, Quelle ist jede andere Spur | ja |

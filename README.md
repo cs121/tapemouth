@@ -167,6 +167,8 @@ Die meisten Sets sind gemeinfrei (CC0). Salamander Grand Piano, Rhodes Piano, Wu
 
 **Sound → Euclidean Drone…**, **Vault Resonance…**, **Slice Sampler…**, **Material Resonator…** und **HELIX…** laden jeweils ein mitgeliefertes VST3-Instrument auf einer neuen Spur. Im Sound Designer genügt ein Doppelklick unter **VST3 Instruments**. Ein passender Entwurf liefert die Startwerte. Der Instrumentenslot öffnet den Editor erneut. Die fünf Bundles lassen sich auch in anderen Hosts verwenden. [Bedienung, Übernahme von Presets und Build](docs/vst3-instrumente.md).
 
+**Tapemouth VST3** im Menü eines Insert-Slots enthält fünf eigene Effekte: **Voice Tuner** stimmt Gesang und fügt Begleitstimmen hinzu, **Chord Vocoder** lässt eine Stimme durch Akkorde oder eine andere Spur sprechen, **Beat Bender** wiederholt, dreht und stoppt den Beat in Schritten, **Resonance Tamer** senkt pfeifende und harte Frequenzen ab, **Track Unmasker** macht per Side Chain Platz für eine andere Spur. [Bedienung](docs/vst3-instrumente.md#effekte).
+
 **VST3 / AU** im Menü eines Insert-Slots oder des Instrument-Slots fügt ein Plug-in ein, sein Fenster öffnet sich von selbst. Plug-ins stehen in der gewünschten Reihenfolge zwischen den eingebauten Effekten, auf Spuren, Trommelzügen, Bussen und dem Stereo-Ausgang, bis zu 16 je Zug. Ziehen verschiebt sie, mit Alt entsteht eine Kopie. Sie hören Tempo und Position des Songs. Alle Einstellungen werden im Projekt gespeichert. Nur Plug-ins aus vertrauenswürdiger Quelle verwenden, denn sie führen eigenen Code aus.
 
 - **Automation.** Jeder Regler eines Plug-ins steht im Menü des Spurkopfs zur Wahl. In **Touch** und **Latch** schreiben Bewegungen im Plug-in-Fenster die Kurve. **Last Touched** zeigt den zuletzt bewegten Regler.

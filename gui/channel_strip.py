@@ -297,6 +297,7 @@ class ChannelStrip(QFrame):
                            bypass=lambda: self.view.bypass_effect(self.target, slot.index),
                            open_window=lambda: self.view.open_plugin(self.target, slot.index))
         menu.addSeparator()
+        self.view.fill_sound_effects(menu.addMenu("Tapemouth VST3"), self.target, slot.index)
         self.view.fill_hosted_menu(menu.addMenu("VST3 / AU"), False,
                                    lambda spec: self.view.insert_hosted(self.target, slot.index, spec))
         if effect is not None and effect.plugin is not None:

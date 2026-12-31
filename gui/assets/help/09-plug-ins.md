@@ -1,4 +1,18 @@
-# Plug-ins anderer Hersteller
+# Plug-ins
+
+## Mitgelieferte Effekte
+
+Im Menü eines Slots unter **Tapemouth VST3**:
+
+| Aufgabe | Effekt |
+| --- | --- |
+| Gesang stimmen, Begleitstimmen hinzufügen | **Voice Tuner** |
+| Stimme durch Akkorde oder eine andere Spur sprechen lassen | **Chord Vocoder** |
+| Beat wiederholen, umdrehen, anhalten | **Beat Bender** |
+| Pfeifen, Dröhnen und Härten entfernen | **Resonance Tamer** |
+| Platz für Gesang oder Kick schaffen | **Track Unmasker** |
+
+Beim **Track Unmasker** danach im Menü des Slots unter **Side Chain** die Spur wählen, die Platz braucht.
 
 ## Finden und einfügen
 

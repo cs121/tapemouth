@@ -1,6 +1,6 @@
-# Tapemouth-Instrumente als VST3
+# Tapemouth-Plug-ins als VST3
 
-Tapemouth liefert unter Windows und Linux fünf eigene Instrumente fest mit: Euclidean Drone, Vault Resonance, Slice Sampler, Material Resonator und HELIX. Sie laufen in Tapemouth und in anderen VST3-Hosts. Jedes Bundle enthält ein eigenes Stereo-Instrument mit MIDI-Eingang. Es benötigt weder Python noch einen laufenden Tapemouth-Prozess. Die Instrumente melden null Samples Zusatzlatenz.
+Tapemouth liefert unter Windows und Linux fünf eigene Instrumente fest mit: Euclidean Drone, Vault Resonance, Slice Sampler, Material Resonator und HELIX. Dazu kommen fünf [Effekte](#effekte): Voice Tuner, Chord Vocoder, Beat Bender, Resonance Tamer und Track Unmasker. Alle laufen in Tapemouth und in anderen VST3-Hosts. Jedes Bundle enthält ein Plug-in in Stereo. Es benötigt weder Python noch einen laufenden Tapemouth-Prozess. Die Instrumente melden null Samples Zusatzlatenz.
 
 ## Laden
 
@@ -10,7 +10,7 @@ Für einen anderen Host den Ordner mit den Bundles als Suchpfad hinzufügen oder
 
 ## Fenster
 
-Alle vier Instrumente außer HELIX teilen sich denselben Aufbau. Oben stehen Presets mit **<** und **>**, daneben **Vary** für eine leichte Zufallsvariation sowie **Undo** und **Redo**. Das Preset-Menü speichert und lädt eigene Klänge als `.tmpreset`. Die Regler sind nach Aufgabe gruppiert und zeigen ihre Einheit. Ein Doppelklick setzt einen Regler zurück, ein Rechtsklick öffnet ein Menü mit der Eingabe eines Werts und der Modulation. Die Zeile unten erklärt den Regler unter der Maus. Die Ecke unten rechts ändert die Fenstergröße.
+Alle Plug-ins außer HELIX teilen sich denselben Aufbau. Oben stehen Presets mit **<** und **>**, daneben **Vary** für eine leichte Zufallsvariation sowie **Undo** und **Redo**. Das Preset-Menü speichert und lädt eigene Klänge als `.tmpreset`. Die Regler sind nach Aufgabe gruppiert und zeigen ihre Einheit. Ein Doppelklick setzt einen Regler zurück, ein Rechtsklick öffnet ein Menü mit der Eingabe eines Werts und der Modulation. Die Zeile unten erklärt den Regler unter der Maus. Die Ecke unten rechts ändert die Fenstergröße.
 
 ## Regler bewegen lassen
 
@@ -30,6 +30,18 @@ Alle fünf Instrumente reagieren auf das Haltepedal, der Slice Sampler bei Pads 
 
 Eine neue Dateiauswahl ersetzt die jeweilige Quelle, Rufbank oder die Varianten des gewählten Pads. Alternativ Dateien ins Fenster oder auf ein Pad ziehen. **Clear** stellt den synthetischen Klang wieder her. Akzeptiert werden WAV, AIFF und FLAC mit einem oder zwei Kanälen, 8 bis 192 kHz und bis zu 30 Sekunden je Datei. Der Plug-in-Zustand enthält die Audiodaten als 16-Bit-PCM mit insgesamt bis zu 12 MiB je Instanz.
 
+## Effekte
+
+In Tapemouth stehen die fünf Effekte im Menü jedes Insert-Slots unter **Tapemouth VST3**, ohne vorherige Suche. Das Fenster öffnet sich nach dem Laden. **Mix** und **Output** gibt es überall, oben rechts steht die Verzögerung. Tapemouth gleicht sie zwischen den Spuren aus. Zwei Kurven und die Quellen **Level** (Lautstärke des Eingangs), **Side Chain** und **Random** bewegen die stufenlosen Regler wie bei den Instrumenten. **Restart** und **Once** beginnen mit jedem Anschlag des Eingangs.
+
+- **Voice Tuner** stimmt eine einzelne Stimme während des Singens. **Key** und **Scale** legen die erlaubten Töne fest. Nach einigen Sekunden nennt das Fenster die Tonart, die zum Gesang passt, **Use** übernimmt sie. **Amount** bestimmt, wie viel vom Fehler verschwindet, **Glide**, wie schnell. 0 ms ergibt den harten Effekt. **Humanize** lässt lange Töne lebendig. **Shift** verschiebt die Stimme, **Formant** nur ihren Charakter. Zwei weitere Stimmen singen auf Wunsch in Schritten der Tonleiter mit. Verzögerung 17 ms. Bei mehrstimmigem Material findet er keine eindeutige Tonhöhe.
+- **Chord Vocoder** lässt eine Stimme durch Akkorde sprechen. Mit **Follow** folgt der Akkord der gesungenen Melodie, sonst bleibt er auf dem Grundton. **Carrier → Side Chain** nimmt statt des eingebauten Synthesizers eine andere Spur, zum Beispiel ein gespieltes Pad. 8 bis 32 **Bands**, **S and T** für verständliche Konsonanten, **Freeze** hält den Vokal. Ohne Verzögerung.
+- **Beat Bender** zerlegt den Beat in bis zu 16 Schritte im Songtempo: **Repeat**, **Roll**, **Reverse**, **Tape Stop**, **Half Speed**, **Beat Back**, **Gate** und **Mute**. Ein Klick ins Raster legt fest, was ein Schritt tut, die Zahl darunter, in wie viele Stücke er zerfällt. **Rise** und **Fade** verändern jede Wiederholung. **Chance** und **Surprise** bringen Zufall, der bei gleicher **Dice**-Zahl immer gleich klingt. Einen Namen links gedrückt halten spielt die Wirkung sofort. Schritte mit **Play** bleiben unverändert. Ohne Verzögerung.
+- **Resonance Tamer** sucht laufend Frequenzen, die aus ihrer Umgebung herausstechen, und senkt nur sie ab. **Depth**, **Sensitivity** und **Sharpness** bestimmen wie stark, wie früh und wie schmal. Die fünf Punkte im Bild verstärken oder verringern die Suche in einem Bereich, die beiden Griffe begrenzen ihn. **Listen** spielt nur, was entfernt wird. Verzögerung 43 ms bei 48 kHz.
+- **Track Unmasker** macht einer anderen Spur Platz. Die wichtige Spur als **Side Chain** wählen, das Plug-in kommt auf die Spur, die leiser werden soll. **Unmask** senkt nur Frequenzen, die die wichtige Spur gerade verdecken, **Duck** alle, in denen sie klingt. **Room** ist der gewünschte Abstand, **Depth** die größte Absenkung. **Sides** nimmt die Stereoseiten mit oder lässt sie stehen. Verzögerung 21 ms bei 48 kHz.
+
+Voice Tuner, Chord Vocoder und Beat Bender nehmen in Hosts, die MIDI an Effekte senden, auch Noten an: gehaltene Töne geben die Zieltöne oder den Akkord vor, beim Beat Bender löst C1 (MIDI 36) bis G♯1 je eine Wirkung aus. Tapemouth selbst schickt derzeit kein MIDI an Insert-Slots.
+
 ## Bestehende Sounds
 
 **Sound → Offline Recipes** öffnet die bisherigen Werkzeuge für Layer, Presets, WAV-Export und alte Projekte. Die lokale API verwendet weiterhin die gespeicherten Rezepte. Ein Projekt wird beim Öffnen nicht konvertiert.
@@ -40,6 +52,6 @@ Der Wechsel übernimmt keine Layer-Mischung, Effektketten oder aufgenommenen Tak
 
 ## Bauen und prüfen
 
-`python native/build.py --instruments` baut mit JUCE, CMake und einem C++20-Compiler nur die fünf Bundles unter `build/engine/VST3`. Der reguläre Build baut die Engine und alle fünf Instrumente. Im Desktop-Paket liegen die Bundles unter `_internal/VST3`. `python -m integrations.smoke_build` prüft, dass jedes davon aus dem fertigen Paket lädt und klingt. Die Host-Tests laufen nach dem regulären Build mit `python -m pytest tests/test_sound_instruments.py`.
+`python native/build.py --instruments` baut mit JUCE, CMake und einem C++20-Compiler nur die zehn Bundles unter `build/engine/VST3`. Der reguläre Build baut die Engine und alle Plug-ins. Im Desktop-Paket liegen die Bundles unter `_internal/VST3`. `python -m integrations.smoke_build` prüft, dass jedes davon aus dem fertigen Paket lädt und klingt. Die Host-Tests laufen nach dem regulären Build mit `python -m pytest tests/test_sound_instruments.py tests/test_sound_effects.py`.
 
-`cmake --build build/engine --config Release --target instruments-check` baut für die vier Instrumente je ein Prüfprogramm unter `build/engine/checks`. Es prüft ohne Host IDs, Presets samt Mono-Tauglichkeit, Gleichheit bei verschiedenen Puffergrößen, Pedal, Zustand, Songtempo, Modulation bis zum Anschlag und das Fenster. Mit einer Presetnummer und einem Dateinamen schreibt es ein Bild des Fensters.
+`cmake --build build/engine --config Release --target instruments-check` baut für die vier Instrumente je ein Prüfprogramm unter `build/engine/checks`. Es prüft ohne Host IDs, Presets samt Mono-Tauglichkeit, Gleichheit bei verschiedenen Puffergrößen, Pedal, Zustand, Songtempo, Modulation bis zum Anschlag und das Fenster. Für die fünf Effekte entsteht je ein eigenes Programm. Es prüft zusätzlich die gemeldete Verzögerung, **Mix** bei 0 %, Umgehen, Rechenzeit und die eigentliche Wirkung, etwa die getroffene Tonhöhe oder die Absenkung eines Pfeiftons. Mit einer Presetnummer und einem Dateinamen schreibt es ein Bild des Fensters.

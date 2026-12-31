@@ -16,6 +16,12 @@
 - Slice Sampler: **Kit from Folder…** stellt aus einem Ordner ein Kit zusammen, **Chance** und **Repeat** variieren das Muster.
 - Euclidean Drone: **Harmony** verteilt Grains auf Akkordtöne. Vault Resonance: **Freeze** hält den Hall an.
 - Presets von Euclidean Drone und Material Resonator sind ähnlicher laut, **String Machine** verliert in Mono weniger. Projekte behalten ihren Klang.
+- Fünf eigene VST3-Effekte mit 53 Presets, im Insert-Slot unter **Tapemouth VST3** und in anderen Hosts:
+  - **Voice Tuner** stimmt Gesang in Echtzeit, erkennt die Tonart und singt auf Wunsch zwei weitere Stimmen.
+  - **Chord Vocoder** spricht durch Akkorde, die der Melodie folgen, oder durch eine andere Spur.
+  - **Beat Bender** wiederholt, dreht, bremst und zerschneidet den Beat in 16 Schritten.
+  - **Resonance Tamer** findet Pfeifen und Härten und senkt nur sie ab.
+  - **Track Unmasker** nimmt nur die Frequenzen zurück, mit denen eine Spur eine andere verdeckt.
 - HELIX: **Morphing Lab** mischt zwei bis vier Klänge auf einem XY-Feld.
 - Exporte enthalten den vollständigen Ausklang von VST3-Instrumenten. Eingebaute Muster enden mit dem Song.
 - **Vary** in den VST3-Instrumenten ändert den Klang jetzt immer. Bisher blieb er gelegentlich gleich.

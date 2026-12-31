@@ -4,8 +4,9 @@ namespace tapemouth {
 
 // ---------------------------------------------------------------------- parameters
 Parameter::Parameter(const juce::String& id, const juce::String& name, float low, float high, float start, Look l)
-    : AudioParameterFloat({id, 1}, name, {low, high, l.step, l.skew}, start, juce::AudioParameterFloatAttributes().withAutomatable(l.automate)), look(std::move(l)),
-      label(look.label ? juce::String(look.label) : name), initial(start) {}
+    : AudioParameterFloat({id, 1}, name, {low, high, l.step, l.skew}, juce::NormalisableRange<float>(low, high, l.step).snapToLegalValue(start),
+                          juce::AudioParameterFloatAttributes().withAutomatable(l.automate)),
+      look(std::move(l)), label(look.label ? juce::String(look.label) : name), initial(get()) {}  // exactly what comes back from a project
 
 int Parameter::getNumSteps() const {
     return stepped() ? juce::roundToInt((range.end - range.start) / range.interval) + 1 : juce::AudioProcessor::getDefaultNumParameterSteps();
@@ -42,15 +43,26 @@ juce::String noteName(float midi) {
     return names[note % 12] + juce::String(note / 12 - 1) + (cents ? (cents > 0 ? " +" : " ") + juce::String(cents) + " ct" : juce::String());
 }
 
-Instrument::Instrument(juce::String name, int g, int v, int padOutputs)
-    : AudioProcessor([padOutputs] {
+Instrument::Instrument(juce::String name, int g, int v, int padOutputs, Role r)
+    : AudioProcessor([padOutputs, r] {
           auto buses = BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true);
+          if (r.effect) buses.addBus(true, "Input", juce::AudioChannelSet::stereo(), true);
+          if (r.key) buses.addBus(true, "Side Chain", juce::AudioChannelSet::stereo(), true);
           for (int i = 1; i <= padOutputs; ++i)
               buses.addBus(false, "Pad " + juce::String(i), juce::AudioChannelSet::stereo(), false);
           return buses;
       }()),
-      title(std::move(name)), groups(g), variants(v),
-      level(knob("level", "Level", 0, 1, 0.8f, {.help = "Loudness of the instrument.", .smooth = false})) {}
+      title(std::move(name)), role(r), groups(g), variants(v),
+      level(r.effect ? knob("level", "Output", -24, 12, 0, {.step = 0.1f, .unit = "dB", .help = "Loudness of the output.", .smooth = false})
+                     : knob("level", "Level", 0, 1, 0.8f, {.help = "Loudness of the instrument.", .smooth = false})) {
+    if (r.effect) mix = &knob("mix", "Mix", 0, 1, 1, {.help = "0 % is the untouched input, 100 % only the effect."});
+}
+
+juce::String Instrument::sourceName(int source) const {
+    static const juce::StringArray played{"Off", "Curve 1", "Curve 2", "Velocity", "Key", "Wheel", "Pressure", "Random"};
+    static const juce::StringArray followed{"Off", "Curve 1", "Curve 2", "Level", "Side Chain", "Wheel", "Pressure", "Random"};
+    return (role.effect ? followed : played)[source];
+}
 
 const float& Instrument::knob(const juce::String& id, const juce::String& name, float low, float high, float initial, Look look) {
     if (!look.choices.isEmpty()) look.step = 1, look.smooth = false;
@@ -67,7 +79,8 @@ void Instrument::addMotion() {
         const auto id = "curve" + juce::String(k + 1), name = "Curve " + juce::String(k + 1);
         c.length = &knob(id + "Length", name + " Length", 0, 8, k ? 3.f : 5.f, {.label = "Length", .help = "One pass of the curve in note values of the host tempo. Free uses Rate.",
                          .choices = {"Free", "1/16", "1/8", "1/4", "1/2", "1 bar", "2 bars", "4 bars", "8 bars"}, .automate = false, .motion = true});
-        c.mode = &knob(id + "Mode", name + " Mode", 0, 2, 0, {.label = "Mode", .help = "Loop runs with the song. Restart begins again with every note. Once plays a single time per note, like an envelope.",
+        c.mode = &knob(id + "Mode", name + " Mode", 0, 2, 0, {.label = "Mode", .help = role.effect ? "Loop runs with the song. Restart begins again with every attack of the input. Once plays a single time per attack."
+                                                                                         : "Loop runs with the song. Restart begins again with every note. Once plays a single time per note, like an envelope.",
                        .choices = {"Loop", "Restart", "Once"}, .automate = false, .motion = true});
         c.rate = &knob(id + "Rate", name + " Rate", 0.02f, 20, 1, {.skew = 0.35f, .label = "Rate", .unit = "Hz", .help = "Speed of the curve while Length is Free.", .motion = true});
         c.smooth = &knob(id + "Smooth", name + " Smooth", 0, 1, 1, {.label = "Smooth", .help = "0 % jumps from step to step, 100 % glides.", .motion = true});
@@ -81,7 +94,7 @@ void Instrument::addMotion() {
         auto& s = motion.slot[size_t(n)];
         const auto id = "mod" + juce::String(n + 1), name = "Modulation " + juce::String(n + 1);
         s.source = &knob(id + "Source", name + " Source", 0, Motion::count - 1, 0, {.help = "What moves the dial.",
-                         .choices = {"Off", "Curve 1", "Curve 2", "Velocity", "Key", "Wheel", "Pressure", "Random"}, .automate = false, .motion = true});
+                         .choices = {"Off", "Curve 1", "Curve 2", sourceName(Motion::velocity), sourceName(Motion::key), "Wheel", "Pressure", "Random"}, .automate = false, .motion = true});
         s.target = &knob(id + "Target", name + " Target", 0, 65535, 0, {.step = 1, .help = "Code of the dial that is moved.", .smooth = false, .automate = false, .motion = true});
         s.amount = &knob(id + "Amount", name + " Amount", -1, 1, 0, {.help = "How far the dial is moved, as a part of its whole turn.", .motion = true});
     }
@@ -101,13 +114,14 @@ void Instrument::prepareToPlay(double sampleRate, int) {
     clock = 0;
     tick(true);  // reverbs take over their targets without a ramp when they are prepared
     prepare();
+    if (role.effect) dry.assign(size_t(getLatencySamples()) + 1, {});
     {
         const juce::ScopedLock lock(edits);
         if (current.prepared) publish(current);  // rebuild rate-dependent data before playback
     }
     reset();
     tick(true);
-    loudness = level;
+    loudness = role.effect ? juce::Decibels::decibelsToGain(level) : level;
 }
 
 void Instrument::reset() {
@@ -124,6 +138,49 @@ void Instrument::reset() {
     motion.random = {};
     motion.now = motion.aim = {};
     for (auto& c : motion.curve) c.phase = 0;
+    std::fill(dry.begin(), dry.end(), Stereo{});
+    dryAt = 0;
+    heard = {};
+    soon = lately = 0;
+    sinceAttack = 0;
+}
+
+Stereo Instrument::delayed(Stereo x) {
+    dry[dryAt] = x;
+    dryAt = dryAt + 1 < dry.size() ? dryAt + 1 : 0;
+    return dry[dryAt];
+}
+
+// How loud the input and the side chain are, and where something begins: that moves dials and restarts curves.
+void Instrument::follow(const float* left, const float* right, int offset, int frames) {
+    float peaks[2]{};
+    for (int i = 0; i < frames; ++i) {
+        peaks[0] = std::max({peaks[0], std::abs(left[i]), std::abs(right[i])});
+        if (key[0]) peaks[1] = std::max({peaks[1], std::abs(key[0][offset + i]), std::abs(key[1][offset + i])});
+    }
+    const float time = float(frames) / rate, fall = std::exp(-time / 0.12f);
+    for (size_t i = 0; i < 2; ++i) {
+        heard[i] = std::max(peaks[i], heard[i] * fall);
+        motion.aim[i ? Motion::key : Motion::velocity] = std::clamp(1 + juce::Decibels::gainToDecibels(heard[i], -100.f) / 60, 0.f, 1.f);
+    }
+    soon = std::max(peaks[0], soon * std::exp(-time / 0.02f));
+    lately += (soon - lately) * (1 - std::exp(-time / 0.06f));
+    sinceAttack = std::min(sinceAttack + frames, 1 << 20);
+    if (soon > 0.003f && soon > 1.8f * lately && float(sinceAttack) > 0.08f * rate) {
+        sinceAttack = 0;
+        motion.aim[Motion::chance] = motion.random.bipolar();
+        for (auto& c : motion.curve) if (c.mode && int(*c.mode) != Motion::loop) c.phase = 0;
+    }
+}
+
+void Instrument::processBlockBypassed(juce::AudioBuffer<float>& audio, juce::MidiBuffer& midi) {
+    midi.clear();
+    if (!role.effect || dry.empty() || audio.getNumChannels() < 2) { if (!role.effect) audio.clear(); return; }
+    auto *left = audio.getWritePointer(0), *right = audio.getWritePointer(1);
+    for (int i = 0; i < audio.getNumSamples(); ++i) {
+        const auto x = delayed({left[i], right[i]});
+        left[i] = x.left, right[i] = x.right;
+    }
 }
 
 void Instrument::tick(bool snap) {
@@ -228,8 +285,19 @@ void Instrument::readTransport() {
 
 void Instrument::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuffer& midi) {
     juce::ScopedNoDenormals noDenormals;
-    audio.clear();
-    if (audio.getNumChannels() < 2) return;
+    if (!role.effect) audio.clear();
+    if (audio.getNumChannels() < 2 || (role.effect && dry.empty())) return;
+    if (role.effect)  // a broken value from another plug-in would stay in the filters for ever
+        for (int c = 0; c < audio.getNumChannels(); ++c)
+            for (auto *x = audio.getWritePointer(c), *end = x + audio.getNumSamples(); x < end; ++x) if (!std::isfinite(*x)) *x = 0;
+    key[0] = key[1] = nullptr;
+    if (role.key && getBusCount(true) > 1)
+        if (const int n = getChannelCountOfBus(true, 1); n > 0 && getChannelIndexInProcessBlockBuffer(true, 1, n - 1) < audio.getNumChannels()) {
+            key[0] = audio.getReadPointer(getChannelIndexInProcessBlockBuffer(true, 1, 0));
+            key[1] = audio.getReadPointer(getChannelIndexInProcessBlockBuffer(true, 1, n - 1));
+            // Some hosts hand over the track itself while no other one is chosen. That is no side chain.
+            if (std::equal(key[0], key[0] + audio.getNumSamples(), audio.getReadPointer(0)) && std::equal(key[1], key[1] + audio.getNumSamples(), audio.getReadPointer(1))) key[0] = key[1] = nullptr;
+        }
     if (pending.load() & dirty) {
         const auto last = out;
         reset();
@@ -237,6 +305,11 @@ void Instrument::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuffer&
         reading = pending.exchange(reading) & ~dirty;
     }
     readTransport();
+    if (role.effect && fresh) {  // the project's settings arrive after the start: begin with them instead of gliding there
+        fresh = false;
+        tick(true);
+        loudness = juce::Decibels::decibelsToGain(level);
+    }
     beginBlock(audio);
     if (touched.exchange(false))
         for (int key = 0; key < 128; ++key) {
@@ -254,8 +327,25 @@ void Instrument::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuffer&
             if (clock % kTick == 0) tick(false);
             const int n = std::min(end - offset, kTick - int(clock % kTick));
             blockOffset = offset;
+            std::array<Stereo, kTick> before;
+            if (role.effect) {
+                follow(left + offset, right + offset, offset, n);
+                for (int i = 0; i < n; ++i) before[size_t(i)] = delayed({left[offset + i], right[offset + i]});
+            }
             render(left + offset, right + offset, n);
-            const float target = level;
+            const float target = role.effect ? juce::Decibels::decibelsToGain(level) : level;
+            if (role.effect) {
+                const float wet = *mix;
+                const bool difference = onlyDifference && *onlyDifference > 0.5f;
+                for (int i = 0; i < n; ++i) {
+                    loudness += std::clamp(target - loudness, -4 * slew, 4 * slew);
+                    const auto input = before[size_t(i)], rest = cut.next();
+                    const auto one = [&](float x, float y) { return (difference ? x - y : x + wet * (y - x)) * loudness; };
+                    out = {one(input.left, left[offset + i]) + rest.left, one(input.right, right[offset + i]) + rest.right};
+                    left[offset + i] = out.left, right[offset + i] = out.right;
+                    peak = std::max({peak * falling, std::abs(out.left), std::abs(out.right)});
+                }
+            } else
             for (int i = offset; i < offset + n; ++i) {
                 loudness += std::clamp(target - loudness, -slew, slew);
                 const auto rest = cut.next();

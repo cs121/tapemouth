@@ -19,6 +19,9 @@
 | klingt trocken | Reverb | Vocal Plate, Room |
 | Bass und Kick überlagern sich | Compressor mit Side Chain | Duck under Key |
 | Gitarre ohne Verstärker | Guitar Amp | Crunch |
+| Gesang trifft die Töne nicht | Voice Tuner | Gentle Tuning |
+| Musik verdeckt die Stimme | Track Unmasker mit Side Chain | Room for the Voice |
+| Pfeifen oder Dröhnen | Resonance Tamer | Gentle Voice |
 | Mischung zu leise | Setting am Stereo Out | Song Balanced |
 
 Compressor, Reverb, Vintage EQ, Stereo Delay und Guitar Amp haben mehrere Modelle. Die Knöpfe oben im Fenster wechseln sie, die Regler bleiben stehen.

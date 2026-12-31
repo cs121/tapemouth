@@ -1,5 +1,6 @@
 """VST3 and Audio Unit plug-ins of other makers: they stand in the insert slots like the built-in effects."""
 
+from functools import partial
 from pathlib import Path
 from time import monotonic
 from uuid import uuid4
@@ -11,6 +12,7 @@ from audio.engine_graph import places
 from audio.engine_plugins import enlist, register, registered
 from audio.engine_process import BEGIN, CHANGE, END, LATENCY_CHANGED, plugin_touches
 from audio.plugin_catalog import PluginCatalog, standard_folders
+from audio.sound_instruments import SOUND_EFFECTS, sound_effect
 from gui.automation_writing import INSTRUMENT, automation_mode
 from gui.plugin_manager import PluginManager, PluginPicker
 from gui.worker import Worker
@@ -198,6 +200,17 @@ class PluginHosting:
             menu.addAction("Search…", lambda: self.search_hosted(instrument, pick))
         menu.addAction("Choose File…", lambda: self.choose_hosted_file(instrument, choose))
         menu.addAction("Plug-in Manager…", lambda: PluginManager(self).exec())
+
+    def fill_sound_effects(self, menu, target, index):
+        """The effects that come with the program. They need no scan before."""
+        menu.setToolTipsVisible(True)
+        for name, purpose in SOUND_EFFECTS.items():
+            menu.addAction(name, partial(self.insert_sound_effect, target, index, name)).setToolTip(purpose)
+
+    def insert_sound_effect(self, target, index, name):
+        window = self.window
+        window.start(f"Loading {name} (VST3)…", lambda: sound_effect(window.workstation, name),
+                     lambda spec: self.insert_hosted(target, index, spec))
 
     def search_hosted(self, instrument, pick):
         picker = PluginPicker(self, self, instrument)

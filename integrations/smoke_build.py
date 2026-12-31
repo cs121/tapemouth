@@ -65,12 +65,13 @@ def frozen_api(path, env, flags, base):
 
 
 def check_instruments(root, folder):
-    """Every instrument that comes with the program loads from the package and sounds."""
+    """Every instrument and effect that comes with the program loads from the package and sounds."""
     from audio import engine_process, sound_instruments
     from audio.engine_session import render_mix
     from audio.patches import PATCHES
     from models.arrangement import Arrangement, AudioTrack, MidiClip, MidiNote
     from models.preset import ExportSettings
+    from models.processing import Effect
     from services.generation import Workstation
 
     engine = root / "native" / ("aether-engine.exe" if os.name == "nt" else "aether-engine")
@@ -78,16 +79,21 @@ def check_instruments(root, folder):
     sound_instruments.instrument_folder = lambda: root / "VST3"
     workstation = Workstation(Path(folder) / "instruments")
     names = sound_instruments.INSTRUMENTS
-    assert {path.stem for path in (root / "VST3").glob("*.vst3")} == set(names.values())
+    assert {path.stem for path in (root / "VST3").glob("*.vst3")} == {*names.values(), *sound_instruments.SOUND_EFFECTS}
+
+    def sounds(name, **track):
+        clip = MidiClip(name=name, beats=8, notes=[MidiNote(pitch=45, start=0, length=6, velocity=110)])
+        song = Arrangement(tracks=[AudioTrack(name=name, kind="instrument", instrument=PATCHES["Bass"][0][0], clips=[clip], **track)])
+        audio = render_mix(song, workstation.samples, ExportSettings(sample_rate=48000))
+        peak = float(np.abs(audio).max())
+        assert np.isfinite(audio).all() and peak > 0.001, f"{name} is silent"
+        print(f"{name} loaded from the package, peak {peak:.3f}")
+
     try:
         for key, name in names.items():
-            track = AudioTrack(name=name, kind="instrument", instrument=PATCHES["Bass"][0][0],
-                               plugin_instrument=sound_instruments.sound_instrument(workstation, key),
-                               clips=[MidiClip(name=name, beats=8, notes=[MidiNote(pitch=45, start=0, length=6, velocity=110)])])
-            audio = render_mix(Arrangement(tracks=[track]), workstation.samples, ExportSettings(sample_rate=48000))
-            peak = float(np.abs(audio).max())
-            assert np.isfinite(audio).all() and peak > 0.001, f"{name} is silent"
-            print(f"{name} loaded from the package, peak {peak:.3f}")
+            sounds(name, plugin_instrument=sound_instruments.sound_instrument(workstation, key))
+        for name in sound_instruments.SOUND_EFFECTS:
+            sounds(name, effects=[Effect(kind="external", mix=1, plugin=sound_instruments.sound_effect(workstation, name))])
     finally:
         engine_process.shutdown()
 
