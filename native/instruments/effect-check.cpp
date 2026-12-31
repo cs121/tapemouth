@@ -282,6 +282,12 @@ int main(int argc, char** argv) {
         const auto other = voice(3, {146.83}, 3, 0, false);
         for (int c = 0; c < 2; ++c) keyed.copyFrom(2 + c, 0, other, c, 0, keyed.getNumSamples());
         check(std::abs(pitchOf(run(*synth, keyed), 48000, 48000) - 50) < 0.1f, "speaks with the side chain");
+        synth->apply({"Check/Scale", {{"detune", 0}, {"glide", 0}, {"air", 0}, {"consonants", 0}, {"octave", 0}, {"chord", 0}}});
+        run(*synth, sung);
+        setTo(*synth, "scale", 6);  // five notes instead of seven, and nobody sings on
+        auto breath = noise(1, 0.1f);
+        const auto stayed = render(*synth, {}, 1, 128, nullptr, false, &breath);
+        check(tone(stayed, 12000, 32768, 220) > 3 * tone(stayed, 12000, 32768, hertzOf(79)), "the chord stays when the scale changes: " + juce::String(tone(stayed, 12000, 32768, 220)) + " " + juce::String(tone(stayed, 12000, 32768, hertzOf(79))));
         synth->apply({"Check/Freeze", {{"consonants", 0}}});
         Audio stops(sung);
         for (int c = 0; c < 2; ++c) stops.clear(c, 48000, stops.getNumSamples() - 48000);

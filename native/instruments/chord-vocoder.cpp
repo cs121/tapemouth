@@ -66,7 +66,7 @@ class ChordVocoder final : public Effect {
     std::bitset<128> notes;
     PitchFinder finder;
     float knownCount = 0, knownShift = 99, highState = 0, highState2 = 0, sung = 60;
-    int root = 0, wait = 0, tuned = 0;
+    int root = 60, wait = 0, tuned = 0;  // the root is a note, so that it stays when the scale changes
     bool started = false;
 
     double getTailLengthSeconds() const override { return 2; }
@@ -78,7 +78,7 @@ class ChordVocoder final : public Effect {
         notes.reset();
         finder.reset();
         highState = highState2 = 0;
-        sung = 60, root = 0, wait = 0;
+        sung = 60, root = 60, wait = 0;
         started = false;
     }
     void note(int k, float velocity) override { notes.set(size_t(k), velocity > 0); }
@@ -91,7 +91,7 @@ class ChordVocoder final : public Effect {
         } else {
             static constexpr int steps[6][5] = {{0}, {0, 4}, {0, 2, 4}, {0, 2, 4, 6}, {0, 4, 9, 11}, {0, 1, 2, 4, 6}}, counts[6] = {1, 2, 3, 4, 4, 5};
             const auto s = Scale::of(int(key), int(scale));
-            const int at = follow > 0.5f ? root : s.nearest(60 + float(int(key)));
+            const int at = s.nearest(follow > 0.5f ? float(root) : 60 + float(int(key)));
             for (; n < counts[int(chord)]; ++n) wanted[size_t(n)] = float(s.note(at + steps[int(chord)][n]) + 12 * int(octave));
         }
         for (size_t i = 0; i < tones.size(); ++i) {
@@ -130,9 +130,9 @@ class ChordVocoder final : public Effect {
         if (finder.clarity < 0.8f || finder.hertz < 60) { wait = 0; return; }
         sung = midiOf(finder.hertz);
         const auto s = Scale::of(int(key), int(scale));
-        const int now = s.nearest(sung);
-        if (!started || !s.holds(s.note(root))) { root = now, started = true; return; }
-        if (now == root || std::abs(sung - float(s.note(now))) + 0.2f > std::abs(sung - float(s.note(root)))) { wait = 0; return; }
+        const int now = s.note(s.nearest(sung));
+        if (!started || !s.holds(root)) { root = now, started = true; return; }
+        if (now == root || std::abs(sung - float(now)) + 0.2f > std::abs(sung - float(root))) { wait = 0; return; }
         if (++wait >= 5) root = now, wait = 0;
     }
     static float edge(float t, float dt) {  // rounds the corner of a saw
