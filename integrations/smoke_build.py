@@ -79,7 +79,8 @@ def check_instruments(root, folder):
     sound_instruments.instrument_folder = lambda: root / "VST3"
     workstation = Workstation(Path(folder) / "instruments")
     names = sound_instruments.INSTRUMENTS
-    assert {path.stem for path in (root / "VST3").glob("*.vst3")} == {*names.values(), *sound_instruments.SOUND_EFFECTS}
+    effects = [name for group in sound_instruments.SOUND_EFFECTS.values() for name in group]
+    assert {path.stem for path in (root / "VST3").glob("*.vst3")} == {*names.values(), *effects}
 
     def sounds(name, **track):
         clip = MidiClip(name=name, beats=8, notes=[MidiNote(pitch=45, start=0, length=6, velocity=110)])
@@ -92,7 +93,7 @@ def check_instruments(root, folder):
     try:
         for key, name in names.items():
             sounds(name, plugin_instrument=sound_instruments.sound_instrument(workstation, key))
-        for name in sound_instruments.SOUND_EFFECTS:
+        for name in effects:
             sounds(name, effects=[Effect(kind="external", mix=1, plugin=sound_instruments.sound_effect(workstation, name))])
     finally:
         engine_process.shutdown()

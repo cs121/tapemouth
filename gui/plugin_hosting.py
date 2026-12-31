@@ -203,9 +203,11 @@ class PluginHosting:
 
     def fill_sound_effects(self, menu, target, index):
         """The effects that come with the program. They need no scan before."""
-        menu.setToolTipsVisible(True)
-        for name, purpose in SOUND_EFFECTS.items():
-            menu.addAction(name, partial(self.insert_sound_effect, target, index, name)).setToolTip(purpose)
+        for group, effects in SOUND_EFFECTS.items():
+            section = menu.addMenu(group)
+            section.setToolTipsVisible(True)
+            for name, purpose in effects.items():
+                section.addAction(name, partial(self.insert_sound_effect, target, index, name)).setToolTip(purpose)
 
     def insert_sound_effect(self, target, index, name):
         window = self.window

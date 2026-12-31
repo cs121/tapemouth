@@ -11,8 +11,20 @@ Im Menü eines Slots unter **Tapemouth VST3**:
 | Beat wiederholen, umdrehen, anhalten | **Beat Bender** |
 | Pfeifen, Dröhnen und Härten entfernen | **Resonance Tamer** |
 | Platz für Gesang oder Kick schaffen | **Track Unmasker** |
+| Mischung im Klang formen oder an eine Vorlage angleichen | **Linear EQ** |
+| Bässe, Mitten und Höhen getrennt verdichten | **Multi Dynamics** |
+| Fertigen Song laut machen, ohne zu übersteuern | **Master Limiter** |
+| Breite einstellen, Mono prüfen | **Stereo Field** |
+| Wärme, Biss oder Zerstörung | **Colour Drive** |
+| Bass vertiefen, Höhen auffrischen | **Low and Air** |
+| Gitarre, Bass oder Synthesizer mit Pedalen | **Stompboxes** |
+| Echos im Rhythmus zeichnen oder klopfen | **Tap Delay** |
+| Aus einer Stimme viele machen | **Ensemble** |
+| Glocken, Roboter, endlose Treppen | **Ring Shifter** |
 
 Beim **Track Unmasker** danach im Menü des Slots unter **Side Chain** die Spur wählen, die Platz braucht.
+
+Der **Master Limiter** gehört als letzter Effekt auf den Stereo Out: **Target** wählen, die lauteste Stelle spielen, **Set Gain** drücken.
 
 ## Finden und einfügen
 

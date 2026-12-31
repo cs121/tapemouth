@@ -18,6 +18,8 @@ from test_tracks_workspace import RATE, desk
 
 pytestmark = pytest.mark.skipif(not instrument_folder().is_dir(), reason="python native/build.py")
 KEY = "c" * 32
+NAMES = [name for group in SOUND_EFFECTS.values() for name in group]
+LISTENING = {"Chord Vocoder", "Track Unmasker", "Linear EQ", "Multi Dynamics", "Ring Shifter"}
 
 
 def recording(samples, folder, sound, name):
@@ -56,12 +58,12 @@ def effect(spec, values={}, **more):
     return Effect(kind="external", mix=1, **more, plugin=spec.model_copy(update={"parameters": dict(values)}))
 
 
-@pytest.mark.parametrize("name", SOUND_EFFECTS)
+@pytest.mark.parametrize("name", NAMES)
 def test_effect_loads_and_its_delay_is_made_up_for(music, name):
     workstation, clips = music
     spec = sound_effect(workstation, name)
     loaded = controls(workstation, spec)
-    assert not loaded.instrument and loaded.sidechain == (name in ("Chord Vocoder", "Track Unmasker"))
+    assert not loaded.instrument and loaded.sidechain == (name in LISTENING)
     assert {"Mix", "Output", "Curve 1 Rate"} <= set(loaded.names)
     dry = played(workstation, clips["voice"])
     untouched = played(workstation, clips["voice"], effect(spec, {"Mix": 0.0}))
@@ -100,8 +102,10 @@ def test_insert_from_the_slot_menu(desk):
     menu = QMenu()
     view.fill_sound_effects(menu, ("track", 0), 0)
     assert [action.text() for action in menu.actions()] == list(SOUND_EFFECTS)
-    assert all(action.toolTip() for action in menu.actions())
-    menu.actions()[2].trigger()
+    entries = {action.text(): action for group in menu.actions() for action in group.menu().actions()}
+    assert list(entries) == NAMES
+    assert all(action.toolTip() != action.text() for action in entries.values())
+    entries["Beat Bender"].trigger()
     desk.wait()
     inserted = view.model.tracks[0].effects[0]
     assert inserted.kind == "external" and inserted.plugin.name == "Beat Bender"

@@ -15,11 +15,22 @@ from models.preset import ExportSettings
 INSTRUMENTS = {"euclidean-drone": "Euclidean Drone", "vault-resonance": "Vault Resonance",
                "slice-sampler": "Slice Sampler", "material-resonator": "Material Resonator",
                "helix": "HELIX"}
-SOUND_EFFECTS = {"Voice Tuner": "Puts a voice in tune and adds voices that sing along",
-                 "Chord Vocoder": "Lets a voice speak through chords or through another track",
-                 "Beat Bender": "Repeats, reverses, stops and cuts the beat in steps",
-                 "Resonance Tamer": "Finds ringing and harsh frequencies and turns only them down",
-                 "Track Unmasker": "Makes room for another track, only where both get in each other's way"}
+SOUND_EFFECTS = {  # by group, each with its purpose
+    "EQ": {"Linear EQ": "Eight bands without phase shift, learns the sound of another recording",
+           "Low and Air": "Adds a sub below and fresh overtones above",
+           "Resonance Tamer": "Finds ringing and harsh frequencies and turns only them down",
+           "Track Unmasker": "Makes room for another track, only where both get in each other's way"},
+    "Dynamics": {"Multi Dynamics": "Compresses or lifts up to four frequency bands on their own",
+                 "Master Limiter": "Makes a mix loud, holds a ceiling and measures the loudness"},
+    "Distortion": {"Colour Drive": "Six kinds of distortion for the whole sound or one region of it",
+                   "Stompboxes": "A board with six places for twelve pedals"},
+    "Modulation": {"Ensemble": "Makes one sound many: chorus, string machine, organ vibrato",
+                   "Ring Shifter": "Bells, robots and shifted frequencies"},
+    "Delay": {"Tap Delay": "Sixteen echoes to draw or tap, each with its own place, filter and pitch",
+              "Beat Bender": "Repeats, reverses, stops and cuts the beat in steps"},
+    "Stereo": {"Stereo Field": "Sets the width by frequency and shows what is lost in mono"},
+    "Voice": {"Voice Tuner": "Puts a voice in tune and adds voices that sing along",
+              "Chord Vocoder": "Lets a voice speak through chords or through another track"}}
 
 
 def _register(samples, name, instrument=True):

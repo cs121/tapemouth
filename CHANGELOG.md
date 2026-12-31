@@ -2,6 +2,17 @@
 
 ## Unveröffentlicht
 
+- Zehn neue Effekte unter **Tapemouth VST3**, alle auch in anderen Hosts. Das Menü ist jetzt nach Aufgabe sortiert.
+  - **Linear EQ**: acht Bänder ohne Phasenverschiebung, auch nur für Mitte oder Seiten, gleicht eine Spur an eine Vorlage an.
+  - **Multi Dynamics**: verdichtet, öffnet oder hebt bis zu vier Bänder getrennt.
+  - **Master Limiter**: hält die Grenze auch zwischen den Samples ein, misst die Lautheit und stellt sich auf ein Ziel ein.
+  - **Stereo Field**: Breite je Frequenzbereich, Bass in der Mitte, Anzeige der Mono-Tauglichkeit.
+  - **Colour Drive**: sechs Arten Verzerrung für einen frei wählbaren Bereich, bei gleicher Lautstärke.
+  - **Low and Air**: Sub unter den Tönen und neue Obertöne darüber.
+  - **Stompboxes**: Pedalbrett mit zwölf Pedalen auf sechs Plätzen.
+  - **Tap Delay**: 16 Echos zum Zeichnen oder Klopfen, jedes mit Platz, Filter und Tonhöhe.
+  - **Ensemble**: Chorus mit bis zu acht Stimmen, String Machine und Orgelvibrato.
+  - **Ring Shifter**: Ringmodulation, auch mit einer anderen Spur, und Frequenzverschiebung mit endlosen Treppen.
 - Der MIDI-Import wählt zu jeder Stimme das passende Instrument, bisher klang alles außer Schlagzeug nach E-Piano. Installierte Aufnahmen haben Vorrang. **File → Import Audio or MIDI…** und der Browser legen für MIDI-Dateien immer neue Spuren an.
 - Library: Rechtsklick → **Delete Download…** löscht ein geladenes Instrument samt entpackten Aufnahmen. Was das offene Projekt benutzt, bleibt geschützt.
 - Vor dem Download steht jetzt, dass die Aufnahmen entpackt ein Mehrfaches an Platz brauchen.

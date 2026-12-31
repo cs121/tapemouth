@@ -22,6 +22,7 @@
 | Gesang trifft die Töne nicht | Voice Tuner | Gentle Tuning |
 | Musik verdeckt die Stimme | Track Unmasker mit Side Chain | Room for the Voice |
 | Pfeifen oder Dröhnen | Resonance Tamer | Gentle Voice |
+| Bass auf kleinen Lautsprechern unhörbar | Colour Drive | Audible on Phones |
 | Mischung zu leise | Setting am Stereo Out | Song Balanced |
 
 Compressor, Reverb, Vintage EQ, Stereo Delay und Guitar Amp haben mehrere Modelle. Die Knöpfe oben im Fenster wechseln sie, die Regler bleiben stehen.
