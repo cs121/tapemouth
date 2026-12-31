@@ -11,19 +11,8 @@ int main(int argc, char** argv) {
 
     if (argc > 4) {  // <number of a preset> <sound.wav> <seconds> <key:start:length>...
         synth->apply(synth->presets().at(size_t(std::atoi(argv[1]))));
-        std::vector<Event> events;
-        for (int i = 4; i < argc; ++i) {
-            const auto part = juce::StringArray::fromTokens(argv[i], ":", "");
-            const double at = part[1].getDoubleValue();
-            events.push_back({int(at * rate), juce::MidiMessage::noteOn(1, part[0].getIntValue(), 0.8f)});
-            events.push_back({int((at + part[2].getDoubleValue()) * rate), juce::MidiMessage::noteOff(1, part[0].getIntValue())});
-        }
-        const auto sound = render(*synth, events, std::atof(argv[3]));
-        const auto file = juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]);
-        file.deleteFile();
-        std::unique_ptr<juce::OutputStream> stream(file.createOutputStream());
-        auto writer = juce::WavAudioFormat().createWriterFor(stream, juce::AudioFormatWriterOptions{}.withSampleRate(rate).withNumChannels(2).withBitsPerSample(24));
-        return writer && writer->writeFromAudioSampleBuffer(sound, 0, sound.getNumSamples()) ? 0 : 1;
+        Host host;
+        return save(render(*synth, played(argc - 4, argv + 4), std::atof(argv[3]), 128, &host), argv[2]);
     }
     if (argc == 3) {  // <number of a preset> <picture.png>
         synth->apply(synth->presets().at(size_t(std::atoi(argv[1]))));

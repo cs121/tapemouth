@@ -125,6 +125,17 @@ int main(int argc, char** argv) {
         return juce::PNGImageFormat().writeImageToStream(image, png) && juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]).replaceWithData(png.getData(), png.getDataSize()) ? 0 : 1;
     }
 
+    if (argc > 3) {  // <number of a preset> <sound.wav> <input.wav at 48 kHz> <key:start:length>...
+        synth->apply(synth->presets().at(size_t(std::atoi(argv[1]))));
+        const std::unique_ptr<juce::AudioFormatReader> reader(juce::WavAudioFormat().createReaderFor(juce::File::getCurrentWorkingDirectory().getChildFile(argv[3]).createInputStream().release(), true));
+        if (!reader) return 1;
+        Audio in(4, int(reader->lengthInSamples));
+        in.clear();
+        reader->read(&in, 0, in.getNumSamples(), 0, true, true);
+        Host host;
+        return save(run(*synth, in, 128, &host, played(argc - 4, argv + 4)), argv[2]);
+    }
+
     checkParameters(*synth);
     for (const auto& preset : synth->presets()) {
         for (const auto& [id, value] : preset.values) {
@@ -275,6 +286,26 @@ int main(int argc, char** argv) {
         // The vowel is heard: loud where the voice is loud.
         const float formant = band(played, 48000, 48000, 550, 700) / band(played, 48000, 48000, 1700, 2100);
         check(formant > 2, "vowels stay: " + juce::String(formant));
+        synth->apply({"Check/Waves", {{"detune", 0.5f}, {"waves", 7}, {"glide", 0}, {"consonants", 0}, {"octave", 0}, {"chord", 0}}});
+        const float dense = pitchOf(run(*synth, sung), 48000, 65536);
+        check(std::abs(dense - 57) < 0.1f, "seven waves stay in tune: " + juce::String(dense));
+        synth->apply({"Check/Sub", {{"detune", 0}, {"glide", 0}, {"consonants", 0}, {"octave", 0}, {"chord", 0}}});
+        const float without = tone(run(*synth, sung), 48000, 65536, 110);
+        setTo(*synth, "sub", 1);
+        const auto deep = run(*synth, sung);
+        check(tone(deep, 48000, 65536, 110) > 20 * without && tone(deep, 48000, 65536, 110) > 0.02f, "sub: " + juce::String(tone(deep, 48000, 65536, 110)) + " without " + juce::String(without));
+        Audio nobody(4, 48000);
+        nobody.clear();
+        check(run(*synth, nobody).getMagnitude(0, 48000) < 1.e-4f, "the sub waits for the voice");
+        synth->apply({"Check/Drive", {{"consonants", 0}}});
+        const float clean = loudest(run(*synth, sung));
+        for (float x : {0.05f, 0.3f, 0.6f, 1.f}) {
+            setTo(*synth, "drive", x);
+            const auto driven = run(*synth, sung);
+            const float change = db(loudest(driven)) - db(clean);
+            std::printf("  drive %.2f: %+.1f dB\n", x, change);
+            check(std::abs(change) < 4 && driven.getMagnitude(0, driven.getNumSamples()) <= 1, "drive keeps the loudness");
+        }
         Audio keyed(sung);
         keyed.clear(2, 0, keyed.getNumSamples()), keyed.clear(3, 0, keyed.getNumSamples());
         synth->apply({"Check/Chain", {{"carrier", 1}, {"consonants", 0}}});

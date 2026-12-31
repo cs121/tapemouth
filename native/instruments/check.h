@@ -50,6 +50,23 @@ std::vector<Event> chord(std::initializer_list<int> keys, double length) {
     for (int key : keys) events.push_back({int(length * rate), juce::MidiMessage::noteOff(1, key)});
     return events;
 }
+int save(const juce::AudioBuffer<float>& sound, const char* name) {  // the exit code of the program
+    const auto file = juce::File::getCurrentWorkingDirectory().getChildFile(name);
+    file.deleteFile();
+    std::unique_ptr<juce::OutputStream> stream(file.createOutputStream());
+    auto writer = juce::WavAudioFormat().createWriterFor(stream, juce::AudioFormatWriterOptions{}.withSampleRate(rate).withNumChannels(2).withBitsPerSample(24));
+    return writer && writer->writeFromAudioSampleBuffer(sound, 0, sound.getNumSamples()) ? 0 : 1;
+}
+std::vector<Event> played(int count, char** texts) {  // <key:start:length>...
+    std::vector<Event> events;
+    for (int i = 0; i < count; ++i) {
+        const auto part = juce::StringArray::fromTokens(texts[i], ":", "");
+        const double at = part[1].getDoubleValue();
+        events.push_back({int(at * rate), juce::MidiMessage::noteOn(1, part[0].getIntValue(), 0.8f)});
+        events.push_back({int((at + part[2].getDoubleValue()) * rate), juce::MidiMessage::noteOff(1, part[0].getIntValue())});
+    }
+    return events;
+}
 float db(float x) { return juce::Decibels::gainToDecibels(x, -120.f); }
 float loud(const juce::AudioBuffer<float>& b, int from, int n) { return std::max(b.getRMSLevel(0, from, n), b.getRMSLevel(1, from, n)); }
 float loudest(const juce::AudioBuffer<float>& b) {
