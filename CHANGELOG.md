@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.1.1 (unveröffentlicht)
+## 2.1.1 (2026-12-31)
 
 - Beat Bender knackst nicht mehr, wenn **Soft** hoch eingestellt ist und viele Schnitte dicht aufeinander folgen.
 - Chord Vocoder behält seinen Akkord, wenn die Tonleiter gewechselt wird und gerade niemand singt.
