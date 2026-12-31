@@ -3,7 +3,7 @@
 import numpy as np
 
 from audio.stream_cache import cache_for
-from models.instrument import WAVETABLES
+from models.instrument import DRAWN, WAVETABLES
 
 SIZE, FRAMES, HARMONICS, LEVELS = 2048, 64, 512, 19  # as in native/oscillators.h
 VERSION = 1
@@ -96,6 +96,14 @@ def spectra(name):
     return (levels @ np.stack(stages)) * -1j
 
 
+def drawn(name):
+    """Spectra a player has drawn. A digit is a level from silence over -28 dB to full, in steps of 2 dB."""
+    digits = np.array([[int(digit, 16) for digit in row] for row in name.removeprefix(DRAWN).split("-")])
+    levels = np.where(digits > 0, 10.0 ** ((digits - 15) / 10), 0)
+    stages = np.pad(levels, ((0, 0), (0, HARMONICS - levels.shape[1])))
+    return (stages if len(stages) == 1 else between(list(stages), positions())) * -1j
+
+
 def from_cycles(cycles):
     """The harmonics of drawn or recorded cycles of any length."""
     cycles = np.atleast_2d(np.asarray(cycles, float))
@@ -134,9 +142,14 @@ def recorded(audio):
     return from_cycles(cycles)
 
 
+def harmonics_of(name, samples=None):
+    if name in WAVETABLES:
+        return spectra(name)
+    return drawn(name) if name.startswith(DRAWN) else recorded(samples.load_arrangement(name)[0])
+
+
 def table(name, samples=None):
-    harmonics = spectra(name) if name in WAVETABLES else recorded(samples.load_arrangement(name)[0])
-    return pack(harmonics)
+    return pack(harmonics_of(name, samples))
 
 
 def table_file(name, samples):

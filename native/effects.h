@@ -2,10 +2,15 @@
 // The Python versions in audio/effects.py and audio/dynamics.py are the reference for their sound.
 #pragma once
 #include "dsp.h"
+#include <atomic>
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#endif
 
 enum Kind {
     kGain, kFilter, kChannelEq, kCompressor, kGate, kLimiter, kTremolo, kDelay, kDrive, kCrush, kChorus, kPhaser,
-    kWidth, kShimmer, kConvolution, kPitch, kRack, kPlugin
+    kWidth, kShimmer, kConvolution, kPitch, kRack, kPlugin, kReverb, kVintageEq, kStereoDelay, kMultiband, kDeEsser,
+    kTransient, kAutoFilter, kAmp, kRotary, kKinds
 };
 constexpr int kMaxParams = 48;
 constexpr int kQuantum = 128;  // longest block the engine works on
@@ -14,6 +19,18 @@ constexpr int kDynamicsDelay = kBlock + kBlock / 2;
 struct Moment {  // where on the timeline a block lies
     double frame;
     bool jumped;  // the first block, or the position moved
+};
+
+// What an insert lets out, for the picture in its window.
+struct Scope {
+    static constexpr int kSize = 8192;
+    std::atomic<float> data[kSize]{};
+    std::atomic<int64_t> head{0};
+    void push(const float* x, int n) {
+        const auto at = head.load(std::memory_order_relaxed);
+        for (int i = 0; i < n; ++i) data[(at + i) % kSize].store(0.5f * (x[2 * i] + x[2 * i + 1]), std::memory_order_relaxed);
+        head.store(at + n, std::memory_order_release);
+    }
 };
 
 struct Node {
@@ -29,7 +46,13 @@ struct Node {
         if (latency) dry.resize(latency + 2 * kQuantum);
         held.resize(8192);
     }
-    virtual ~Node() = default;
+    virtual ~Node() { delete scope.load(); }
+    std::atomic<Scope*> scope{nullptr};
+    std::atomic<float> reduction[4]{};  // in dB, falls at once and recovers slowly enough to be seen
+    void reduce(int band, double db, int frames) {
+        const float shown = reduction[band].load(std::memory_order_relaxed) + static_cast<float>(60.0 * frames / rate);
+        reduction[band].store(std::min(static_cast<float>(db), std::min(shown, 0.f)), std::memory_order_relaxed);
+    }
     virtual void update(const double*, Moment) {}
     virtual void respond(const Ir*) {}
     virtual void run(float* data, int frames, const float* key) = 0;
@@ -108,7 +131,7 @@ inline double pole(double ms, double rate) { return std::exp(-kBlock / (rate * m
 // Parameters: threshold, ratio, knee, attack, release, make-up gain.
 struct DynamicsNode : Node {
     double threshold = 0, ratio = 1, knee = 0, fall = 0, rise = 0, makeup = 0;
-    double level = 0, before = 0, after = 0, peak = 0;
+    double level = 0, before = 0, after = 0, peak = 0, cut = 0, low[2]{};
     int64_t blocks = 0;
     Ring input;
     DynamicsNode(int kind, double rate) : Node(kind, rate, kDynamicsDelay) { input.resize(4 * kBlock); }
@@ -117,6 +140,7 @@ struct DynamicsNode : Node {
         threshold = p[0], ratio = p[1], knee = p[2], makeup = p[5];
         const bool gate = kind == kGate;
         fall = pole(gate ? p[4] : p[3], rate), rise = pole(gate ? p[3] : p[4], rate);
+        cut = p[6] > 20.5 ? std::exp(-2 * kPi * p[6] / rate) : 0;
     }
     double target(double db) const {
         if (kind == kGate) return db >= threshold ? 0 : -80;
@@ -132,7 +156,10 @@ struct DynamicsNode : Node {
         const double factor = from_db((after - before) / kBlock);
         const float* listen = key ? key : x;
         for (int i = 0; i < n; ++i) {
-            peak = std::max({peak, std::abs(double(listen[2 * i])), std::abs(double(listen[2 * i + 1]))});
+            if (cut > 0)  // deaf to the bass
+                for (int c = 0; c < 2; ++c) low[c] = listen[2 * i + c] + (low[c] - listen[2 * i + c]) * cut,
+                                            peak = std::max(peak, std::abs(listen[2 * i + c] - low[c]));
+            else peak = std::max({peak, std::abs(double(listen[2 * i])), std::abs(double(listen[2 * i + 1]))});
             input.push(x + 2 * i);
             const float* past = input.back(kDynamicsDelay);
             x[2 * i] = static_cast<float>(past[0] * gain), x[2 * i + 1] = static_cast<float>(past[1] * gain);
@@ -141,6 +168,7 @@ struct DynamicsNode : Node {
         if (offset + n < kBlock) return;
         level = follow(level, target(20 * std::log10(std::max(peak, 1e-6))), fall, rise);
         before = blocks ? after : level, after = level, peak = 0, ++blocks;
+        reduce(0, level, kBlock);
     }
 };
 
@@ -179,6 +207,7 @@ struct LimiterNode : Node {
         if (offset + n < kBlock) return;
         const double lowest = 20 * std::log10(*std::min_element(block, block + kBlock));
         slow = std::min(lowest, follow(slow, lowest, 0, release));
+        reduce(0, slow, kBlock);
         const double hold = std::pow(10, slow / 20);
         const int mask = size - 1;
         for (int i = 0; i < kBlock; ++i, ++at) {
@@ -240,17 +269,32 @@ struct DelayNode : Node {
     }
 };
 
-// Amount and shape: 0 clips hard, 1 saturates. Oversampling is chosen when the node is made.
-struct DriveNode : Node {
+// Runs a curved function at a multiple of the sample rate, so that its overtones do not fold back.
+inline float dot(const float* a, const float* b, int n) {
+    int i = 0;
+    float sum = 0;
+#if defined(__SSE2__) || defined(_M_X64)
+    __m128 low = _mm_setzero_ps(), high = low;
+    for (; i + 8 <= n; i += 8) {
+        low = _mm_add_ps(low, _mm_mul_ps(_mm_loadu_ps(a + i), _mm_loadu_ps(b + i)));
+        high = _mm_add_ps(high, _mm_mul_ps(_mm_loadu_ps(a + i + 4), _mm_loadu_ps(b + i + 4)));
+    }
+    alignas(16) float part[4];
+    _mm_store_ps(part, _mm_add_ps(low, high));
+    sum = part[0] + part[1] + part[2] + part[3];
+#endif
+    for (; i < n; ++i) sum += a[i] * b[i];
+    return sum;
+}
+
+struct Oversampler {
     int factor;
-    double gain = 1;
-    bool soft = false;
-    std::vector<float> taps, up, down;
+    std::vector<float> taps, phases[8], up, down;  // the filter is symmetrical, so it reads the past in either direction
     int64_t at = 0;
 
     static int delay(int factor) { return factor > 1 ? 20 : 0; }
 
-    DriveNode(double rate, int factor) : Node(kDrive, rate, delay(factor)), factor(factor) {
+    explicit Oversampler(int factor) : factor(factor) {
         if (factor == 1) return;
         const int half = 10 * factor;
         auto bessel = [](double x) {
@@ -266,16 +310,14 @@ struct DriveNode : Node {
             total += h[k];
         }
         for (double v : h) taps.push_back(static_cast<float>(v / total));
+        for (int p = 0; p < factor; ++p) {
+            for (int k = p; k <= 2 * half; k += factor) phases[p].insert(phases[p].begin(), taps[k] * static_cast<float>(factor));
+        }
         up.assign(2 * 2 * 32, 0.f), down.assign(2 * 2 * 256, 0.f);
     }
-    bool discrete(int index) const override { return index == 1; }
-    void update(const double* p, Moment) override { soft = p[1] > 0.5, gain = 1 + (soft ? 6 : 15) * p[0]; }
-    float shape(double x) const {
-        return static_cast<float>(soft ? std::tanh(x * gain) : std::clamp(x * gain, -1.0, 1.0));
-    }
-    void run(float* x, int n, const float*) override {
+    template <typename Shaper> void run(float* x, int n, const Shaper& shape) {  // shape(value, channel)
         if (factor == 1) {
-            for (int i = 0; i < 2 * n; ++i) x[i] = shape(x[i]);
+            for (int i = 0; i < 2 * n; ++i) x[i] = static_cast<float>(shape(x[i], i & 1));
             return;
         }
         const int length = static_cast<int>(taps.size());
@@ -285,19 +327,27 @@ struct DriveNode : Node {
                 u[at & 31] = u[(at & 31) + 32] = x[2 * i + c];
                 const float* recent = u + (at & 31) + 32;
                 for (int p = 0; p < factor; ++p) {
-                    double sum = 0;
-                    for (int k = p, j = 0; k < length; k += factor, ++j) sum += double(taps[k]) * recent[-j];
+                    const int count = static_cast<int>(phases[p].size());
+                    const float sum = dot(phases[p].data(), recent - count + 1, count);
                     const int64_t slot = (at * factor + p) & 255;
-                    d[slot] = d[slot + 256] = shape(sum * factor);
-                    if (p == 0) {
-                        const float* w = d + slot + 256;
-                        double y = 0;
-                        for (int k = 0; k < length; ++k) y += double(taps[k]) * w[-k];
-                        x[2 * i + c] = static_cast<float>(y);
-                    }
+                    d[slot] = d[slot + 256] = static_cast<float>(shape(sum, c));
+                    if (p == 0) x[2 * i + c] = dot(taps.data(), d + slot + 256 - length + 1, length);
                 }
             }
         }
+    }
+};
+
+// Amount and shape: 0 clips hard, 1 saturates. Oversampling is chosen when the node is made.
+struct DriveNode : Node {
+    Oversampler over;
+    double gain = 1;
+    bool soft = false;
+    DriveNode(double rate, int factor) : Node(kDrive, rate, Oversampler::delay(factor)), over(factor) {}
+    bool discrete(int index) const override { return index == 1; }
+    void update(const double* p, Moment) override { soft = p[1] > 0.5, gain = 1 + (soft ? 6 : 15) * p[0]; }
+    void run(float* x, int n, const float*) override {
+        over.run(x, n, [this](double y, int) { return soft ? std::tanh(y * gain) : std::clamp(y * gain, -1.0, 1.0); });
     }
 };
 
@@ -345,16 +395,32 @@ struct ChorusNode : Node {
 };
 
 struct PhaserNode : Node {
-    double phase = 0;
-    Biquad filter;
-    BiquadState state;
-    explicit PhaserNode(double rate) : Node(kPhaser, rate) {}
+    static constexpr int kMost = 8;
+    const int stages;  // one is the plain phaser; more give deeper notches that ring and differ between left and right
+    double phase = 0, back[2]{}, feedback = 0;
+    Biquad filter, second;
+    BiquadState state, states[kMost];
+    PhaserNode(double rate, int stages) : Node(kPhaser, rate), stages(std::clamp(stages, 1, kMost)) {}
     void update(const double* p, Moment at) override {
         if (at.jumped) phase = at.frame * p[0] / rate;
         filter = Biquad::design(Shape::Allpass, p[2] * std::exp2(2 * p[1] * sine(phase)), rate, 0.7);
+        if (stages > 1) {
+            second = Biquad::design(Shape::Allpass, p[2] * std::exp2(2 * p[1] * sine(phase + 0.25)), rate, 0.5);
+            filter = Biquad::design(Shape::Allpass, p[2] * std::exp2(2 * p[1] * sine(phase)), rate, 0.5);
+            feedback = (stages > 4 ? 0.6 : 0.35) * p[1];
+        }
         phase += kBlock * p[0] / rate;
     }
     void run(float* x, int n, const float*) override {
+        if (stages > 1) {
+            for (int i = 0; i < n; ++i)
+                for (int c = 0; c < 2; ++c) {
+                    double y = x[2 * i + c] + feedback * back[c];
+                    for (int s = 0; s < stages; ++s) y = states[s].tick(c ? second : filter, c, y);
+                    back[c] = y, x[2 * i + c] = static_cast<float>((y + x[2 * i + c]) / 2);
+                }
+            return;
+        }
         for (int i = 0; i < n; ++i)
             for (int c = 0; c < 2; ++c)
                 x[2 * i + c] = static_cast<float>((state.tick(filter, c, x[2 * i + c]) + x[2 * i + c]) / 2);
@@ -473,87 +539,3 @@ struct RackNode : Node {  // its children do the work
     explicit RackNode(double rate, int latency) : Node(kRack, rate, latency) {}
     void run(float*, int, const float*) override {}
 };
-
-inline int effect_latency(int kind, double rate, int oversample) {
-    if (kind == kCompressor || kind == kGate) return kDynamicsDelay;
-    if (kind == kLimiter) return LimiterNode::delay(rate);
-    if (kind == kDrive) return DriveNode::delay(oversample);
-    return kind == kPitch ? PitchNode::delay(rate) : 0;
-}
-
-inline std::unique_ptr<Node> make_node(int kind, double rate, int option) {
-    switch (kind) {
-        case kGain: return std::make_unique<GainNode>(rate);
-        case kFilter: return std::make_unique<FilterNode>(rate);
-        case kChannelEq: return std::make_unique<ChannelEqNode>(rate);
-        case kCompressor: case kGate: return std::make_unique<DynamicsNode>(kind, rate);
-        case kLimiter: return std::make_unique<LimiterNode>(rate);
-        case kTremolo: return std::make_unique<TremoloNode>(rate);
-        case kDelay: return std::make_unique<DelayNode>(rate);
-        case kDrive: return std::make_unique<DriveNode>(rate, option);
-        case kCrush: return std::make_unique<CrushNode>(rate);
-        case kChorus: return std::make_unique<ChorusNode>(rate);
-        case kPhaser: return std::make_unique<PhaserNode>(rate);
-        case kWidth: return std::make_unique<WidthNode>(rate);
-        case kShimmer: return std::make_unique<ShimmerNode>(rate);
-        case kConvolution: return std::make_unique<ConvolutionNode>(rate);
-        case kPitch: return std::make_unique<PitchNode>(rate);
-        case kRack: return std::make_unique<RackNode>(rate, option);
-        default: return nullptr;
-    }
-}
-
-inline void run_effect(const Effect& effect, float* data, int frames, double frame, bool jumped, const float* key) {
-    Node& node = *effect.node;
-    if (effect.delay) {
-        for (int i = 0; i < frames; ++i) {
-            node.held.push(data + 2 * i);
-            std::memcpy(data + 2 * i, node.held.back(effect.delay), 2 * sizeof(float));
-        }
-        frame -= effect.delay;
-    }
-    float dry[2 * kQuantum];
-    const int longest = effect.kind == kPlugin ? kQuantum : kBlock;  // plug-ins prefer whole blocks
-    while (frames) {
-        const int offset = static_cast<int>(node.count % longest), n = std::min(frames, longest - offset % longest);
-        const Moment at{frame, node.fresh || jumped};
-        double mix = node.mix;
-        if (offset == 0 || at.jumped) {
-            for (size_t i = 0; i < effect.params.size(); ++i) {
-                const Param& p = effect.params[i];
-                double& now = node.value[i];
-                const double goal = p.curve.empty() ? p.value : curve_at(p.curve, frame);
-                const bool near = std::abs(goal - now) <= 1e-4 * (std::abs(goal) + 1e-3);
-                now = at.jumped || !p.curve.empty() || near || node.discrete(static_cast<int>(i)) ? goal : now + (goal - now) * 0.12;
-            }
-            node.update(node.value, at);
-            if (!effect.irs.empty()) {
-                auto next = std::upper_bound(effect.irs.begin() + 1, effect.irs.end(), frame,
-                                             [](double f, const IrStep& s) { return f < s.frame; });
-                node.respond((next - 1)->ir);
-            }
-            mix = effect.mix.curve.empty() ? effect.mix.value : curve_at(effect.mix.curve, frame);
-            if (at.jumped) node.mix = mix;
-        }
-        if (node.dry_delay) {
-            for (int i = 0; i < n; ++i) node.dry.push(data + 2 * i);
-            node.dry.copy(dry, n, node.dry_delay);
-        } else {
-            std::memcpy(dry, data, 2 * n * sizeof(float));
-        }
-        if (effect.kind == kRack)
-            for (const Effect& child : effect.children) run_effect(child, data, n, frame, jumped, nullptr);
-        else node.run(data, n, key);
-        if (mix != 1 || node.mix != 1) {
-            for (int i = 0; i < n; ++i) {
-                const auto wet = static_cast<float>(node.mix + (mix - node.mix) * i / n);
-                data[2 * i] = dry[2 * i] + (data[2 * i] - dry[2 * i]) * wet;
-                data[2 * i + 1] = dry[2 * i + 1] + (data[2 * i + 1] - dry[2 * i + 1]) * wet;
-            }
-        }
-        node.mix = mix;
-        node.count += n, node.fresh = false, jumped = false;
-        data += 2 * n, frames -= n, frame += n;
-        if (key) key += 2 * n;
-    }
-}

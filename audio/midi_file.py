@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 
 from models.musical_time import MAX_EVENTS, TempoChange, MeterChange
 from audio.midi import decode_wheel, wheel_message
-from models.arrangement import CONTROLS, MAX_AUTOMATION_BEAT, MAX_NOTES, MidiNote, control_points
+from models.arrangement import CONTROLS, MAX_AUTOMATION_BEAT, MAX_NOTES, NEUTRAL, MidiNote, control_points
 
 DIVISION = 480
 MAX_BYTES = 16 * 1024 * 1024
@@ -18,7 +18,7 @@ class MidiPart:
     wheels: dict = field(default_factory=dict)
 
     def curves(self):
-        return {name: control_points(pairs) for name, pairs in self.wheels.items()}
+        return {name: control_points(pairs, NEUTRAL.get(name, 0.0)) for name, pairs in self.wheels.items()}
 
 
 @dataclass
@@ -211,7 +211,7 @@ def write_midi(arrangement, rows=None):
                 for control in CONTROLS:
                     changes = [(beat, value) for beat, value in clip.played_controls(control) if repeat + beat < total]
                     if changes:
-                        changes.append((min(clip.beats, total - repeat), 0))
+                        changes.append((min(clip.beats, total - repeat), NEUTRAL.get(control, 0)))
                     events += [(round((clip.beat + repeat + beat) * DIVISION), 2, wheel_message(control, channel, value))
                                for beat, value in changes]
                 repeat += clip.beats

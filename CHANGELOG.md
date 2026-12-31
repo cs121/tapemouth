@@ -8,10 +8,41 @@
 - Neuer Synthesizer: Wavetables mit eigenem Import, Saiten- und Körpermodell, zweites Filter, zweite Hüllkurve, zwei LFOs, freie Modulation, Mono und Legato mit Glide. Sägezahn, Rechteck und Dreieck klingen auch in hohen Lagen sauber, **Drive** erzeugt weniger Störgeräusche.
 - Fünf eigene VST3-Instrumente sind fest im Programm enthalten: Euclidean Drone, Vault Resonance, Slice Sampler, Material Resonator und HELIX. Sie laufen auch in anderen Hosts.
 - Die fünf Instrumente haben gruppierte Fenster mit Einheiten, Undo und zusammen 76 Presets. Drone, Muster und Echos folgen auf Wunsch dem Songtempo. Der Slice Sampler zerlegt Loops und hat eigene Klangregler je Pad.
-- Plug-in-Instrumente erhalten Tempo, Taktart und Position des Songs.
+- Slice Sampler: Ende und Anschlagstärke-Ebenen je Pad. Im Mixer lässt er sich in 16 Pad-Kanäle aufklappen.
+- Vault Resonance: vier Szenen mit **Morph**, **Tension**, eigene Pegel für Pad und Rufe, Häufigkeit, Tiefe und Panorama je Ruf und eine eigene Raumaufnahme.
+- HELIX: **Morphing Lab** mischt zwei bis vier Klänge auf einem XY-Feld.
+- Exporte enthalten den vollständigen Ausklang von VST3-Instrumenten. Eingebaute Muster enden mit dem Song.
+- **Vary** in den VST3-Instrumenten ändert den Klang jetzt immer. Bisher blieb er gelegentlich gleich.
+- Startseite mit fünf Vorlagen, vier Demo-Songs und den letzten Projekten.
+- Hilfe im Programm: Handbuch mit Suche, **F1** für den Bereich unter dem Mauszeiger, geführte Einführung und Befehlssuche mit **Strg+Umschalt+P**.
+- **Help → Add to Start Menu** legt einen Startmenü-Eintrag an und öffnet Projekte per Doppelklick. **Check for Updates…** sucht auf Klick nach einer neueren Version.
+- 113 eingebaute MIDI-Loops im Browser. Sie folgen Tempo und Tonart und klingen beim Vorhören im Takt des laufenden Songs.
+- **Add to My Loops** behält eine Region mit ihrem Klang für alle Projekte. **Add Folder…** im Loop-Browser zeigt eigene Audio-Loops, sie folgen Tempo und Tonart.
+- Sechs geführte Lektionen unter **Help → Lessons**: Beat bauen, aufnehmen, arrangieren, mischen, Audio bearbeiten.
+- Synthesizer: Obertöne selbst zeichnen, in vier Stufen mit Überblendung. Sampler: granulare Betriebsart.
+- Dehnen und Transponieren mit eigenen Verfahren für Akkorde, Schlagzeug, Einzelstimmen und Bandeffekt, automatisch gewählt. Mehrfaches Dehnen geht immer von der ersten Aufnahme aus. Vorhandene Regionen klingen unverändert.
+- **Follow Tempo**: Audioregionen dehnen sich mit, wenn sich das Projekttempo ändert.
+- Tempoerkennung auch für Aufnahmen mit schwankendem Tempo.
+- **Separate into Stems** zerlegt eine Aufnahme in Drums, Bass, Voice und Other.
+- **Repeat Section**, **Insert Silence** und **Cut Section** bearbeiten den Cycle-Bereich über alle Spuren, mit Automation, Markern, Akkorden, Tempo und Takt.
+- Automation wandert beim Verschieben und Kopieren von Regionen mit. **Mix → Move Automation with Regions On/Off** schaltet das ab.
+- Expression (CC 11) und Breath (CC 2) aufnehmen, zeichnen, importieren und exportieren. VST3-Instrumente erhalten Aftertouch jetzt als Aftertouch, bisher kam er als Modulationsrad an.
+- Aufnahmen und Quelldateien bis zwei Stunden (bisher 30 Minuten), Songs bis 4000 Takte.
+- Neue Effekte: Rotor Cabinet, Vintage EQ, Stereo Delay im Songtempo, Multiband Compressor, De-Esser, Transient Shaper, Auto Filter und Guitar Amp.
+- Compressor, Reverb und Phaser haben umschaltbare Modelle. Vorhandene Projekte klingen unverändert, dort bleibt **Classic** beziehungsweise **Clean** gewählt. Neue Projekte nutzen für den gemeinsamen Hall das Modell **Hall**.
+- Der Channel EQ zeigt das Spektrum, Dynamikeffekte zeigen die Pegelminderung.
+- 112 Einstellungen für Effekte und 42 für ganze Kanalzüge, bisher 21 und 11.
+- Regions- und Klangeffekte öffnen dieselben Regler wie im Mixer, mit denselben Einstellungen.
+- Bis zu 128 Spuren (bisher 64) und 16 Busse (bisher acht), Sends auf Wunsch vor dem Fader.
+- Audiogerät und Plug-ins öffnen beim Einfügen eines Plug-ins und beim Musical Typing im Hintergrund. Das Fenster bleibt dabei bedienbar.
+- VST3-Plug-ins stehen jetzt in jedem Insert-Slot zwischen den eingebauten Effekten, auch auf Bussen, Trommelzügen und dem Stereo-Ausgang. Alte Projekte werden beim Öffnen übernommen.
+- Alle Regler von VST3-Plug-ins lassen sich automatisieren, auch mit Touch und Latch im Fenster des Plug-ins.
+- VST3-Plug-ins erhalten Tempo, Taktart und Position des Songs, nutzen Side Chain und bieten ihre Werkseinstellungen im Slot-Menü an. Ändert ein Plug-in seine Latenz, gleicht das Programm sie sofort aus.
+- Plug-ins laden im Hintergrund. Bisher stand das Fenster dabei still.
+- Eine Änderung, die das Projekt unlesbar machen würde, nimmt das Programm sofort zurück.
 - Die Engine stürzt beim Entfernen eines Plug-ins nicht mehr gelegentlich ab.
 - Fenster **Edit Instrument…** mit allen Reglern, Tastaturkarte und Wellenform.
-- 53 neue Synthesizer-Patches ersetzen die alten. Nachgeahmte Naturinstrumente heißen jetzt „Synth …“. Spuren in vorhandenen Projekten behalten ihre Einstellungen, können aber etwas anders klingen.
+- 176 Synthesizer-Patches in elf Kategorien, alle nach Messung ähnlich laut, ersetzen die alten. Nachgeahmte Naturinstrumente heißen jetzt „Synth …“. Spuren in vorhandenen Projekten behalten ihre Einstellungen, können aber etwas anders klingen.
 - Aufnahmen überstehen es, wenn die Festplatte bis zu zehn Sekunden hängt. Bisher endete die Aufnahme nach rund einer Sekunde.
 - Fällt das Audiogerät aus oder ändert sich seine Abtastrate, meldet das Programm es nach wenigen Sekunden und behält die Aufnahme bis dahin. Bisher blieb die Wiedergabe ohne Hinweis stehen.
 - Nach einem Absturz bietet der nächste Start unterbrochene Aufnahmen zum Einfügen an.

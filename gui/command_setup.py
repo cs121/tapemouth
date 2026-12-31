@@ -52,6 +52,10 @@ def build_commands(window):
     common("redo", "Redo", window.redo, "Ctrl+Shift+Z | Ctrl+Y", "Edit")
     common("audio_settings", "Audio…", partial(configure_audio, window), "", "Settings")
     common("plugin_manager", "Plug-in Manager…", lambda: PluginManager(view).exec(), "", "Settings")
+    common("find_command", "Find Command…", window.find_command, "Ctrl+Shift+P", "Help")
+    common("manual", "Manual", window.open_manual, "", "Help")
+    common("help_here", "Help for the Area under the Mouse", window.help_here, "F1", "Help")
+    common("tour", "Take the Tour", window.start_tour, "", "Help")
     common("key_commands", "Key Commands…", window.edit_key_commands, "Alt+K", "Edit")
 
     common("play", "Play / Stop", window.toggle_play, "Space", "Transport")
@@ -102,10 +106,17 @@ def build_commands(window):
     tracks("normalize_gain", "Normalize Region Gain", view.normalize_gain, "")
     tracks("strip_silence", "Remove Silence", view.strip_silence, "Ctrl+Shift+X")
     tracks("bounce_in_place", "Bounce Regions in Place", view.bounce_in_place, "Ctrl+Shift+B")
+    tracks("keep_loop", "Add to My Loops", view.keep_loop, "")
+    tracks("automation_follows", "Move Automation with Regions On/Off", view.toggle_automation_follows, "")
+    tracks("repeat_section", "Repeat Section", partial(view.edit_section, "repeat"), "Ctrl+Alt+D")
+    tracks("insert_silence", "Insert Silence", partial(view.edit_section, "silence"), "Ctrl+Alt+Z")
+    tracks("cut_section", "Cut Section", partial(view.edit_section, "cut"), "Ctrl+Alt+X")
     tracks("quantize", "Quantize Selected Notes", editor("quantize", view.flex_time), "Q")
     tracks("flex_time", "Flex Time…", view.flex_time, "Ctrl+F")
     tracks("tempo_from_region", "Adapt Project Tempo to Region", view.tempo_from_region, "")
     tracks("region_to_tempo", "Fit Region to Project Tempo", view.region_to_tempo, "")
+    tracks("follow_tempo", "Follow Project Tempo On/Off", view.follow_tempo, "")
+    tracks("separate_stems", "Separate into Stems", view.separate_stems, "")
     tracks("midi_transform", "MIDI Transform…", view.piano.transform, "Ctrl+4")
     tracks("analyze_chords", "Analyze Chords of MIDI Region", view.analyze_chords, "")
 
@@ -140,6 +151,7 @@ def build_commands(window):
     tracks("steps", "Step Sequencer", partial(view.toggle_editor, "steps"), "Shift+P", "View")
     tracks("recording", "Recording Panel", view.toggle_recording_panel, "Alt+R", "View")
     tracks("browser", "Browser", view.browser_toggle.click, "O", "View")
+    tracks("loops", "Loop Browser", view.browse_loops, "Shift+O", "View")
     tracks("automation", "Automation", view.automation_toggle.click, "A", "View")
     tracks("global_tracks", "Global Tracks (Markers, Tempo, Signature, Chords)", view.toggle_global_tracks, "G", "View")
     tracks("seconds_ruler", "Ruler in Seconds", view.toggle_seconds, "", "View")
@@ -188,7 +200,9 @@ def build_menus(window):
                 lambda _=False, callback=entry[1]: callback())
 
     file = bar.addMenu("&File")
-    fill(file, ("new", "open"))
+    fill(file, ("new",))
+    window.fill_template_menu(file.addMenu("New from Template"))
+    fill(file, ("open",))
     window.recent_menu = file.addMenu("Open Recent")
     window.recent_menu.aboutToShow.connect(window.fill_recent)
     fill(file, (None, "save", "save_as", "pack", None, "import", None, "bounce", "export", "export_midi", "export_settings",
@@ -201,8 +215,9 @@ def build_menus(window):
                                 "select_following", "select_on_track", None, "split", "join", "repeat", "loop_region",
                                 "mute_region", "convert_loops", None, "take_folder", "take_next", "take_previous",
                                 "flatten_takes", None, "trim_start", "trim_end", "move_to_playhead",
-                                "crossfade", "strip_silence", "normalize_gain", "bounce_in_place", None,
-                                "flex_time", "tempo_from_region", "region_to_tempo", "midi_transform", "analyze_chords", None,
+                                "crossfade", "strip_silence", "normalize_gain", "bounce_in_place", "keep_loop", None,
+                                "repeat_section", "insert_silence", "cut_section", None,
+                                "flex_time", "tempo_from_region", "region_to_tempo", "follow_tempo", "separate_stems", "midi_transform", "analyze_chords", None,
                                 "key_commands"))
     fill(bar.addMenu("&Track"), ("new_tracks", "new_audio_track", "new_instrument_track", None, "duplicate_track",
                                  "duplicate_track_regions", "delete_track", "delete_unused_tracks", "create_stack", None,
@@ -214,7 +229,7 @@ def build_menus(window):
     rates.aboutToShow.connect(partial(window.arrangement.fill_repeat_rates, rates))
     fill(navigate, (None, "rewind", "bar_back", "bar_forward", "go_to_position", None, "tap_tempo", None, "cycle",
                                     "cycle_selection", "autopunch", None, "marker", "marker_previous", "marker_next"))
-    fill(bar.addMenu("&Mix"), ("mixer", "automation", None, "group_clutch", "clear_solo", "clear_mute"))
+    fill(bar.addMenu("&Mix"), ("mixer", "automation", "automation_follows", None, "group_clutch", "clear_solo", "clear_mute"))
 
     sound = bar.addMenu("&Sound")
     fill(sound, ("render", None))
@@ -240,7 +255,7 @@ def build_menus(window):
 
     view_menu = bar.addMenu("&View")
     fill(view_menu, ("show_tracks", "show_designer", None, "library", "inspector", "smart", "mixer",
-                                "editors", "piano", "steps", "browser", "recording", "typing", "meters", "tuner", None,
+                                "editors", "piano", "steps", "browser", "loops", "recording", "typing", "meters", "tuner", None,
                                 "global_tracks",
                                 "seconds_ruler", "catch", None, "zoom_fit", "zoom_in", "zoom_out", "tracks_taller",
                                 "tracks_shorter"))
@@ -249,3 +264,4 @@ def build_menus(window):
     settings = bar.addMenu("Se&ttings")
     fill(settings, ("audio_settings", "plugin_manager", None, "metronome", "count_in", None, "key_commands"))
     plain(settings, (("MIDI Devices…", window.configure_midi), ("ElevenLabs API Key…", window.configure_elevenlabs)))
+    window.build_help_menu(bar)

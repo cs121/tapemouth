@@ -8,6 +8,13 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "engine.h"
 
+struct Writer {
+    std::vector<uint8_t> data;
+    void bytes(const void* p, size_t n) { data.insert(data.end(), static_cast<const uint8_t*>(p), static_cast<const uint8_t*>(p) + n); }
+    template <typename T> Writer& put(T value) { bytes(&value, sizeof(value)); return *this; }
+    Writer& text(const std::string& s) { put<int64_t>(static_cast<int64_t>(s.size())); bytes(s.data(), s.size()); return *this; }
+};
+
 struct Reader {
     const uint8_t* at;
     size_t left;
@@ -89,33 +96,57 @@ struct PluginNode : Node, NoteSink, juce::AudioPlayHead {
     juce::AudioBuffer<float> buffer;
     juce::MidiBuffer midi;
     PositionInfo now;
+    std::vector<double> turned;
+    int bent = -1, sent[129];  // the last values, so that only changes are sent
+    struct Pair { int left = -1, right = -1; } input, side;  // channels of the buffer, equal for a mono bus
+    std::vector<Pair> outputs;
 
     PluginNode(std::shared_ptr<juce::AudioPluginInstance> instance, uint64_t key, double hz, bool instrument)
-        : Node(kPlugin, hz, instrument ? 0 : instance->getLatencySamples()), plugin(std::move(instance)), id(key) {
+        : Node(kPlugin, hz, instrument ? 0 : instance->getLatencySamples()), plugin(std::move(instance)), id(key),
+          turned(static_cast<size_t>(plugin->getParameters().size()), -1.0) {
+        std::fill(std::begin(sent), std::end(sent), -1);
         buffer.setSize(std::max({2, plugin->getTotalNumInputChannels(), plugin->getTotalNumOutputChannels()}), kQuantum);
         midi.ensureSize(4096);
+        input = pair(true, 0), side = pair(true, 1);
+        // The other outputs of an instrument join the main one. An effect may use them for its own purposes.
+        for (int bus = 0; bus < (instrument && !pads() ? plugin->getBusCount(false) : 1); ++bus)
+            if (const Pair p = pair(false, bus); p.left >= 0) outputs.push_back(p);
     }
-    void run(float* x, int n, const float*) override {
+    // The Slice Sampler plays every pad on a bus of its own as well. Its main output already contains them.
+    bool pads() const { return plugin->getTotalNumOutputChannels() == 34 && plugin->getName() == "Slice Sampler"; }
+    Pair pair(bool in, int bus) const {
+        if (bus >= plugin->getBusCount(in)) return {};
+        const int width = plugin->getChannelCountOfBus(in, bus);
+        if (width < 1) return {};
+        const int first = plugin->getChannelIndexInProcessBlockBuffer(in, bus, 0);
+        return {first, width > 1 ? first + 1 : first};
+    }
+    static void fill(juce::AudioBuffer<float>& part, Pair to, const float* x, int n) {
+        if (to.left < 0) return;
+        float *l = part.getWritePointer(to.left), *r = part.getWritePointer(to.right);
+        if (l == r) for (int i = 0; i < n; ++i) l[i] = 0.5f * (x[2 * i] + x[2 * i + 1]);
+        else for (int i = 0; i < n; ++i) l[i] = x[2 * i], r[i] = x[2 * i + 1];
+    }
+    void run(float* x, int n, const float* key) override {
         auto& part = buffer;
         // The non-owning AudioBuffer constructor allocates a pointer table above 31 channels.
         part.setSize(buffer.getNumChannels(), n, false, false, true);
         part.clear();
-        for (int c = 0; c < 2; ++c) {
-            float* y = part.getWritePointer(c);
-            for (int i = 0; i < n; ++i) y[i] = x[2 * i + c];
-        }
+        fill(part, input, x, n);
+        fill(part, side, key ? key : x, n);  // without a side chain a plug-in listens to its own signal, as if it had no such input
         const juce::ScopedTryLock guard(plugin->getCallbackLock());
-        if (guard.isLocked()) {
+        // A plug-in may rearrange its channels on its own. It stays silent until the application has loaded it again.
+        if (guard.isLocked() && std::max(plugin->getTotalNumInputChannels(), plugin->getTotalNumOutputChannels()) <= buffer.getNumChannels()) {
             const Inside mark(id);
-            if (now.getBpm()) plugin->setPlayHead(this);  // instruments only, see clock()
+            plugin->setPlayHead(this);
             plugin->processBlock(part, midi);
             plugin->setPlayHead(nullptr);  // the plug-in can outlive this node
         }
         midi.clear();
-        const int right = plugin->getTotalNumOutputChannels() > 1 ? 1 : 0;
-        for (int c = 0; c < 2; ++c) {
-            const float* y = part.getReadPointer(c ? right : 0);
-            for (int i = 0; i < n; ++i) x[2 * i + c] = std::isfinite(y[i]) ? y[i] : 0.f;
+        std::fill_n(x, 2 * n, 0.f);
+        for (const Pair& from : outputs) {
+            const float *l = part.getReadPointer(from.left), *r = part.getReadPointer(from.right);
+            for (int i = 0; i < n; ++i) x[2 * i] += std::isfinite(l[i]) ? l[i] : 0.f, x[2 * i + 1] += std::isfinite(r[i]) ? r[i] : 0.f;
         }
     }
     void readPad(int bus, float* x, int n) const override {
@@ -125,13 +156,25 @@ struct PluginNode : Node, NoteSink, juce::AudioPlayHead {
             for (int i = 0; i < n; ++i) x[2 * i + c] = std::isfinite(src[i]) ? src[i] : 0.f;
         }
     }
+    void turn(int control, double goal) override {  // only on a change, so that a hand on the control is not fought
+        const auto at = static_cast<size_t>(control);
+        if (at >= turned.size() || turned[at] == goal) return;
+        const Inside mark(id);
+        turned[at] = goal;
+        plugin->getParameters()[control]->setValue(static_cast<float>(std::clamp(goal, 0.0, 1.0)));
+    }
     void note(int offset, int pitch, double velocity) override {
         midi.addEvent(velocity > 0 ? juce::MidiMessage::noteOn(1, pitch, static_cast<float>(velocity))
                                    : juce::MidiMessage::noteOff(1, pitch), offset);
     }
-    void wheel(int offset, double bend, double depth) override {
-        midi.addEvent(juce::MidiMessage::pitchWheel(1, std::clamp(static_cast<int>(8192 + 8191 * bend), 0, 16383)), offset);
-        midi.addEvent(juce::MidiMessage::controllerEvent(1, 1, std::clamp(static_cast<int>(127 * depth), 0, 127)), offset);
+    void wheel(int offset, double bend) override {
+        const int now_at = std::clamp(static_cast<int>(8192 + 8191 * bend), 0, 16383);
+        if (std::exchange(bent, now_at) != now_at) midi.addEvent(juce::MidiMessage::pitchWheel(1, now_at), offset);
+    }
+    void control(int offset, int number, double goal) override {
+        const int now_at = std::clamp(static_cast<int>(std::lround(127 * goal)), 0, 127);
+        if (std::exchange(sent[number], now_at) == now_at) return;
+        midi.addEvent(number == 128 ? juce::MidiMessage::channelPressureChange(1, now_at) : juce::MidiMessage::controllerEvent(1, number, now_at), offset);
     }
     void silence() override { midi.addEvent(juce::MidiMessage::allNotesOff(1), 0); }
     void clock(double bpm, double beat, const Meter& meter, double seconds, bool rolling) override {
@@ -144,9 +187,51 @@ struct PluginNode : Node, NoteSink, juce::AudioPlayHead {
     juce::Optional<PositionInfo> getPosition() const override { return now; }
 };
 
+// Notes what the user does in the window of a plug-in. The callbacks may come from any thread, also from the audio thread.
+struct Watch : juce::AudioProcessorListener {
+    enum What { Begin, Change, End, Latency };
+    std::shared_ptr<juce::AudioPluginInstance> plugin;
+    struct Touch { std::atomic<bool> held{false}, began{false}, moved{false}, ended{false}; };
+    std::vector<Touch> touches;
+    std::atomic<bool> any{false}, latency{false};
+
+    explicit Watch(std::shared_ptr<juce::AudioPluginInstance> p) : plugin(std::move(p)), touches(static_cast<size_t>(plugin->getParameters().size())) {
+        plugin->addListener(this);
+    }
+    ~Watch() override { plugin->removeListener(this); }
+    Touch* touch(int index) { return index >= 0 && index < static_cast<int>(touches.size()) ? &touches[static_cast<size_t>(index)] : nullptr; }
+    void audioProcessorParameterChanged(juce::AudioProcessor*, int index, float) override {
+        if (auto* t = touch(index); t && t->held) t->moved = true, any = true;
+    }
+    void audioProcessorParameterChangeGestureBegin(juce::AudioProcessor*, int index) override {
+        if (auto* t = touch(index)) t->held = true, t->began = true, any = true;
+    }
+    void audioProcessorParameterChangeGestureEnd(juce::AudioProcessor*, int index) override {
+        if (auto* t = touch(index)) t->held = false, t->ended = true, any = true;
+    }
+    void audioProcessorChanged(juce::AudioProcessor*, const ChangeDetails& details) override {
+        if (details.latencyChanged) latency = true, any = true;
+    }
+    template <typename F> void collect(F&& report) {  // report(what, control, value)
+        if (!any.exchange(false)) return;
+        if (latency.exchange(false)) report(Latency, 0, static_cast<double>(plugin->getLatencySamples()));
+        const auto& controls = plugin->getParameters();
+        for (int i = 0; i < std::min(static_cast<int>(touches.size()), controls.size()); ++i) {
+            Touch& t = touches[static_cast<size_t>(i)];
+            const bool began = t.began.exchange(false), moved = t.moved.exchange(false), ended = t.ended.exchange(false);
+            if (!began && !moved && !ended) continue;
+            const double value = controls[i]->getValue();
+            if (began) report(Begin, i, value);
+            if (moved) report(Change, i, value);
+            if (ended) report(End, i, value);
+        }
+    }
+};
+
 struct Plugins {  // loaded on the message thread
     std::mutex lock;
     std::map<uint64_t, std::shared_ptr<juce::AudioPluginInstance>> loaded;
+    std::map<uint64_t, std::unique_ptr<Watch>> watches;
     std::shared_ptr<juce::AudioPluginInstance> get(uint64_t id) {
         const std::scoped_lock guard(lock);
         auto found = loaded.find(id);
@@ -189,7 +274,11 @@ struct Instance {
         auto list = in.list<Event>();
         for (size_t n = in.count(24); n--;) {
             Control c;
-            c.origin = in.whole(), c.bend = in.curve(), c.depth = in.curve();
+            c.origin = in.whole(), c.bend = in.curve(), c.depth = in.curve(), c.level = in.curve();
+            for (auto k = in.count(16); k--;) {
+                const int number = std::clamp(in.integer(), 0, 128);
+                c.raw.emplace_back(number, in.curve());
+            }
             result->controls.push_back(std::move(c));
         }
         int64_t start = INT64_MIN, reach = INT64_MIN;
@@ -283,6 +372,16 @@ struct Instance {
         return found;
     }
 
+    static std::vector<Steer> read_steers(Reader& in) {
+        std::vector<Steer> steers;
+        for (auto n = in.count(16); n--;) {
+            Steer s{in.integer(), in.curve()};
+            if (s.control < 0 || s.curve.empty()) throw std::runtime_error("Invalid automation");
+            steers.push_back(std::move(s));
+        }
+        return steers;
+    }
+
     Effect read_effect(Reader& in, Graph& g, size_t tracks, int depth = 0) {
         if (depth > 2) throw std::runtime_error("Effects are nested too deeply");
         Effect e;
@@ -306,8 +405,9 @@ struct Instance {
             e.irs.push_back(step);
         }
         for (auto n = in.count(16); n--;) e.children.push_back(read_effect(in, g, tracks, depth + 1));
-        static constexpr int kNeeded[] = {3, 4, 41, 6, 6, 3, 2, 3, 2, 1, 3, 3, 1, 1, 1, 1, 0, 0};
-        if (e.kind < 0 || e.kind > kPlugin || static_cast<int>(e.params.size()) < kNeeded[e.kind] ||
+        if (e.kind == kPlugin) e.steers = read_steers(in);
+        static constexpr int kNeeded[] = {3, 4, 41, 7, 7, 3, 2, 3, 2, 1, 3, 3, 1, 1, 1, 1, 0, 0, 8, 7, 8, 14, 3, 3, 8, 6};
+        if (e.kind < 0 || e.kind >= kKinds || static_cast<int>(e.params.size()) < kNeeded[e.kind] ||
             (e.kind == kDrive && option != 1 && option != 2 && option != 4 && option != 8)) throw std::runtime_error("Invalid effect settings");
         auto owned = node(id, e.kind, option, plugin);
         e.node = owned.get();
@@ -355,11 +455,12 @@ struct Instance {
             auto owned = node(key, kPlugin, 1, plugin);
             c.plugin = owned.get();
             g.keep.push_back(std::move(owned));
+            c.steers = read_steers(in);
         }
         for (auto n = in.count(16); n--;) c.effects.push_back(read_effect(in, g, tracks));
         for (auto n = in.count(24); n--;) {
             Route r{};
-            r.bus = in.integer(), r.delay = in.integer(), r.level = in.real();
+            r.bus = in.integer(), r.delay = in.integer(), r.level = in.real(), r.early = in.flag();
             if (r.bus < 0 || r.bus >= static_cast<int>(buses) || r.delay < 0 || r.delay > 16000) throw std::runtime_error("Invalid route");
             c.routes.push_back(r);
         }
@@ -372,6 +473,22 @@ struct Instance {
         c.latency = in.whole(), c.left = in.real(), c.right = in.real();
         c.volume = in.curve(), c.pan = in.curve();
         return c;
+    }
+
+    // What an insert does right now: how far it turns the sound down, and the sound it lets out.
+    void inspect(uint64_t id, int most, Writer& out) {
+        std::shared_ptr<Node> found;
+        {
+            const std::scoped_lock guard(lock);
+            if (const auto at = nodes.find(id); at != nodes.end()) found = at->second.lock();
+        }
+        for (int band = 0; band < 4; ++band) out.put(found ? found->reduction[band].load(std::memory_order_relaxed) : 0.f);
+        Scope* scope = found && most > 0 ? found->scope.load(std::memory_order_acquire) : nullptr;
+        if (found && most > 0 && !scope) found->scope.store(new Scope, std::memory_order_release);
+        const int64_t head = scope ? scope->head.load(std::memory_order_acquire) : 0;
+        const int64_t count = std::min<int64_t>({head, most, Scope::kSize / 2});
+        out.put<int64_t>(head).put<int64_t>(count);
+        for (auto i = head - count; i < head; ++i) out.put(scope->data[i % Scope::kSize].load(std::memory_order_relaxed));
     }
 
     void read_graph(Reader& in) {
@@ -391,7 +508,7 @@ struct Instance {
             auto& channel = g->tracks[i];
             if (channel.source != 2 || channel.feeds.size() != 16) continue;
             const auto* node = dynamic_cast<const PluginNode*>(channel.plugin);
-            if (!node || node->plugin->getTotalNumOutputChannels() != 34) continue;  // older stereo-only builds
+            if (!node || !node->pads()) continue;  // older stereo-only builds
             channel.split = true;
             g->split_instruments.push_back(int(i));
             int bus = 1;

@@ -7,7 +7,7 @@ from gui.flex_time import FlexTimeDialog, prepare_flex
 from gui.loop_grid import LoopGrid
 from gui.region_studio import PitchDialog, ScoreDialog, analyse, prepare_score
 from gui.spatial_mixer import SpatialDialog
-from gui.studio_dialogs import PlayersDialog, PluginsDialog, StackDialog, TimingDialog
+from gui.studio_dialogs import PlayersDialog, StackDialog, TimingDialog
 
 
 class Studio:
@@ -50,10 +50,6 @@ class Studio:
         if self.model.tracks:
             self.open_studio(StackDialog)
 
-    def external_plugins(self, row):
-        self.select_track(row)
-        self.open_studio(PluginsDialog)
-
     def fill_studio(self, menu):
         clip = self.clip()
         menu.addAction("Tempo Track && Time Signatures…", lambda: self.edit_timing())
@@ -65,7 +61,6 @@ class Studio:
         menu.addAction("Flex Pitch…", self.flex_pitch).setEnabled(clip is not None and not clip.is_midi)
         menu.addAction("Score…", self.score).setEnabled(clip is not None and clip.is_midi)
         menu.addSeparator()
-        menu.addAction("VST3 / AU Plug-ins…", lambda: self.open_studio(PluginsDialog)).setEnabled(self.track() is not None)
         menu.addAction("Spatial Audio · Atmos / ADM…", lambda: self.open_studio(SpatialDialog)).setEnabled(
             bool(self.model.tracks))
 

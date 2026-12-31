@@ -17,17 +17,10 @@ namespace {
 enum Request {
     kCreate = 1, kClose, kEvents, kResponse, kDrop, kGraph, kCommand, kRender, kPlay, kHalt, kDevices, kDevice,
     kSound, kPluginScan, kPluginLoad, kPluginState, kPluginEditor, kPluginDrop, kLatency, kPluginParameters,
-    kFeed, kFeedStop, kInput, kDescribe, kPanel, kListen, kAdvance, kSamples, kWavetableFile
+    kFeed, kFeedStop, kInput, kDescribe, kPanel, kListen, kAdvance, kSamples, kWavetableFile, kPluginProgram, kInspect
 };
 constexpr uint32_t kMagic = 0x41455247;
 constexpr size_t kMaxMessage = size_t(1) << 30;
-
-struct Writer {
-    std::vector<uint8_t> data;
-    void bytes(const void* p, size_t n) { data.insert(data.end(), static_cast<const uint8_t*>(p), static_cast<const uint8_t*>(p) + n); }
-    template <typename T> Writer& put(T value) { bytes(&value, sizeof(value)); return *this; }
-    Writer& text(const std::string& s) { put<int64_t>(static_cast<int64_t>(s.size())); bytes(s.data(), s.size()); return *this; }
-};
 
 struct Editor : juce::DocumentWindow {
     std::function<void()> closed;
@@ -348,6 +341,19 @@ struct Host : juce::AudioIODeviceCallback {
                     plugin->getStateInformation(block);
                     out.put<int64_t>(static_cast<int64_t>(block.getSize()));
                     out.bytes(block.getData(), block.getSize());
+                    out.put<int64_t>(plugin->getLatencySamples());  // the settings may have changed it
+                    return 0;
+                });
+                break;
+            }
+            case kPluginProgram: {
+                const auto id = in.id();
+                const int program = in.integer();
+                auto plugin = plugins.get(id);
+                on_message_thread([&] {
+                    const Inside mark(id);
+                    if (program < 0 || program >= plugin->getNumPrograms()) throw std::runtime_error("Unknown setting");
+                    plugin->setCurrentProgram(program);
                     return 0;
                 });
                 break;
@@ -382,11 +388,13 @@ struct Host : juce::AudioIODeviceCallback {
             case kPluginDrop: {
                 const auto id = in.id();
                 std::shared_ptr<juce::AudioPluginInstance> gone;
+                std::unique_ptr<Watch> watch;
                 {
                     const std::scoped_lock guard(plugins.lock);
+                    if (auto found = plugins.watches.find(id); found != plugins.watches.end()) watch = std::move(found->second), plugins.watches.erase(found);
                     if (auto found = plugins.loaded.find(id); found != plugins.loaded.end()) gone = found->second, plugins.loaded.erase(found);
                 }
-                on_message_thread([&] { editors.erase(id); gone.reset(); return 0; });  // its library must not go while messages for it run
+                on_message_thread([&] { editors.erase(id); watch.reset(); gone.reset(); return 0; });  // its library must not go while messages for it run
                 break;
             }
             case kListen: {  // the output since a frame count, for the meters
@@ -399,6 +407,7 @@ struct Host : juce::AudioIODeviceCallback {
                     for (int c = 0; c < 2; ++c) out.put(target->engine->scope[2 * (i % kScope) + c].load(std::memory_order_relaxed));
                 break;
             }
+            case kInspect: { auto i = instance(in.id()); const auto node = in.id(); i->inspect(node, in.integer(), out); break; }
             case kAdvance: advance(in, out); break;
             case kLatency: {
                 const int kind = in.integer(), rate = in.integer(), option = in.integer();
@@ -610,28 +619,47 @@ struct Host : juce::AudioIODeviceCallback {
         const Inside mark(id);
         const auto path = juce::String::fromUTF8(in.text().c_str()), uid = juce::String::fromUTF8(in.text().c_str());
         const double rate = in.real();
+        const bool offline = in.flag();
         juce::OwnedArray<juce::PluginDescription> found;
         vst3.findAllTypesForFile(found, path);
         juce::PluginDescription* wanted = nullptr;
         for (auto* d : found) if (!wanted || juce::String::toHexString(d->uniqueId) == uid) wanted = d;
         if (!wanted) throw std::runtime_error("No VST3 plug-in in " + path.toStdString());
         juce::String error;
-        std::shared_ptr<juce::AudioPluginInstance> plugin = vst3.createInstanceFromDescription(*wanted, rate, kQuantum, error);
-        if (!plugin) throw std::runtime_error(error.toStdString());
+        auto made = vst3.createInstanceFromDescription(*wanted, rate, kQuantum, error);
+        if (!made) throw std::runtime_error(error.toStdString());
+        // The last graph that contains a plug-in may go on any thread, the plug-in itself only on this one.
+        std::shared_ptr<juce::AudioPluginInstance> plugin(made.release(), [](juce::AudioPluginInstance* p) {
+            if (juce::MessageManager::existsAndIsCurrentThread()) delete p;
+            else juce::MessageManager::callAsync([p] { delete p; });
+        });
         plugin->enableAllBuses();
+        auto layout = plugin->getBusesLayout();
+        for (auto* buses : {&layout.inputBuses, &layout.outputBuses})
+            if (!buses->isEmpty()) buses->getReference(0) = juce::AudioChannelSet::stereo();
+        if (layout != plugin->getBusesLayout() && plugin->checkBusesLayoutSupported(layout)) plugin->setBusesLayout(layout);
+        plugin->setNonRealtime(offline);
         plugin->prepareToPlay(rate, kQuantum);
         auto* result = new juce::DynamicObject;
         const juce::var value(result);
         result->setProperty("name", plugin->getName()), result->setProperty("latency", plugin->getLatencySamples());
         result->setProperty("instrument", wanted->isInstrument);
+        result->setProperty("sidechain", !wanted->isInstrument && plugin->getBusCount(true) > 1 && plugin->getChannelCountOfBus(true, 1) > 0);
+        juce::Array<juce::var> programs;
+        for (int i = 0, n = std::min(1024, plugin->getNumPrograms()); n > 1 && i < n; ++i) programs.add(plugin->getProgramName(i));
+        result->setProperty("programs", programs);
         juce::Array<juce::var> parameters;
         for (auto* p : plugin->getParameters()) {
             auto* entry = new juce::DynamicObject;
             entry->setProperty("name", p->getName(100)), entry->setProperty("value", p->getValue());
+            const auto* hosted = dynamic_cast<juce::HostedAudioProcessorParameter*>(p);
+            entry->setProperty("id", hosted ? hosted->getParameterID() : juce::String(p->getParameterIndex()));
+            entry->setProperty("automatable", p->isAutomatable());
             parameters.add(juce::var(entry));
         }
         result->setProperty("parameters", parameters);
         const std::scoped_lock guard(plugins.lock);
+        if (!offline) plugins.watches[id] = std::make_unique<Watch>(plugin);
         plugins.loaded[id] = std::move(plugin);
         return juce::JSON::toString(value, true).toStdString();
     }
@@ -685,6 +713,18 @@ struct Host : juce::AudioIODeviceCallback {
         send(0, 2, out.data);
     }
 
+    void send_touches() {
+        Writer out;
+        {
+            const std::scoped_lock guard(plugins.lock);
+            for (auto& [id, watch] : plugins.watches)
+                watch->collect([&, key = id](int what, int control, double value) {
+                    out.put(key).put<int64_t>(what).put<int64_t>(control).put(value);
+                });
+        }
+        if (!out.data.empty()) send(0, 4, out.data);
+    }
+
     // Runs in place of a driver, so that the engine also works on machines without a sound card.
     void run_silently(double rate, int size) {
         prefer_this_thread();
@@ -700,25 +740,25 @@ struct Host : juce::AudioIODeviceCallback {
 
     // The device "Manual" only runs on request, so that a test decides what is played and recorded when.
     void advance(Reader& in, Writer& out) {
-        constexpr int kStep = 128;
+        constexpr int kPart = 128;
         const auto frames = static_cast<int>(std::clamp<int64_t>(in.whole(), 0, 1 << 24));
         const int width = std::clamp(in.integer(), 0, 256);
         const auto sound = in.list<float>();
         if (sound.size() != static_cast<size_t>(width) * static_cast<size_t>(frames)) throw std::runtime_error("The input does not fit");
-        std::vector<std::vector<float>> source(static_cast<size_t>(width), std::vector<float>(kStep));
+        std::vector<std::vector<float>> source(static_cast<size_t>(width), std::vector<float>(kPart));
         std::vector<const float*> inputs;
         for (auto& channel : source) inputs.push_back(channel.data());
-        float left[kStep], right[kStep];
+        float left[kPart], right[kPart];
         float* outputs[] = {left, right};
         out.put<int64_t>(2 * static_cast<int64_t>(frames));
         for (int done = 0; done < frames;) {
-            const int n = std::min(kStep, frames - done);
+            const int n = std::min(kPart, frames - done);
             for (int c = 0; c < width; ++c)
                 for (int i = 0; i < n; ++i) source[static_cast<size_t>(c)][static_cast<size_t>(i)] = sound[static_cast<size_t>((done + i) * width + c)];
             exchange(inputs.data(), width, outputs, 2, n);
             for (int i = 0; i < n; ++i) out.put(left[i]).put(right[i]);
             done += n;
-            if (done % (64 * kStep) == 0) report_now(false);
+            if (done % (64 * kPart) == 0) report_now(false);
         }
         report_now(false);
     }
@@ -762,6 +802,7 @@ struct Host : juce::AudioIODeviceCallback {
             now = reported, id = reported_id;
         }
         send_input();
+        send_touches();
         if (!now || !now->engine) return;
         if (ahead) now->look_ahead();
         Reading reading{};

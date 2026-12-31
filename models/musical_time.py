@@ -17,14 +17,14 @@ MAX_RAMP_STEPS = 256
 
 class TempoChange(Model):
     model_config = ConfigDict(frozen=True)
-    beat: float = Field(gt=0, le=3025)
+    beat: float = Field(gt=0, le=60000)
     bpm: float = Field(ge=40, le=300)
     ramp: bool = Field(False, description="Glide to the tempo of the next change")
 
 
 class MeterChange(Model):
     model_config = ConfigDict(frozen=True)
-    beat: float = Field(gt=0, le=3025)
+    beat: float = Field(gt=0, le=60000)
     numerator: int = Field(ge=1, le=16)
     denominator: Denominator
 

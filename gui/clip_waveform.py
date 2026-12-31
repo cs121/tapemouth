@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 
 from audio.renderer import export_wav
 from audio.flex_time import warp
+from audio.region_stretch import method
 from audio.samples.performance_edit import render_loop
 from audio.samples.waveform_edit import apply_sample_edits, nearby_zero_crossing, reduce_noise
 from gui.arrangement_timeline import clip_peaks
@@ -138,7 +139,8 @@ class ClipWaveformEditor(QFrame):
                 self.noise_profile = None
             changed = clip.source_key != self.source_key or self.canvas.data is None
             if changed:
-                self.canvas.data = warp(apply_sample_edits(self.original, clip.sample_edits), clip.flex_time, self.rate)
+                data = apply_sample_edits(self.original, clip.sample_edits)
+                self.canvas.data = warp(data, clip.flex_time, self.rate, method(clip, data, self.rate) if clip.flex_time else "")
                 self.source_key = clip.source_key
         except (OSError, RuntimeError, ValueError) as exc:
             self.set_clip(None)

@@ -5,7 +5,7 @@ from math import log
 from pathlib import Path
 from time import monotonic
 
-from PySide6.QtCore import QPoint, QSignalBlocker, QSize, Qt, Signal
+from PySide6.QtCore import QPoint, QSignalBlocker, QSize, Qt, QThreadPool, Signal
 from PySide6.QtWidgets import (
     QComboBox, QFileDialog, QInputDialog, QLabel, QMenu, QMessageBox, QPushButton, QSlider, QSplitter, QStackedWidget, QToolButton,
     QVBoxLayout, QWidget,
@@ -13,8 +13,8 @@ from PySide6.QtWidgets import (
 
 from app.theme import COLORS
 from audio.engine_playback import EnginePlayback, ProjectSound
-from audio.engine_plugins import culprit, registered
-from audio.engine_process import device_loss, last_crash
+from audio.engine_plugins import culprit
+from audio.engine_process import EngineError, device_loss, last_crash
 from audio.plugin_catalog import PluginCatalog
 from audio.engine_session import render_arrangement
 from audio.flex_time import warp_peaks
@@ -24,7 +24,7 @@ from audio.patches import PATCHES
 from audio.samples.waveform_edit import apply_sample_edits
 from gui.arrangement_mixer import ArrangementMixer, channel_level
 from gui.arrangement_timeline import TOOLS, ArrangementTimeline, clip_peaks
-from gui.automation_writing import AutomationWriting
+from gui.automation_writing import INSTRUMENT, AutomationWriting
 from gui.bounce_dialog import FILE_FILTER, BounceDialog, write_audio
 from gui.browser_panel import BrowserPanel
 from gui.channel_editing import ChannelEditing, fill_color_menu
@@ -36,19 +36,25 @@ from gui.icons import icon, pixmap
 from gui.inspector import TrackInspector, number
 from gui.library_panel import LibraryPanel
 from gui.list_editor import edit_model
+from gui.loop_browser import LOOP, LoopEditing
 from gui.live_render import LiveRender
 from gui.meters import MeterWindow, TunerWindow
 from gui.midi_recording import MidiRecording
 from gui.new_tracks import NewTracksDialog
 from gui.piano_roll import PianoRoll
+from gui.plugin_hosting import PluginHosting
 from gui.plugins import SettingsStore
 from gui.recording_panel import RecordingPanel
 from gui.region_editing import RegionEditing
+from gui.region_stretching import RegionStretching
+from gui.sections import SectionEditing
 from gui.screensets import Screensets
 from gui.smart_controls import SmartControls
+from gui.start_page import StartPage
 from gui.step_sequencer import StepSequencer
 from gui.takes import TakeEditing
-from gui.studio import Studio, PluginsDialog
+from gui.studio import Studio
+from gui.worker import Worker
 from models.arrangement import (
     MAX_CLIPS, MAX_MARKERS, MAX_NOTES, MAX_START_BEAT, MAX_TRACKS, Arrangement, AudioClip, AudioTrack, Marker, MidiClip,
 )
@@ -71,15 +77,15 @@ def range_frames(model, settings, bounds, frame_count):
     return first, last
 
 
-class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditing, ChannelEditing, AutomationWriting,
-                      GeneratorClips, MidiRecording, QWidget):
+class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing, SectionEditing, RegionStretching, RegionEditing, ChannelEditing, PluginHosting,
+                      AutomationWriting, GeneratorClips, MidiRecording, QWidget):
     plugin_offset = QPoint(28, 28)
     stepped = Signal(object, int, int)  # a played key for step input, possibly from the MIDI thread
 
     def __init__(self, window):
         super().__init__()
         self.window = window
-        self.model = Arrangement()
+        self.model = Arrangement(hall_style="hall")
         self.playback = None
         self.meters = self.tuner = None
         self.start_beat = 0.0
@@ -92,10 +98,11 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
         self.mix_gesture = None
         self.taps = []
         self.init_automation()
+        self.init_hosting()
         self.group_clutch = False
         self.selection = (-1, -1)
         self.selected_clips = set()
-        self.clipboard = []
+        self.clipboard, self.clipboard_curves = [], []
         self.midi_editor = "piano"
         self.init_midi()
         self.build()
@@ -109,6 +116,7 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
         self.build_transport()
         self.timeline = ArrangementTimeline(self)
         self.connect_timeline()
+        self.start_page = StartPage(self.timeline, self.window)
         self.columns = QSplitter(Qt.Orientation.Horizontal)
         self.columns.setHandleWidth(1)
         self.columns.setChildrenCollapsible(False)
@@ -379,7 +387,7 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
             menu.addAction("Open Editor", lambda: self.open_waveform_at(row, index))
             menu.addSeparator()
             self.add_commands(menu, ("cut", "copy", "paste", "delete", None, "split", "join", "repeat", "loop_region",
-                                     "mute_region", "convert_loops", None, "bounce_in_place"))
+                                     "mute_region", "convert_loops", None, "bounce_in_place", "keep_loop"))
             if clip.is_midi:
                 menu.addAction("Score…", self.score)
                 menu.addAction("Extend to Full Bars", self.fit_to_bars)
@@ -388,7 +396,7 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
                 self.add_commands(menu, ("crossfade", "normalize_gain", "strip_silence"))
                 if clip.take_list:
                     self.fill_takes(menu, row, index)
-                self.add_commands(menu, ("tempo_from_region", "region_to_tempo"))
+                self.add_commands(menu, ("tempo_from_region", "region_to_tempo", "follow_tempo", "separate_stems"))
                 menu.addAction("Flex Time…", self.flex_time)
                 menu.addAction("Flex Pitch…", self.flex_pitch)
                 menu.addAction("Region Effects…", self.edit_clip_effects)
@@ -405,7 +413,6 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
             track = self.model.tracks[row]
             menu.addSeparator()
             self.add_commands(menu, ("duplicate_track", "delete_track", "hide_track", "flatten_track", None, "select_on_track"))
-            menu.addAction("VST3 / AU Plug-ins…", lambda: self.open_studio(PluginsDialog))
             menu.addAction("Edit Effect Chain…", lambda: self.edit_effects(row))
             menu.addAction("Export Track as Audio File…", self.export_track).setEnabled(bool(track.clips))
             if track.kind == "instrument":
@@ -425,6 +432,7 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
         menu.addAction("Create Marker", lambda: self.create_marker(beat))
         self.fill_chords(menu.addMenu("Chord Track"), beat)
         self.add_commands(menu, ("cycle", "cycle_selection", "autopunch"))
+        self.add_commands(menu.addMenu("Section in Cycle Range"), ("repeat_section", "insert_silence", "cut_section"))
         menu.addAction("Clear Cycle Range", lambda: self.set_range(None))
         menu.addSeparator()
         self.add_commands(menu, ("global_tracks", "seconds_ruler"))
@@ -462,6 +470,7 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
             self.timeline.loop = self.timeline.punch = False
             self.timeline.punch_bounds = None
             self.timeline.lane_controls.clear()
+            self.anchor_plugins()
             self.timeline.horizontalScrollBar().setValue(0)
             self.timeline.verticalScrollBar().setValue(0)
         self.timeline.peaks = {}
@@ -519,8 +528,15 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
         self.update_controls()
         if not live or rerender:
             self.update_playing_effects()
+            self.check_tempo()
         self.refresh()
-        self.window.checkpoint()
+        try:
+            for track in self.model.tracks:
+                track.check_rules()
+            self.window.checkpoint()
+        except ValueError as exc:  # such a project could be saved but never be opened again
+            self.window.restore(self.window.history[-1])
+            self.window.fail(f"The change was taken back: {exc}")
 
     def set_project_field(self, key, value):
         if key == "bpm" and (active := [p for p in self.model.tempos if p.beat <= self.current_beat()]):
@@ -530,11 +546,12 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
                 self.change(update)
             return
         if getattr(self.model, key) != value:
-            self.change(lambda: setattr(self.model, key, value), live=key not in ("bpm", "reverb_time"))
+            self.change(lambda: setattr(self.model, key, value), live=key not in ("bpm", "reverb_time", "hall_style"))
 
     # --------------------------------------------------------------- refresh
     def refresh(self):
         model = self.model
+        self.start_page.update_page()
         with QSignalBlocker(self.snap):
             self.snap.setCurrentIndex(self.snap.findData(model.snap))
         tonic, mode = model.key.split()
@@ -1021,6 +1038,9 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
             self.insert_sample(*selection, self.selection[0], self.playhead_beat())
 
     def insert_sample(self, sample_id, name, row, beat):
+        if sample_id.startswith(LOOP):
+            self.insert_loop(sample_id.removeprefix(LOOP), row, beat)
+            return
         self.import_clips(lambda: [self.load_clip(sample_id, name, beat)], row, 1)
 
     def preview_sample(self, sample_id):
@@ -1033,7 +1053,7 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
 
     def load_clip(self, sample_id, name, beat):
         duration, peaks = self.window.workstation.samples.arrangement_overview(sample_id)
-        return AudioClip(name=(name or "Audio")[:100], sample_id=sample_id, duration=duration,
+        return AudioClip(name=(name or "Audio")[:100], sample_id=sample_id, duration=duration, algorithm="auto",
                          beat=self.model.aligned_beat(beat)), peaks
 
     def import_clips(self, operation, row, count):
@@ -1117,28 +1137,33 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
         self.live_render.request(lambda cancelled: self.project_sound.sync(model, settings, cancelled), lambda _: None,
                                  urgent=True)
 
-    def plugin_missing(self, spec):
-        path = registered(self.window.workstation.samples).get(spec.plugin_id)
-        return not path or not Path(path).exists()
-
-    def running_plugin(self, track, spec):
-        """The instance of a plug-in that sounds, or None while the engine does not play it."""
-        owner = "track", track.uid or self.model.tracks.index(track)
-        place = "instrument" if spec is track.plugin_instrument else next(
-            number for number, plugin in enumerate(track.plugins) if plugin is spec)
-        return self.project_sound.plugin(spec, (owner, place))
-
-    def collect_plugins(self):
-        """Take over what was changed in the windows of plug-ins, before the project is saved or exported."""
-        for track in self.model.tracks:
-            for spec in (*track.plugins, *([track.plugin_instrument] if track.plugin_instrument else ())):
-                if (loaded := self.running_plugin(track, spec)) is not None:
-                    spec.state = loaded.read_state()
-
     def attach_sound(self):
         """Open the output for live notes and monitoring while the project is stopped."""
+        if self.preparing_sound is not None:  # the window must not wait for it
+            raise EngineError("The audio device and the plug-ins are not ready yet.")
         _, settings = self.window.current()
         return self.project_sound.attach(self.sounding_model(), settings)
+
+    def prepare_sound(self, failed):
+        """Do the same in the background. A driver takes a second to open, a large plug-in much longer to load."""
+        if self.preparing_sound is not None:
+            return
+        _, settings = self.window.current()
+        model = self.sounding_model().model_copy(deep=True)
+        worker = self.preparing_sound = Worker(lambda: self.project_sound.attach(model, settings))
+
+        def finish(message=None):
+            self.preparing_sound = None
+            if message is None:
+                self.update_playing_effects()  # what was changed in the meantime
+                self.sound(self.live.open)
+            else:
+                self.awaited = None
+                failed(message)
+
+        worker.signals.result.connect(lambda _: finish(), Qt.ConnectionType.QueuedConnection)
+        worker.signals.error.connect(finish, Qt.ConnectionType.QueuedConnection)
+        QThreadPool.globalInstance().start(worker)
 
     def tick(self):
         if self.live.error:
@@ -1148,9 +1173,12 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
             self.device_lost(loss)
         if (crash := last_crash()) is not None:
             self.engine_crashed(crash)
+        self.follow_plugins()
         self.recording_panel.tick()
         self.waveform_editor.tick()
         playback = self.playback
+        for window in self.plugin_windows:
+            window.follow_sound(playback)
         if playback is None:
             return
         self.window.preview.underruns = playback.underruns
@@ -1183,18 +1211,26 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
                 "The audio engine has stopped, perhaps because of a plug-in. Play starts it again.")
             return
         key, path = found
-        specs = [spec for track in self.model.tracks for spec in (*track.plugins, track.plugin_instrument)
-                 if spec is not None and spec.plugin_id == key]
-        name = specs[0].name if specs else Path(path).stem
+        specs = [(target, slot, spec) for target, slot, spec, _ in self.hosted() if spec.plugin_id == key]
+        name = specs[0][2].name if specs else Path(path).stem
         buttons = QMessageBox.StandardButton
         answer = QMessageBox.question(self, "Plug-in Crash", (
             f"{name} has crashed and stopped the sound.\n\nBlock it and go on without it? "
             "Settings → Plug-in Manager allows it again."), buttons.Yes | buttons.No, buttons.Yes)
         if answer == buttons.Yes:
             PluginCatalog.of(self.window.workstation.samples).block(path, problem="Crashed while playing")
-            if active := [spec for spec in specs if spec.enabled]:
-                self.change(lambda: [setattr(spec, "enabled", False) for spec in active])
+            if specs:
+                self.change(lambda: self.turn_off(specs))
         self.window.statusBar().showMessage("Press Play to go on.")
+
+    def turn_off(self, places):
+        for target, slot, spec in places:
+            if slot == INSTRUMENT:
+                spec.enabled = False
+            else:
+                effects = list(self.effects_of(target))
+                effects[slot] = effects[slot].model_copy(update={"enabled": False})
+                self.store_effects(target, effects)
 
     def device_lost(self, reason):
         """Stop, but keep what was recorded. The next Play or Record opens the device again."""
@@ -1227,6 +1263,7 @@ class ArrangementView(Studio, ChordEditing, Screensets, TakeEditing, RegionEditi
             self.inspector.set_levels(level_of)
 
     def stop(self):
+        self.audition_track = self.auditioned = None
         self.live_render.cancel()
         self.arpeggiator.clear()
         self.live.all_off()

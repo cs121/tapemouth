@@ -1,5 +1,5 @@
 from math import ceil, floor
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import ConfigDict, Field, model_validator
 
@@ -9,17 +9,18 @@ from models.chords import ChordMark
 from models.musical_time import MAX_EVENTS, MusicalTime
 from models.midi_fx import MAX_MIDI_FX, MidiFx
 from models.preset import SoundSpecification
-from models.processing import Effect
+from models.processing import Effect, ExternalPlugin
 from models.slice_kit import SliceKit
 
-MAX_TRACKS = 64
+MAX_TRACKS = 128
 MAX_CLIPS = 256
 MAX_NOTES = 8192
 MAX_CONTROL_POINTS = 20000
-CONTROLS = ("pitch_bend", "modulation", "aftertouch")
+CONTROLS = ("pitch_bend", "modulation", "aftertouch", "expression", "breath")
+NEUTRAL = {"expression": 1.0}  # where a controller rests, 0 for all others
 MAX_MARKERS = 128
-MAX_ARRANGEMENT_SECONDS = 1800
-MAX_START_BEAT = 1500
+MAX_ARRANGEMENT_SECONDS = 7200
+MAX_START_BEAT = 16000  # 4000 bars of 4/4
 MIN_EDIT_LENGTH = 0.001
 MAX_AUTOMATION_POINTS = 1024
 MAX_AUTOMATION_BEAT = MAX_START_BEAT + (MAX_ARRANGEMENT_SECONDS + 5) * 5
@@ -27,9 +28,10 @@ MAX_SAMPLE_EDITS = 64
 MAX_TAKES = 32
 MAX_ALTERNATIVES = 16
 MAX_VCAS = 8
+MAX_INSERTS = 16
 MAX_SOURCE_FRAMES = 48000 * MAX_ARRANGEMENT_SECONDS
-BUSES = ("A", "B", "C", "D", "E", "F", "G", "H")
-GroupID = Literal["A", "B", "C", "D", "E", "F", "G", "H"]
+GroupID = Literal["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P"]
+BUSES = get_args(GroupID)
 SNAP_STEPS = {"beat": 1, "half": 0.5, "triplet": 1 / 3, "quarter": 0.25, "sixth": 1 / 6, "eighth": 0.125}
 QUANTIZE_STEPS = {"1/4": 1, "1/8": 0.5, "1/8T": 1 / 3, "1/16": 0.25, "1/16T": 1 / 6, "1/32": 0.125}
 
@@ -117,7 +119,23 @@ class FlexMarker(Model):
     target: float = Field(ge=0, le=MAX_ARRANGEMENT_SECONDS)
 
 
+class StretchOrigin(Model):
+    """The recording a stretched region was made from."""
+
+    model_config = ConfigDict(frozen=True)
+
+    sample_id: str = Field(pattern=r"^[a-f0-9]{64}$")
+    start: float = Field(ge=0, lt=MAX_ARRANGEMENT_SECONDS)
+    end: float = Field(gt=0, le=MAX_ARRANGEMENT_SECONDS)
+    factor: float = Field(1, gt=0, le=10, description="How much longer the region's file is")
+    result: str = Field(pattern=r"^[a-f0-9]{64}$", description="The file this belongs to; another one in the region has no origin")
+
+
 class AudioClip(RegionBase):
+    algorithm: Literal["classic", "auto", "polyphonic", "rhythmic", "monophonic", "tape"] = Field(
+        "classic", description="How length and pitch are changed; classic is the method of earlier versions")
+    origin: StretchOrigin | None = None
+    follow_bpm: float = Field(0, ge=0, le=2000, description="Tempo of the audio as it is; the region is stretched when the project leaves it")
     flex_time: list[FlexMarker] = Field(default_factory=list, max_length=4096)
     flex_pitch: list[PitchSegment] = Field(default_factory=list, max_length=8192)
     sample_id: str = Field(pattern=r"^[a-f0-9]{64}$")
@@ -230,29 +248,29 @@ class ControlPoint(Model):
     value: float = Field(ge=-1, le=1)
 
 
-def control_points(pairs):
+def control_points(pairs, neutral=0.0):
     """Clean controller points from (beat, value) pairs. The later pair wins where two fall together."""
     cells = {round(beat * 96): (beat, value) for beat, value in sorted(pairs, key=lambda pair: pair[0])}
-    points, last = [], 0.0
+    points, last = [], neutral
     for beat, value in sorted(cells.values()):
-        if abs(value - last) > 1e-4 or (points and value == 0 != last):
+        if abs(value - last) > 1e-4 or (points and value == neutral != last):
             points.append(ControlPoint(beat=max(0, beat), value=max(-1, min(1, value))))
             last = value
     return points[:MAX_CONTROL_POINTS]
 
 
-def value_at(points, beat):
-    return next((point.value for point in reversed(points) if point.beat <= beat + 1e-6), 0.0)
+def value_at(points, beat, neutral=0.0):
+    return next((point.value for point in reversed(points) if point.beat <= beat + 1e-6), neutral)
 
 
-def overlaid(points, added, end=None):
+def overlaid(points, added, end=None, neutral=0.0):
     """Replace the curve under `added`. With `end`, the former value returns there."""
     if not added:
         return points
     first, last = added[0][0], added[-1][0] if end is None else end
     kept = [(point.beat, point.value) for point in points if point.beat < first - 1e-6]
-    resumed = [] if end is None else [(end, value_at(points, end))]
-    return control_points([*kept, *added, *resumed, *((p.beat, p.value) for p in points if p.beat > last + 1e-6)])
+    resumed = [] if end is None else [(end, value_at(points, end, neutral))]
+    return control_points([*kept, *added, *resumed, *((p.beat, p.value) for p in points if p.beat > last + 1e-6)], neutral)
 
 
 class MidiClip(RegionBase):
@@ -262,6 +280,8 @@ class MidiClip(RegionBase):
     pitch_bend: list[ControlPoint] = Field(default_factory=list, max_length=MAX_CONTROL_POINTS)
     modulation: list[ControlPoint] = Field(default_factory=list, max_length=MAX_CONTROL_POINTS)
     aftertouch: list[ControlPoint] = Field(default_factory=list, max_length=MAX_CONTROL_POINTS)
+    expression: list[ControlPoint] = Field(default_factory=list, max_length=MAX_CONTROL_POINTS)
+    breath: list[ControlPoint] = Field(default_factory=list, max_length=MAX_CONTROL_POINTS)
     transpose: int = Field(0, ge=-48, le=48)
     velocity: int = Field(0, ge=-99, le=99)
     quantize: Literal["off", "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"] = "off"
@@ -296,14 +316,14 @@ class MidiClip(RegionBase):
         return result
 
     def played_controls(self, name):
-        """Controller changes as heard: (beats from the region start, value). They return to zero at the region end."""
-        points = getattr(self, name)
+        """Controller changes as heard: (beats from the region start, value). They return to rest at the region end."""
+        points, neutral = getattr(self, name), NEUTRAL.get(name, 0.0)
         inside = [(point.beat - self.offset, point.value) for point in points
                   if 1e-6 < point.beat - self.offset < self.beats - 1e-6]
-        start = value_at(points, self.offset)
-        if not inside and not start:
+        start = value_at(points, self.offset, neutral)
+        if not inside and start == neutral:
             return []
-        return [(0.0, start), *inside, (self.beats, 0.0)]
+        return [(0.0, start), *inside, (self.beats, neutral)]
 
     @model_validator(mode="after")
     def check_control_order(self):
@@ -344,22 +364,6 @@ class TrackAlternative(Model):
     clips: list[Region] = Field(default_factory=list, max_length=MAX_CLIPS)
 
 
-class ExternalPlugin(Model):
-    """A project never authorizes loading a binary. Only manually registered local IDs can run."""
-
-    plugin_id: str = Field(pattern=r"^[a-f0-9]{32}$")
-    name: str = Field(min_length=1, max_length=200)
-    enabled: bool = True
-    state: str = Field("", max_length=24_000_000, pattern=r"^[A-Za-z0-9+/=]*$", description="Everything the plug-in saves")
-    parameters: dict[str, float] = Field(default_factory=dict, max_length=4096)
-
-    @model_validator(mode="after")
-    def check_parameters(self):
-        if any(not 0 <= value <= 1 for value in self.parameters.values()):
-            raise ValueError("Plug-in parameters use normalized values from 0 to 1.")
-        return self
-
-
 class SpatialPosition(Model):
     x: float = Field(0, ge=-1, le=1)
     y: float = Field(1, ge=-1, le=1)
@@ -376,12 +380,11 @@ class DrumChannel(Model):
     pan: float = Field(0, ge=-1, le=1)
     mute: bool = False
     solo: bool = False
-    effects: list[Effect] = Field(default_factory=list, max_length=8)
+    effects: list[Effect] = Field(default_factory=list, max_length=MAX_INSERTS)
 
 
 class AudioTrack(Model):
     cells: dict[int, Region] = Field(default_factory=dict, max_length=SCENES)
-    plugins: list[ExternalPlugin] = Field(default_factory=list, max_length=8)
     plugin_instrument: ExternalPlugin | None = None
     spatial: SpatialPosition | None = None
     bed_channel: Literal["L", "R", "C", "LFE", "Lss", "Rss", "Lrs", "Rrs", "Lts", "Rts"] | None = None
@@ -392,12 +395,12 @@ class AudioTrack(Model):
     solo: bool = False
     takes_open: bool = Field(False, description="Show the takes below the track")
     hidden: bool = Field(False, description="Left out of the tracks area and the mixer, still heard")
-    effects: list[Effect] = Field(default_factory=list, max_length=8)
+    effects: list[Effect] = Field(default_factory=list, max_length=MAX_INSERTS)
     clips: list[Region] = Field(default_factory=list, max_length=MAX_CLIPS)
     alternatives: list[TrackAlternative] = Field(default_factory=list, max_length=MAX_ALTERNATIVES)
     alternative: int = Field(0, ge=0, description="Index of the active alternative")
     kind: Literal["audio", "instrument"] = "audio"
-    uid: str = Field("", pattern=r"^(?:[a-f0-9]{32})?$", description="Set once the track feeds a side chain")
+    uid: str = Field("", pattern=r"^(?:[a-f0-9]{32})?$", description="Set once the track feeds a side chain or holds a plug-in")
     instrument: Instrument | None = None
     color: int | None = Field(None, ge=0, lt=64)
     icon: str = Field("", max_length=20)
@@ -405,7 +408,8 @@ class AudioTrack(Model):
     automation: bool = Field(True, description="Read the automation curves")
     automation_mode: Literal["read", "touch", "latch"] = Field("read", description="Used while automation is on")
     midi_fx: list[MidiFx] = Field(default_factory=list, max_length=MAX_MIDI_FX)
-    sends: dict[GroupID, float] = Field(default_factory=dict, description="Linear post-fader send level per bus")
+    sends: dict[GroupID, float] = Field(default_factory=dict, description="Linear send level per bus")
+    pre_sends: list[GroupID] = Field(default_factory=list, description="Sends that ignore the fader and the panorama")
     volume: list[VolumePoint] = Field(default_factory=list, max_length=MAX_AUTOMATION_POINTS)
     group: GroupID | None = None
     mix_group: int = Field(0, ge=0, le=8, description="Tracks of one group share fader moves, mute and solo")
@@ -416,6 +420,18 @@ class AudioTrack(Model):
                            "Pad 9", "Pad 10", "Pad 11", "Pad 12", "Pad 13", "Pad 14", "Pad 15", "Pad 16"], DrumChannel] = Field(
         default_factory=dict, description="Empty while the kit is mixed as a whole")
     drums_open: bool = Field(False, description="Show the strips of the drums in the mixer")
+
+    @model_validator(mode="before")
+    @classmethod
+    def plugins_are_inserts(cls, data):
+        """Projects from before plug-ins could stand between the other inserts kept them in a list of their own."""
+        if isinstance(data, dict) and "plugins" in data:
+            data = dict(data)
+            if plugins := data.pop("plugins"):
+                data["effects"] = [*data.get("effects", ()), *(
+                    {"kind": "external", "mix": 1, "enabled": plugin.get("enabled", True), "plugin": plugin}
+                    for plugin in plugins)]
+        return data
 
     @property
     def is_drums(self):
@@ -456,8 +472,16 @@ class AudioTrack(Model):
             effect.model_copy(update={"parameter_automation": {}}) if effect.parameter_automation else effect
             for effect in self.effects]
 
+    @property
+    def played_plugin(self):
+        """The plug-in instrument that is heard, without its curves while the track ignores automation."""
+        plugin = self.plugin_instrument
+        if plugin is None or not plugin.enabled:
+            return None
+        return plugin if self.automation else plugin.model_copy(update={"parameter_automation": {}})
+
     @model_validator(mode="after")
-    def check_volume_order(self):
+    def check_rules(self):
         if any(left.beat >= right.beat for left, right in zip(self.volume, self.volume[1:])):
             raise ValueError("Volume automation points must be in strictly increasing beat order.")
         if any(left.beat >= right.beat for left, right in zip(self.pan_points, self.pan_points[1:])):
@@ -483,7 +507,7 @@ class GroupBus(Model):
     stack: bool = False
     collapsed: bool = False
     gain_db: float = Field(0, ge=-80, le=12)
-    effects: list[Effect] = Field(default_factory=list, max_length=8)
+    effects: list[Effect] = Field(default_factory=list, max_length=MAX_INSERTS)
     name: str = Field("", max_length=40)
     mute: bool = False
 
@@ -501,9 +525,10 @@ class Arrangement(MusicalTime):
     snap: Literal["off", "bar", "beat", "half", "triplet", "quarter", "sixth", "eighth"] = "beat"
     metronome: bool = False
     count_in: int = Field(1, ge=0, le=4, description="Bars counted in before recording")
+    automation_follows: bool = Field(True, description="Automation moves with the regions")
     markers: list[Marker] = Field(default_factory=list, max_length=MAX_MARKERS)
     chords: list[ChordMark] = Field(default_factory=list, max_length=MAX_EVENTS)
-    master_effects: list[Effect] = Field(default_factory=list, max_length=8)
+    master_effects: list[Effect] = Field(default_factory=list, max_length=MAX_INSERTS)
     notes: str = Field("", max_length=20000)
     master_db: float = Field(0, ge=-80, le=12)
     tracks: list[AudioTrack] = Field(default_factory=list, max_length=MAX_TRACKS)
@@ -511,6 +536,7 @@ class Arrangement(MusicalTime):
     vcas: dict[int, VcaFader] = Field(default_factory=dict, max_length=MAX_VCAS)
     reverb_time: float = Field(0.3, ge=0.025, le=2)
     reverb_return_db: float = Field(-6, ge=-80, le=12)
+    hall_style: Literal["classic", "room", "hall", "plate", "chamber"] = "classic"  # new projects start with "hall"
 
     @property
     def has_routing(self):

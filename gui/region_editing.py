@@ -6,12 +6,10 @@ import numpy as np
 
 from audio.engine_session import render_arrangement
 from audio.renderer import wav_bytes
-from audio.flex_time import source_audio
-from audio.samples.stretch import stretch
-from audio.tempo import estimate_tempo
+from gui.automation_moving import cleared, laid, lifted
 from models.arrangement import (
     CONTROLS, MAX_ARRANGEMENT_SECONDS, MAX_CLIPS, MAX_NOTES, MAX_START_BEAT, MIN_EDIT_LENGTH, Arrangement, AudioTrack,
-    MidiClip, control_points,
+    NEUTRAL, MidiClip, control_points,
 )
 from models.preset import ExportSettings
 
@@ -255,14 +253,15 @@ class RegionEditing:
                     notes.append({"pitch": pitch, "start": piece.beat - start + note_start, "length": length,
                                   "velocity": velocity})
         return MidiClip(name=clips[0].name, beat=start, beats=end - start, color=clips[0].color,
-                        notes=notes[:MAX_NOTES], **{name: control_points(pairs) for name, pairs in changes.items()})
+                        notes=notes[:MAX_NOTES], **{
+                            name: control_points(pairs, NEUTRAL.get(name, 0.0)) for name, pairs in changes.items()})
 
     def joined_source(self, clips):
         model, first = self.model, clips[0]
         for left, right in zip(clips, clips[1:]):
             gap = model.clock.span(left.beat, right.beat) - left.length
             same = (left.source_key == right.source_key and left.effects == right.effects and left.flex_pitch == right.flex_pitch and not left.loop_beats
-                    and (left.gain_db, left.transpose, left.mute) == (right.gain_db, right.transpose, right.mute))
+                    and (left.gain_db, left.transpose, left.mute, left.algorithm) == (right.gain_db, right.transpose, right.mute, right.algorithm))
             if not same or right.loop_beats or abs(gap) > 1e-4 or abs(right.source_start - left.end) > 1e-4:
                 return None
         last = clips[-1]
@@ -283,13 +282,12 @@ class RegionEditing:
         first = min(clip.beat for clip in chosen)
         start = 0 if keyed or self.model.tempos else first
         shifted = [clip.model_copy(update={"beat": clip.beat - start, "mute": False}) for clip in chosen]
-        update = {"clips": shifted, "volume": [], "pan_points": [], "sends": {}, "group": None, "reverb_send": 0,
+        update = {"clips": shifted, "volume": [], "pan_points": [], "sends": {}, "pre_sends": [], "group": None, "reverb_send": 0,
                   "gain_db": 0, "pan": 0, "mute": False, "solo": False}
         if in_place:
             update["effects"] = []
-            update["plugins"] = []
         samples = self.window.workstation.samples
-        settings = ExportSettings(bit_depth=32, tail_seconds=0 if in_place else 1 if track.every_effect or track.plugins else 0)
+        settings = ExportSettings(bit_depth=32, tail_seconds=0 if in_place else 1 if track.every_effect else 0)
         source, seconds = isolated(self.model, track, update, settings.tail_seconds)
 
         def render():
@@ -336,6 +334,7 @@ class RegionEditing:
         if parts:
             top, start = min(row for row, _ in parts), min(clip.beat for _, clip in parts)
             self.clipboard = [(row - top, clip.beat - start, clip.model_copy(deep=True)) for row, clip in parts]
+            self.clipboard_curves = [self.region_curves(row, clip) for row, clip in parts]
 
     def cut_clips(self):
         self.copy_clips()
@@ -346,10 +345,21 @@ class RegionEditing:
             return
         start_row, start_beat = self.selection[0], self.playhead_beat()
         self.insert_regions([(start_row + row, clip.model_copy(update={"beat": start_beat + beat}, deep=True))
-                             for row, beat, clip in self.clipboard])
+                             for row, beat, clip in self.clipboard], self.clipboard_curves)
 
-    def insert_regions(self, copies):
-        """Add (row, region) pairs and select them."""
+    def region_curves(self, row, clip):
+        """The automation below a region, or nothing while it stays where it is."""
+        if not self.model.automation_follows:
+            return {}
+        return lifted(self.model.tracks[row], clip.beat, clip.beat + self.model.region_beats(clip))
+
+    def toggle_automation_follows(self):
+        self.change(lambda: setattr(self.model, "automation_follows", not self.model.automation_follows))
+        self.window.statusBar().showMessage("Automation moves with the regions." if self.model.automation_follows
+                                            else "Automation stays where it is when regions move.")
+
+    def insert_regions(self, copies, curves=()):
+        """Add (row, region) pairs and select them. `curves` holds the automation that comes along with each of them."""
         tracks = self.model.tracks
         if any(row >= len(tracks) for row, _ in copies):
             self.window.fail("Select a track with enough tracks below it for the copied regions.")
@@ -363,6 +373,8 @@ class RegionEditing:
                 for row, clip in copies:
                     selected.add((row, len(tracks[row].clips)))
                     tracks[row].clips.append(clip)
+                for (row, clip), below in zip(copies, curves):
+                    laid(tracks[row], below, clip.beat)
                 self.set_selection(min(selected), selected)
             self.change(paste)
             return True
@@ -376,7 +388,7 @@ class RegionEditing:
         start = min(clip.beat for _, _, clip in regions)
         end = max(self.model.beat_after(clip) for _, _, clip in regions)
         self.insert_regions([(row, clip.model_copy(update={"beat": clip.beat + end - start}, deep=True))
-                             for row, _, clip in regions])
+                             for row, _, clip in regions], [self.region_curves(row, clip) for row, _, clip in regions])
 
     def remove_clip(self):
         if self.timeline.marquee is not None:
@@ -438,6 +450,7 @@ class RegionEditing:
             return
 
         def move():
+            self.move_curves([(r, clip, r + row_delta, max(0, min(MAX_START_BEAT, clip.beat + beat_delta))) for r, _, clip in selected])
             if row_delta:
                 for old_row, old_index, _ in reversed(selected):
                     tracks[old_row].clips.pop(old_index)
@@ -461,16 +474,37 @@ class RegionEditing:
         anchor = self.model.tracks[row].clips[index]
         self.insert_regions([(r + target - row, clip.model_copy(update={"beat": max(0, clip.beat + beat - anchor.beat)},
                                                                 deep=True))
-                             for r, _, clip in self.selected_regions()])
+                             for r, _, clip in self.selected_regions()],
+                            [self.region_curves(r, clip) for r, _, clip in self.selected_regions()])
 
     def nudge(self, direction):
         step = direction * (self.model.snap_step or 1 / 16)
-        self.map_regions(lambda clip: clip.model_copy(update={"beat": max(0, min(MAX_START_BEAT, clip.beat + step))}))
+        self.shift_regions(step)
 
     def move_to_playhead(self):
         if regions := self.selected_regions():
             shift = min(MAX_START_BEAT, self.playhead_beat()) - min(clip.beat for _, _, clip in regions)
-            self.map_regions(lambda clip: clip.model_copy(update={"beat": min(MAX_START_BEAT, clip.beat + shift)}))
+            self.shift_regions(shift)
+
+    def shift_regions(self, beats):
+        moves = [(row, index, clip, max(0, min(MAX_START_BEAT, clip.beat + beats))) for row, index, clip in self.selected_regions()]
+
+        def shift():
+            self.move_curves([(row, clip, row, beat) for row, _, clip, beat in moves])
+            for row, index, clip, beat in moves:
+                self.model.tracks[row].clips[index] = clip.model_copy(update={"beat": beat})
+
+        if any(clip.beat != beat for _, _, clip, beat in moves):
+            self.change(shift)
+
+    def move_curves(self, moves):
+        """Move the automation below regions: [(row, region, new row, new beat)]."""
+        curves = [self.region_curves(row, clip) for row, clip, _, _ in moves]
+        for (row, clip, _, _), below in zip(moves, curves):
+            if below:
+                cleared(self.model.tracks[row], clip.beat, clip.beat + self.model.region_beats(clip))
+        for (_, _, row, beat), below in zip(moves, curves):
+            laid(self.model.tracks[row], below, beat)
 
     # ----------------------------------------------------------- region edit
     def edit_clip(self, row, index, clip, peaks=None, processed=None, rerender=False):
@@ -595,87 +629,6 @@ class RegionEditing:
             return clip if level < 1e-4 else clip.model_copy(
                 update={"gain_db": round(max(-30, min(30, -20 * np.log10(level))), 1)})
         self.map_regions(change)
-
-    def stretch_region(self, row, index, beats):
-        """Change the length of a region: MIDI notes are scaled, audio is time-stretched without pitch change."""
-        clip = self.model.tracks[row].clips[index]
-        factor = beats / self.model.clip_beats(clip)
-        if clip.is_midi:
-            notes = [note.model_copy(update={"start": note.start * factor, "length": note.length * factor})
-                     for note in clip.notes]
-            curves = {name: control_points([(point.beat * factor, point.value) for point in getattr(clip, name)])
-                      for name in CONTROLS}
-            self.edit_clip(row, index, clip.model_copy(update={**curves, "notes": notes, "beats": beats, "loop_beats": 0,
-                                                               "offset": clip.offset * factor}))
-            return
-        factor = self.model.clock.span(clip.beat, clip.beat + beats) / clip.length
-        if not 0.25 <= factor <= 4:
-            self.window.fail("Audio can be stretched to between a quarter and four times its length.")
-            return
-        samples = self.window.workstation.samples
-        settings = ExportSettings(bit_depth=32)
-
-        def render():
-            source = Arrangement(bpm=self.model.bpm, tracks=[AudioTrack(name="Stretch", clips=[clip.model_copy(update={
-                "beat": 0, "fade_in": 0, "fade_out": 0, "loop_beats": 0, "gain_db": 0, "mute": False, "effects": [],
-                "transpose": 0, "delay_ms": 0})])])
-            data = render_arrangement(source, samples, settings, 0)
-            data = stretch(data, factor, settings.sample_rate, limit=round(len(data) * factor))
-            sample_id = samples.import_bytes(wav_bytes(data, settings), clip.name, arrangement=True)
-            duration, peaks = samples.arrangement_overview(sample_id)
-            return clip.model_copy(update={
-                "sample_id": sample_id, "duration": duration, "source_start": 0, "source_end": None, "sample_edits": [],
-                "flex_pitch": [], "flex_time": [],
-                "fade_in": clip.visible_fade("fade_in") * factor, "fade_in_start": None, "loop": None,
-                "fade_out": clip.visible_fade("fade_out") * factor, "fade_out_end": None, "loop_beats": 0,
-                "generator": None, "sampler_kit": None, "frozen": False}), peaks
-
-        self.window.start("Stretching region…", render, lambda result: self.edit_clip(row, index, *result))
-
-    def region_tempo(self, use):
-        """Detect the tempo of the selected audio region in the background and call `use(row, index, bpm, first beat)`."""
-        clip, (row, index) = self.clip(), self.selection
-        if clip is None or clip.is_midi:
-            self.window.fail("Select an audio region first.")
-            return
-
-        def analyse():
-            data, rate = source_audio(self.window.workstation.samples, clip)
-            return estimate_tempo(data[round(clip.source_start * rate):round(clip.end * rate)], rate)
-
-        def show(result):
-            if result is None:
-                self.window.fail("No steady beat found in this region.")
-            else:
-                use(row, index, *result)
-
-        self.window.start("Detecting tempo…", analyse, show)
-
-    def tempo_from_region(self):
-        """Set the project tempo to that of the region and put its first beat on the grid."""
-        def use(row, index, bpm, first):
-            def apply():
-                clip = self.model.tracks[row].clips[index]
-                if self.model.tempos:
-                    self.model.tempos, self.model.bpm_ramp = [], False
-                self.model.bpm = bpm
-                lead = first * bpm / 60
-                beat = round(clip.beat + lead) - lead
-                self.model.tracks[row].clips[index] = clip.model_copy(
-                    update={"beat": round(beat if beat >= 0 else beat + 1, 6)})
-
-            self.change(apply)
-            self.window.statusBar().showMessage(f"Project tempo {bpm:g} BPM")
-
-        self.region_tempo(use)
-
-    def region_to_tempo(self):
-        """Stretch the region from its own tempo to the project tempo at its position."""
-        def use(row, index, bpm, _):
-            clip = self.model.tracks[row].clips[index]
-            self.stretch_region(row, index, clip.length * bpm / 60)
-
-        self.region_tempo(use)
 
     def strip_silence(self, threshold_db=-45.0, gap=0.2):
         """Remove silent passages from the selected audio regions."""

@@ -24,6 +24,12 @@ struct Strings;
 struct SampleMap;
 struct Wavetable;
 
+// The automation of one control of a hosted plug-in, from 0 to 1.
+struct Steer {
+    int control;
+    Curve curve;
+};
+
 struct IrStep {
     double frame;
     const Ir* ir;
@@ -37,6 +43,7 @@ struct Effect {
     Param mix;
     std::vector<IrStep> irs;
     std::vector<Effect> children;
+    std::vector<Steer> steers;
 };
 
 // Something that sounds at a place on the timeline: a pass of a region, a drum stroke, or without audio a note for the
@@ -51,10 +58,11 @@ struct Event {
 };
 static_assert(sizeof(Event) == 20 * 8);
 
-// Pitch bend in semitones, wheel depth, and the raw wheel values for plug-ins during one pass of a MIDI region.
+// Pitch bend in semitones, wheel depth, level, and the controllers of a plug-in during one pass of a MIDI region.
 struct Control {
     int64_t origin = 0;
-    Curve bend, depth;
+    Curve bend, depth, level;
+    std::vector<std::pair<int, Curve>> raw;  // by MIDI number, 128 is the pressure of the channel
 };
 
 struct Events {
@@ -75,6 +83,7 @@ struct Synth {  // the settings of an instrument in the order of SYNTH_FIELDS in
     double shape1, shape2, warp1, warp2, warp_mode1, warp_mode2, filter1, filter2, cutoff2, resonance2, parallel;
     double key_track, velocity_track, filter_attack, filter_sustain, filter_release;
     double lfo1_shape, lfo1_rate, lfo1_fade, lfo2_shape, lfo2_rate, lfo2_fade, mode, glide, layer, articulation, one_shot;
+    double grains, grain_size, grain_spray, grain_speed;
     Modulation modulations[kModulations];
     double wheel_vibrato, gain;
 };
@@ -83,6 +92,7 @@ enum { kSynthFields = sizeof(Synth) / sizeof(double) };
 struct Route {
     int bus, delay;
     double level;
+    bool early;  // taken before the fader
 };
 
 struct Feed {  // a track that arrives in another one, such as a drum in its kit
@@ -102,6 +112,7 @@ struct Channel {
     Node* pad_source = nullptr;
     int pad_bus = 0;
     bool split = false;
+    std::vector<Steer> steers;  // of the plug-in instrument
     std::vector<Effect> effects;
     std::vector<Route> routes;
     std::vector<Feed> feeds;

@@ -6,6 +6,7 @@ from scipy.ndimage import median_filter
 from scipy.signal import resample_poly
 
 from audio.samples.stretch import stretch
+from audio.samples.time_pitch import transpose
 from models.arrangement import MAX_ARRANGEMENT_SECONDS, PitchSegment
 
 
@@ -59,7 +60,7 @@ def detect_pitch(data, rate, origin=0):
     return segments
 
 
-def correct_pitch(data, segments, first, rate):
+def correct_pitch(data, segments, first, rate, keep_formants=False):
     """Apply local transpositions with short dry/wet transitions at note edges."""
     output = data.copy()
     for segment in segments:
@@ -70,7 +71,7 @@ def correct_pitch(data, segments, first, rate):
         if right - left < 4:
             continue
         dry = data[left:right]
-        wet = pitch_shift(dry, segment.shift, rate)
+        wet = transpose(dry, segment.shift, rate, "monophonic") if keep_formants else pitch_shift(dry, segment.shift, rate)
         size = min(len(wet) // 2, max(1, round(0.006 * rate)))
         ramp = np.linspace(0, 1, size, dtype=data.dtype)[:, None]
         wet[:size] = dry[:size] * (1 - ramp) + wet[:size] * ramp

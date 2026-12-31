@@ -10,7 +10,7 @@ try {
     # Resolve Windows and wheel DLLs without inheriting unrelated tools' DLL directories.
     $env:Path = "$(Split-Path $python);$env:WINDIR\System32;$env:WINDIR"
     & $python -m PyInstaller --noconfirm --onedir --name Tapemouth --collect-submodules uvicorn `
-        --icon "gui/assets/tapemouth.ico" --add-data "gui/assets/tapemouth.ico;gui/assets" `
+        --icon "gui/assets/tapemouth.ico" --add-data "gui/assets/tapemouth.ico;gui/assets" --add-data "gui/assets/help;gui/assets/help" `
         --add-binary "build/engine/aether-engine_artefacts/Release/aether-engine.exe;native" `
         --add-data "build/engine/VST3;VST3" `
         --add-data "LICENSE;." --add-data "THIRD_PARTY.md;." --add-data "build/licenses;licenses" `

@@ -8,7 +8,7 @@ from audio.midi import MidiInput, input_ports, resolve_port
 from gui.midi_settings import MidiSettings
 from gui.musical_typing import MusicalTyping
 from models.arrangement import (
-    CONTROLS, MAX_NOTES, QUANTIZE_STEPS, ControlPoint, MidiNote, control_points, overlaid, value_at,
+    CONTROLS, MAX_NOTES, NEUTRAL, QUANTIZE_STEPS, ControlPoint, MidiNote, control_points, overlaid, value_at,
 )
 from models.midi_fx import MidiFx
 
@@ -56,16 +56,16 @@ class MidiTake:
         """The wheel moves of this take. With cycle on, each pass replaces what it moves over."""
         curves = {}
         for name, moves in self.wheels.items():
-            points, run = [], []
+            points, run, neutral = [], [], NEUTRAL.get(name, 0.0)
             for move in tuple(moves):
                 if run and move[0] < run[-1][0]:
-                    points, run = overlaid(points, run), []
+                    points, run = overlaid(points, run, neutral=neutral), []
                 run.append(move)
-            points = overlaid(points, run)
+            points = overlaid(points, run, neutral=neutral)
             if self.punch is not None:
                 first, last = self.punch
                 inside = [(point.beat, point.value) for point in points if first < point.beat < last]
-                points = control_points([(first, value_at(points, first)), *inside, (last, 0)])
+                points = control_points([(first, value_at(points, first, neutral)), *inside, (last, neutral)], neutral)
             curves[name] = points
         return curves
 
@@ -127,6 +127,13 @@ class MidiRecording:
             action()
         except (OSError, ValueError) as exc:
             self.window.statusBar().showMessage(f"No sound: {exc}")
+
+    def open_sound(self):
+        """Have the device ready before the first note."""
+        if self.project_sound.ready:
+            self.sound(self.live.open)
+        else:
+            self.prepare_sound(lambda message: self.window.statusBar().showMessage(f"No sound: {message}"))
 
     def audition_note(self, pitch, velocity=96):
         if self.playback is None:
@@ -279,7 +286,7 @@ class MidiRecording:
             self.typing.played.connect(self.play_note)
         self.typing.setVisible(not self.typing.isVisible())
         if self.typing.isVisible():
-            self.sound(self.live.open)
+            self.open_sound()
             self.show_live_instrument()
             if self.live_track() is None:
                 self.window.statusBar().showMessage("Select an instrument track to play it.")
@@ -293,7 +300,7 @@ class MidiRecording:
             if name is None:
                 return
             device = resolve_port(name, input_ports())
-            self.live.open()
+            self.open_sound()
             self.midi_input = MidiInput(device, self.play_note, self.play_control)
         except (OSError, ValueError) as exc:
             self.window.statusBar().showMessage(f"MIDI input: {exc}")
@@ -303,14 +310,14 @@ class MidiRecording:
             device, self.midi_input = self.midi_input, None
             device.close()
             for name in CONTROLS:
-                self.live.wheel(name, 0.0)
+                self.live.wheel(name, NEUTRAL.get(name, 0.0))
 
     # ------------------------------------------------------------- recording
     def begin_midi_take(self, row, playback):
         self.midi_take = MidiTake(self.model.tracks[row], playback, self.start_beat, self.window.preview.latency())
         self.midi_take.punch = self.punch_range()
         for name in CONTROLS:
-            if value := self.live.wheels[name]:  # a wheel that is already up
+            if (value := self.live.wheels[name]) != NEUTRAL.get(name, 0.0):  # a wheel that is already up
                 self.midi_take.control(name, value)
 
     def begin_capture(self, playback):
@@ -352,8 +359,9 @@ class MidiRecording:
         last = max(end, first + 1 / 16, *(position + length for position, length, *_ in notes))
         shifted = {}
         for name, points in curves.items():
-            held = value_at(points, first)
-            shifted[name] = ([ControlPoint(beat=0, value=held)] if held else []) + [
+            neutral = NEUTRAL.get(name, 0.0)
+            held = value_at(points, first, neutral)
+            shifted[name] = ([ControlPoint(beat=0, value=held)] if held != neutral else []) + [
                 ControlPoint(beat=point.beat - first, value=point.value) for point in points if point.beat > first]
         self.merge_midi(row, first, clock.ceil_bar(last), [
             MidiNote(pitch=pitch, start=position - first, length=length, velocity=velocity)

@@ -6,7 +6,7 @@ python=${AETHERFORGE_PYTHON:-.venv/bin/python}
 "$python" native/build.py
 "$python" packaging_hooks/licenses.py build/licenses
 "$python" -m PyInstaller --noconfirm --onedir --name Tapemouth --collect-submodules uvicorn \
-    --add-data "gui/assets/tapemouth.png:gui/assets" --add-data "gui/assets/tapemouth.ico:gui/assets" \
+    --add-data "gui/assets/tapemouth.png:gui/assets" --add-data "gui/assets/tapemouth.ico:gui/assets" --add-data "gui/assets/help:gui/assets/help" \
     --add-binary "build/engine/aether-engine_artefacts/Release/aether-engine:native" \
     --add-data "build/engine/VST3:VST3" \
     --add-data "LICENSE:." --add-data "THIRD_PARTY.md:." --add-data "build/licenses:licenses" \

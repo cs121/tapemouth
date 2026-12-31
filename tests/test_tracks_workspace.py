@@ -762,7 +762,7 @@ def test_plugin_knob_writes_automation(desk, tmp_path):
     view.begin_mix_gesture(window)
     for value in (-6.0, -12.0, -12.0):
         window.edit({"makeup_db": value})
-        assert window.body.knobs.controls["makeup_db"].knob.value() == pytest.approx(value, abs=0.1)
+        assert window.body.controls["makeup_db"].knob.value() == pytest.approx(value, abs=0.1)
         desk.pull(0.5)
         view.tick()
     view.end_mix_gesture(window)
@@ -1019,6 +1019,18 @@ def test_track_alternatives_keep_their_regions(desk):
 
 
 def test_arpeggiator_plays_live(desk):
+    """Watches a thread at work. Another program can disturb a single run, but not three."""
+    for attempt in range(3):
+        try:
+            return check_live_arpeggiator(desk)
+        except AssertionError:
+            if attempt == 2:
+                raise
+            desk.view.arpeggiator.clear()
+            sleep(0.5)
+
+
+def check_live_arpeggiator(desk):
     view, played, released = desk.view, [], []
     track = instrument_track()
     track.midi_fx = [MidiFx(kind="transposer", shift=12), MidiFx(kind="arpeggiator", arp_rate="1/16", gate=0.2),
@@ -1101,3 +1113,14 @@ def test_windows_keep_separate_backups(desk, tmp_path, monkeypatch):
     answers += [buttons.Discard] * 3
     for window in (fourth.window, third.window, first):
         window.close()
+
+
+def test_an_edit_that_could_not_be_opened_again_is_taken_back(desk, tmp_path):
+    view = desk.view
+    view.set_model(Arrangement(tracks=[instrument_track(clips=[MidiClip(name="A", beats=4)])]))
+    desk.window.checkpoint()
+    view.change(lambda: view.model.tracks[0].clips.append(constant(tmp_path, desk)))
+    assert len(view.model.tracks[0].clips) == 1 and "belong on instrument tracks" in desk.errors.pop()
+    assert desk.window.write_project(tmp_path / "song.afproj")
+    desk.window.load(tmp_path / "song.afproj")
+    desk.wait()

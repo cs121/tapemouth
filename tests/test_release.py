@@ -52,13 +52,13 @@ def test_synthesis_and_modulated_filter(tmp_path, factory):
     np.testing.assert_array_equal(data, engine.render(sound, settings))
 
 
-@pytest.mark.parametrize("kind", [kind for kind in get_args(EffectKind) if kind != "convolution"])
+@pytest.mark.parametrize("kind", [kind for kind in get_args(EffectKind) if kind not in ("convolution", "external")])
 def test_effects_change_audio_without_invalid_values(kind):
     rng = np.random.default_rng(1234)
     data = rng.uniform(-0.3, 0.3, size=(12000, 2))
-    # These four leave the signal alone until they are set up.
+    # These leave the signal alone until they are set up.
     settings = {"channel_eq": {"bands": [EqBand(frequency=1000, gain_db=9)]}, "noise_gate": {"threshold": 0},
-                "gain": {"makeup_db": 6}, "pitch_shift": {"semitones": 5}}.get(kind, {})
+                "gain": {"makeup_db": 6}, "pitch_shift": {"semitones": 5}, "transient": {"punch": 0.8}}.get(kind, {})
     effect = Effect(kind=kind, amount=0.8, time=0.023, mix=0.8, **settings)
     rendered = apply_effects(data, [effect], 48000, rng)
     assert rendered.shape == data.shape

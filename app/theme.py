@@ -254,6 +254,11 @@ QToolButton#Disclosure {{
 QLabel#PluginFooter {{ background: #2a2a2c; color: {C['text_dim']}; padding: 3px; border-top: 1px solid {C['border']}; }}
 QFrame#KnobGroup {{ background: rgba(0, 0, 0, 45); border: 1px solid rgba(0, 0, 0, 90); border-radius: 7px; }}
 QLabel[knobGroup="true"] {{ color: {C['text']}; font: 600 8pt "Segoe UI"; background: transparent; }}
+QFrame#PluginHeader QLabel, QFrame#KnobGroup QCheckBox {{ background: transparent; }}
+QComboBox#BandShape {{ font: 7.5pt "Segoe UI"; padding: 3px 2px; min-width: 70px; }}
+QComboBox#BandShape::drop-down {{ width: 0; border: 0; }}
+QPushButton#ModelButton {{ padding: 3px 12px; min-width: 54px; }}
+QPushButton#ModelButton:checked {{ background: {C['accent']}; color: white; }}
 QPushButton#BandButton {{ padding: 2px 6px; min-width: 22px; }}
 QScrollArea#SmartScroll {{ border: 0; }}
 QWidget#InspectorBody {{ background: {C['panel']}; }}
@@ -275,6 +280,18 @@ QTabBar::tab {{
 }}
 QTabBar::tab:hover {{ color: {C['text']}; }}
 QTabBar::tab:selected {{ color: {C['text']}; border-bottom-color: {C['accent']}; }}
+
+/* ---------- start page and tour ---------- */
+QWidget#StartPage, QWidget#StartPage > QWidget {{ background: {C['content']}; }}
+QWidget#StartPage QLabel {{ background: transparent; }}
+QLabel#StartHeading {{ font-size: 11pt; font-weight: 600; background: transparent; }}
+QToolButton#StartTile {{ background: {C['panel']}; border: 1px solid {C['line']}; border-radius: 6px; padding: 6px 2px; }}
+QToolButton#StartTile:hover {{ background: {C['raised']}; border-color: {C['accent']}; }}
+QPushButton#StartLink {{ background: transparent; border: 0; border-radius: 4px; padding: 5px 8px; text-align: left; }}
+QPushButton#StartLink:hover {{ background: {C['raised']}; }}
+QFrame#TourCard {{ background: {C['header']}; border: 1px solid {C['accent']}; border-radius: 8px; }}
+QFrame#TourCard QLabel {{ background: transparent; }}
+QFrame#TourFrame {{ background: transparent; border: 2px solid {C['cycle']}; border-radius: 6px; }}
 
 /* ---------- misc ---------- */
 QSplitter::handle {{ background: {C['border']}; }}

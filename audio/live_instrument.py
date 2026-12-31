@@ -5,12 +5,13 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Timer
 
 from audio.engine_effects import identity
-from audio.engine_graph import EventList, drum_files
+from audio.engine_graph import CONTROLLERS, EventList, drum_files
 from audio.engine_process import EngineError
 from audio.engine_session import ALL_OFF, NOTE_OFF, NOTE_ON, SAMPLE_ON, WHEEL
 from audio.instruments import BEND_RANGE
 from audio.sampler import MAPS
 from audio.stream_cache import cache_for
+from models.arrangement import CONTROLS, NEUTRAL
 
 
 def loudness(velocity):
@@ -25,7 +26,7 @@ class LiveInstrument:
         self.instrument = self.strip = self.plugin = self.session = None
         self.drums = {}  # group: strip, while the drums of the kit have their own channels
         self.error = None
-        self.wheels = {"pitch_bend": 0.0, "modulation": 0.0, "aftertouch": 0.0}
+        self.wheels = {name: NEUTRAL.get(name, 0.0) for name in CONTROLS}
         self.pitches = {}
         self.strokes = Counter()
         self.executor = ThreadPoolExecutor(1, thread_name_prefix="AetherForge live notes")
@@ -48,11 +49,12 @@ class LiveInstrument:
 
     # ------------------------------------------------------------------ wheels
     def wheel(self, name, value):
-        """Pitch bend from -1 to 1, modulation and aftertouch from 0 to 1. Also called on the MIDI thread."""
+        """Pitch bend from -1 to 1, the others from 0 to 1. Also called on the MIDI thread."""
         self.wheels[name] = value
         if self.session is not None and self.strip is not None:
-            self.send(WHEEL, bend=BEND_RANGE * self.wheels["pitch_bend"],
-                      depth=min(1.0, self.wheels["modulation"] + self.wheels["aftertouch"]))
+            self.send(WHEEL, bend=BEND_RANGE * self.wheels["pitch_bend"], gain=self.wheels["expression"] ** 2,
+                      depth=min(1.0, sum(self.wheels[name] for name in ("modulation", "aftertouch", "breath"))),
+                      key=CONTROLLERS.get(name, 0), velocity=value)
 
     # ------------------------------------------------------------------- notes
     @staticmethod

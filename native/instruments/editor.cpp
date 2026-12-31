@@ -738,16 +738,20 @@ void Editor::history(bool forward) {
 void Editor::vary() {
     remember();
     auto& random = juce::Random::getSystemRandom();
-    for (auto& c : synth.controls) {
-        auto& p = *c.parameter;
-        const auto& id = p.paramID;
-        if (p.stepped() || !p.look.smooth || id == "level" || id == "frequency" || id == "bpm" || id.endsWithIgnoreCase("pitch")) continue;
-        if (id.startsWith("pad") && (p.get() == p.initial || random.nextFloat() < 0.5f)) continue;
-        const float v = std::clamp(p.convertTo0to1(p.get()) + 0.16f * (2 * random.nextFloat() - 1), 0.f, 1.f);
-        p.beginChangeGesture();
-        p.setValueNotifyingHost(v);
-        p.endChangeGesture();
-    }
+    bool moved = false;
+    for (int tries = 0; tries < 50 && !moved; ++tries)  // few controls at their limits may all stay where they are
+        for (auto& c : synth.controls) {
+            auto& p = *c.parameter;
+            const auto& id = p.paramID;
+            if (p.stepped() || !p.look.smooth || id == "level" || id == "frequency" || id == "bpm" || id.endsWithIgnoreCase("pitch")) continue;
+            if (id.startsWith("pad") && (p.get() == p.initial || random.nextFloat() < 0.5f)) continue;
+            const float before = p.get();
+            const float v = std::clamp(p.convertTo0to1(before) + 0.16f * (2 * random.nextFloat() - 1), 0.f, 1.f);
+            p.beginChangeGesture();
+            p.setValueNotifyingHost(v);
+            p.endChangeGesture();
+            moved |= p.get() != before;
+        }
 }
 void Editor::step(int by) {
     if (factory.empty()) return;

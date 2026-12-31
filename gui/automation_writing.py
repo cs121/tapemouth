@@ -1,6 +1,7 @@
 """Automation curves of volume, pan and plug-in controls, and writing them while the project plays (Touch and Latch).
 
-A parameter is "volume", "pan" or, for a plug-in, the pair (insert slot, control name).
+A parameter is "volume", "pan" or, for a plug-in, the pair (insert slot, control name). The slot of a plug-in instrument
+is INSTRUMENT.
 """
 
 from functools import partial
@@ -9,17 +10,37 @@ import numpy as np
 from PySide6.QtWidgets import QMenu
 
 from gui.controls import from_fraction, to_fraction
-from gui.knob_panel import FIELDS, decibels, field_label, hertz
+from gui.knob_panel import FIELDS, decibels, field_label, field_text, hertz
 from models.arrangement import MAX_AUTOMATION_POINTS, PanPoint, VolumePoint
-from models.processing import ParameterPoint
+from models.processing import ExternalPlugin, ParameterPoint
 
 MODES = (("Off", "off"), ("Read", "read"), ("Touch", "touch"), ("Latch", "latch"))
 EDGE = 0.02  # beats between the old curve and the first written value
+INSTRUMENT = -1
 RETURN = 0.25  # beats to glide back to the old curve
 
 
 def automation_mode(track):
     return track.automation_mode if track.automation else "off"
+
+
+def device(track, slot):
+    """The insert or plug-in instrument in a slot. Both offer their controls in the same way."""
+    return track.plugin_instrument if slot == INSTRUMENT else track.effects[slot]
+
+
+def device_kind(effect):
+    """Tells whether a slot still holds the plug-in whose control is shown."""
+    if isinstance(effect, ExternalPlugin):
+        return effect.plugin_id
+    return effect.kind if effect.plugin is None else effect.plugin.plugin_id
+
+
+def with_device(track, slot, changed):
+    """The fields of a track after a device was replaced."""
+    if slot == INSTRUMENT:
+        return {"plugin_instrument": changed}
+    return {"effects": [changed if index == slot else effect for index, effect in enumerate(track.effects)]}
 
 
 def curve_of(track, parameter):
@@ -29,7 +50,7 @@ def curve_of(track, parameter):
     if parameter == "pan":
         return [(point.beat, point.pan) for point in track.pan_points]
     slot, name = parameter
-    return [(point.beat, point.value) for point in track.effects[slot].parameter_automation.get(name, ())]
+    return [(point.beat, point.value) for point in device(track, slot).parameter_automation.get(name, ())]
 
 
 def store_curve(track, parameter, curve):
@@ -39,17 +60,15 @@ def store_curve(track, parameter, curve):
     elif parameter == "pan":
         track.pan_points = [PanPoint(beat=beat, pan=value) for beat, value in curve]
     else:
-        track.effects = with_curve(track.effects, parameter, curve)
+        for field, value in with_device(track, parameter[0], with_curve(device(track, parameter[0]), parameter[1], curve)).items():
+            setattr(track, field, value)
 
 
-def with_curve(effects, parameter, curve):
-    slot, name = parameter
-    effects = list(effects)
-    curves = {key: points for key, points in effects[slot].parameter_automation.items() if key != name}
+def with_curve(effect, name, curve):
+    curves = {key: points for key, points in effect.parameter_automation.items() if key != name}
     if curve:
         curves[name] = [ParameterPoint(beat=beat, value=value) for beat, value in curve]
-    effects[slot] = effects[slot].model_copy(update={"parameter_automation": curves})
-    return effects
+    return effect.model_copy(update={"parameter_automation": curves})
 
 
 def curve_value(track, parameter, beat):
@@ -61,10 +80,18 @@ def curve_value(track, parameter, beat):
 def static_value(track, parameter):
     if parameter in ("volume", "pan"):
         return track.gain_db if parameter == "volume" else track.pan
-    return track.effects[parameter[0]].parameter(parameter[1])
+    return device(track, parameter[0]).parameter(parameter[1])
+
+
+def hosted_control(effect, name):
+    """What the project knows about a control of a plug-in of another maker, else None."""
+    plugin = effect if isinstance(effect, ExternalPlugin) else effect.plugin
+    return None if plugin is None else plugin.controls.get(name)
 
 
 def control_label(effect, name):
+    if (control := hosted_control(effect, name)) is not None:
+        return control.name
     if "." in name:
         band, field = name.split(".")
         return f"Band {int(band[4:]) + 1} {({'gain_db': 'Gain', 'q': 'Q'}.get(field, 'Frequency'))}"
@@ -76,9 +103,14 @@ class ControlScale:
 
     def __init__(self, effect, name):
         self.low, self.high = effect.parameter_range(name)
+        if hosted_control(effect, name) is not None:
+            self.format, self.curve = "{:.0%}".format, "linear"
+            return
         field = name.split(".")[-1]
         _, self.format, self.curve = {"gain_db": (None, decibels, "linear"), "q": (None, "{:.2f}".format, "log")}.get(
             field, FIELDS.get(field, (None, hertz, "log")))
+        if field == name and name in FIELDS:
+            self.format = field_text(effect, name)
 
     def fraction(self, value):
         return to_fraction(value, self.low, self.high, self.curve)
@@ -203,7 +235,7 @@ class AutomationWriting:
             offset, low, high = (track.gain_db, -80, 12) if volume else (0, -1, 1)
             scale = None
         else:
-            offset, scale = 0, ControlScale(track.effects[parameter[0]], parameter[1])
+            offset, scale = 0, ControlScale(device(track, parameter[0]), parameter[1])
             low, high = scale.low, scale.high
         old = curve_of(track, parameter)
         rest = 0 if volume else static_value(track, parameter)
@@ -249,9 +281,8 @@ class AutomationWriting:
                         update = {"pan": item.value, "pan_points": []}
                     else:
                         slot, name = item.parameter
-                        effects = with_curve(tracks[row].effects, item.parameter, [])
-                        effects[slot] = effects[slot].with_parameters({name: item.value})
-                        update = {"effects": effects}
+                        update = with_device(tracks[row], slot, with_curve(
+                            device(tracks[row], slot), name, []).with_parameters({name: item.value}))
                     tracks[row] = tracks[row].model_copy(update=update)
         return self.model.model_copy(update={"tracks": tracks})
 

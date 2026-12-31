@@ -163,7 +163,7 @@ class ProjectSession:
     # ----------------------------------------------------------------- files
     def new_sound(self):
         if self.may_discard():
-            self.replace_sound(self.default_sound(), arrangement=Arrangement())
+            self.replace_sound(self.default_sound(), arrangement=Arrangement(hall_style="hall"))
             self.mark_saved(None)
 
     def open_project(self):
@@ -200,8 +200,8 @@ class ProjectSession:
             self.mark_saved(None)
             self.remember(path)
             message = f"Opened a copy of {path.name}. Save to create a project file."
-            if any(track.plugins or track.plugin_instrument for track in project.arrangement.tracks):
-                message += " Check local plug-ins in Studio."
+            if any(self.arrangement.hosted()):
+                message += " Check its plug-ins in the mixer."
             self.statusBar().showMessage(message)
 
         self.start("Checking project audio…", lambda: read_pack(path, self.workstation.samples), imported)

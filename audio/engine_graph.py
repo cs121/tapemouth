@@ -14,16 +14,19 @@ from audio.arrangement import (clip_frames, drum_gains, mix_controls, process_re
                                side_chain_sources)
 from audio.cancellation import check_cancelled
 from audio.drum_kit import CHOKE_SECONDS, drum_level, drum_parts
-from audio.engine_effects import EffectSpec, PLUGIN, describe, identity
+from audio.engine_effects import Curves, EffectSpec, PLUGIN, describe, identity, write_steers
 from audio.engine_process import Message
 from audio.flex_time import warp
 from audio.instruments import BEND_RANGE, drum_note
+from audio.midi import NUMBERS
 from audio.midi_fx import apply_midi_fx
+from audio.native_effects import resolved
+from audio.region_stretch import method
 from audio.sampler import MAPS
 from audio.samples.waveform_edit import apply_sample_edits
 from audio.stream_cache import cache_for
 from audio.wavetables import table_file
-from models.arrangement import GroupBus
+from models.arrangement import CONTROLS, NEUTRAL, GroupBus
 from models.instrument import FilterType, LfoShape, Source, Target, Warp, Waveform
 from models.musical_time import MusicalTime
 from models.processing import SIDECHAIN_KINDS, Effect
@@ -33,18 +36,20 @@ EVENT = np.dtype([(name, "<i8") for name in ("start", "frames", "gate", "reach",
                                                "out_length", "out_at", "out_power")]
                  + [(name, "<i8") for name in ("cut", "pitch", "turn", "control", "articulation", "tied")])
 RECORDINGS, SYNTH, INSTRUMENT_PLUGIN = range(3)
-MAX_CHANNELS = 128  # native/engine.h: kMaxTracks
+MAX_CHANNELS = 256  # native/engine.h: kMaxTracks
 SYNTH_FIELDS = ("osc1", "osc2", "voices", "osc_mix", "osc2_pitch", "detune", "width", "sub", "noise", "fm", "fm_ratio",
                 "fm_decay", "cutoff", "resonance", "env_amount", "filter_decay", "vibrato", "vibrato_rate", "drive",
                 "attack", "decay", "sustain", "release", "shape1", "shape2", "warp1", "warp2", "warp_mode1", "warp_mode2",
                 "filter1", "filter2", "cutoff2", "resonance2", "parallel", "key_track", "velocity_track", "filter_attack",
                 "filter_sustain", "filter_release", "lfo1_shape", "lfo1_rate", "lfo1_fade", "lfo2_shape", "lfo2_rate",
-                "lfo2_fade", "mode", "glide", "layer", "articulation", "one_shot")  # native/graph.h: Synth
+                "lfo2_fade", "mode", "glide", "layer", "articulation", "one_shot",
+                "grains", "grain_size", "grain_spray", "grain_speed")  # native/graph.h: Synth
 CHOICES = {name: {value: float(number) for number, value in enumerate(values)} for names, values in (
     (("osc1", "osc2"), get_args(Waveform)), (("warp_mode1", "warp_mode2"), get_args(Warp)),
     (("filter1", "filter2"), get_args(FilterType)), (("lfo1_shape", "lfo2_shape"), get_args(LfoShape)),
     (("mode",), ("poly", "mono", "legato"))) for name in names}
 SOURCES, TARGETS = get_args(Source), get_args(Target)
+CONTROLLERS = {**NUMBERS, "aftertouch": 128}  # MIDI numbers for plug-ins, 128 is the pressure of the channel
 REACH = {"fm": 10, "cutoff": 6, "cutoff 2": 6, "resonance": 10}  # of a full modulation, in the unit of its target
 MODULATIONS = 8
 SYNTH_SIZE = len(SYNTH_FIELDS) + 3 * MODULATIONS + 2
@@ -66,8 +71,10 @@ class Events:
             message.text(path)
         message.array(self.data, EVENT)
         message.whole(len(self.controls))
-        for origin, bend, depth in self.controls:
-            message.whole(origin).curve(*bend).curve(*depth)
+        for origin, bend, depth, level, raw in self.controls:
+            message.whole(origin).curve(*bend).curve(*depth).curve(*level).whole(len(raw))
+            for number, curve in raw:
+                message.whole(number).curve(*curve)
         return message
 
 
@@ -115,7 +122,8 @@ def source_file(clip, rate, samples, events, draft=None):
                                                            lambda first, block: write(block)):
             return None
         data, source_rate = draft if draft is not None else samples.load_arrangement(clip.sample_id)
-        data = warp(apply_sample_edits(data, clip.sample_edits), clip.flex_time, source_rate)
+        data = apply_sample_edits(data, clip.sample_edits)
+        data = warp(data, clip.flex_time, source_rate, method(clip, data, source_rate) if clip.flex_time else "")
         if source_rate != rate:
             common = gcd(rate, source_rate)
             data = resample_poly(data, rate // common, source_rate // common, axis=0)
@@ -123,6 +131,8 @@ def source_file(clip, rate, samples, events, draft=None):
 
     origin = clip.sample_id if draft is None else ("draft", identity(np.asarray(draft[0]).tobytes(), draft[1]))
     key = "source", origin, [edit.model_dump() for edit in clip.sample_edits], [m.model_dump() for m in clip.flex_time], rate
+    if clip.flex_time and clip.algorithm != "classic":
+        key += clip.algorithm,
     return key, events.number(key, render)
 
 
@@ -132,6 +142,7 @@ def add_audio_region(events, clip, clock, rate, samples, cancelled, draft=None):
     key, (audio, frames) = source_file(clip, rate, samples, events, draft)
     begin, last = first, min(last, frames)
     if clip.flex_pitch or clip.transpose or clip.effects:
+        clip = clip.model_copy(update={"effects": resolved(clip.effects, clock.bpm_at(clip.beat))})
         plain = clip.model_copy(update={"fade_in": 0, "fade_out": 0, "gain_db": 0})
         path = events.files[audio]
 
@@ -140,6 +151,8 @@ def add_audio_region(events, clip, clock, rate, samples, cancelled, draft=None):
             return process_region(data, plain, first, last, rate, samples, cancelled)
 
         processing = [clip.transpose, [p.model_dump() for p in clip.flex_pitch], [e.model_dump_json() for e in clip.effects]]
+        if clip.algorithm != "classic" and (clip.transpose or clip.flex_pitch):
+            processing.append(clip.algorithm)
         audio, _ = events.number(("region", key, first, last, processing), render)
         begin = 0
     fades = {}
@@ -158,8 +171,10 @@ def add_audio_region(events, clip, clock, rate, samples, cancelled, draft=None):
                    cut=round(LOOP_FADE * rate) if length < period else 0, **fades)
 
 
-def wheel_curves(clip, clock, rate, origin):
-    """Pitch bend in semitones and vibrato depth. A step becomes a ramp of 8 ms."""
+def wheel_curves(clip, clock, rate, origin, used=()):
+    """What the wheels do during a pass of a region: pitch bend in semitones, vibrato depth and level for the own instruments,
+    and [(number, curve)] for a plug-in. `used` names what other regions of the track move, so that it returns to rest here.
+    A step becomes a ramp of 8 ms."""
     half = 0.004 * rate
 
     def curve(points, scale):
@@ -175,12 +190,19 @@ def wheel_curves(clip, clock, rate, origin):
                 values.append(value * scale)
         return frames, values
 
-    bend = curve(clip.played_controls("pitch_bend"), BEND_RANGE)
-    wheel, pressure = (curve(clip.played_controls(name), 1) for name in ("modulation", "aftertouch"))
-    if wheel[0] and pressure[0]:
-        marks = sorted({*wheel[0], *pressure[0]})
-        wheel = marks, np.minimum(1, np.interp(marks, *wheel) + np.interp(marks, *pressure))
-    return bend, wheel if wheel[0] else pressure
+    def played(name):
+        rest = NEUTRAL.get(name, 0.0)
+        return clip.played_controls(name) or ([(0.0, rest), (clip.beats, rest)] if name in used else [])
+
+    bend = curve(played("pitch_bend"), BEND_RANGE)
+    if used:
+        return bend, ([], []), ([], []), [(CONTROLLERS[name], curve(played(name), 1)) for name in CONTROLS[1:] if name in used]
+    depths = [found for name in ("modulation", "aftertouch", "breath") if (found := curve(clip.played_controls(name), 1))[0]]
+    if len(depths) > 1:
+        marks = sorted({at for frames, _ in depths for at in frames})
+        depths = [(marks, np.minimum(1, sum(np.interp(marks, *depth) for depth in depths)))]
+    frames, level = curve(clip.played_controls("expression"), 1)
+    return bend, depths[0] if depths else ([], []), (frames, [value * value for value in level]), []
 
 
 def add_midi_region(events, track, clip, clock, rate, samples, cancelled):
@@ -208,16 +230,17 @@ def add_notes(events, track, clip, start, end, clock, rate, samples):
     instrument = track.instrument
     notes = sorted((note for note in apply_midi_fx(clip.played_notes(), track.midi_fx) if note[0] < clip.beats),
                    key=lambda note: note[0])
-    hosted = track.plugin_instrument is not None and track.plugin_instrument.enabled
+    hosted = track.played_plugin is not None
 
     def frame(beat):
         return round(clock.span(clip.beat, clip.beat + beat) * rate)
 
     if hosted or instrument.kind != "drums":
         control = 0
-        bend, depth = wheel_curves(clip, clock, rate, start - clock.seconds(clip.beat) * rate)
-        if bend[0] or depth[0]:
-            events.controls.append((start, bend, depth))
+        used = {name for name in CONTROLS for other in track.clips if other.is_midi and getattr(other, name)} if hosted else ()
+        curves = wheel_curves(clip, clock, rate, start - clock.seconds(clip.beat) * rate, used)
+        if curves[3] or any(frames for frames, _ in curves[:3]):
+            events.controls.append((start, *curves))
             control = len(events.controls)
         placed = []
         for beat, length, pitch, velocity in notes:
@@ -266,9 +289,10 @@ def add_played_notes(events, instrument, notes, control, hosted, rate, samples):
         tail = 0 if hosted else max(1, round(instrument.release * rate * 1.2))
         length = gate + tail
         if sampler:
-            whole, after, factor = data.ring(pitch, instrument.one_shot, rate)
+            once = instrument.one_shot and not instrument.grains
+            whole, after, factor = data.ring(pitch, once, rate) if not instrument.grains else (0, 0, 1)
             length = max(gate + round(tail * factor), whole, gate + after)
-            gate = max(gate, whole) if instrument.one_shot else gate
+            gate = max(gate, whole) if once else gate
         events.add(at, length, gate=gate, left=loudness, right=loudness, velocity=velocity / 127, pitch=pitch,
                    control=control, turn=strokes[pitch], articulation=style, tied=int(any(tied)))
         strokes[pitch] += 1
@@ -329,8 +353,9 @@ class ChannelSpec:
     samples: object = None  # SampleData
     tables: tuple = (0, 0)  # wavetables of the two oscillators
     plugin: tuple = (0, 0)  # node, loaded instance
+    steers: list = field(default_factory=list)  # automation of the plug-in instrument
     effects: list = field(default_factory=list)
-    routes: list = field(default_factory=list)  # [bus, delay, level]
+    routes: list = field(default_factory=list)  # [bus, delay, level, taken before the fader]
     feeds: list = field(default_factory=list)  # [row, delay]: channels that arrive here, such as the drums of a kit
     latency: int = 0  # of the arriving signal
     total: int = 0  # after the inserts
@@ -345,12 +370,13 @@ class ChannelSpec:
         message.array(self.synth, "<f8").key(self.samples.key if self.samples else 0, *self.tables)
         if self.source == INSTRUMENT_PLUGIN:
             message.key(*self.plugin)
+            write_steers(message, self.steers)
         message.whole(len(self.effects))
         for effect in self.effects:
             effect.write(message)
         message.whole(len(self.routes))
-        for bus, delay, level in self.routes:
-            message.whole(bus, delay).real(level)
+        for bus, delay, level, early in self.routes:
+            message.whole(bus, delay).real(level).whole(early)
         message.whole(len(self.feeds))
         for feed in self.feeds:
             message.whole(*feed)
@@ -403,6 +429,23 @@ def synth_values(instrument, bpm=120):
     return (*map(float, numbers), float(not wheel), 10 ** (instrument.volume_db / 20))
 
 
+def places(owner, effects):
+    """Names the place of every insert. It keeps the state of an effect, and the running plug-in, while the chain is rearranged."""
+    counts = Counter()
+    for effect in effects:
+        kind = (effect.kind,) if effect.plugin is None else (effect.kind, effect.plugin.plugin_id)
+        yield (owner, *kind, counts[kind])
+        counts[kind] += 1
+
+
+def hall_effect(arrangement):
+    """The reverb that all tracks share."""
+    if arrangement.hall_style == "classic":
+        return Effect(kind="reverb", time=arrangement.reverb_time, mix=1, amount=0.8)
+    return Effect(kind="reverb", style=arrangement.hall_style, time=arrangement.reverb_time, mix=1, motion=0.3, low_cut=120,
+                  size=min(1.0, 0.2 + arrangement.reverb_time * 0.6))
+
+
 def drum_strip(track, row, group):
     return identity(("drum", track.uid or row, group))
 
@@ -411,12 +454,12 @@ def playable(track):
     """The fields that decide what a track plays, without the ones the engine applies while it plays."""
     instrument = track.instrument
     if instrument is not None and track.kind == "instrument":
-        if track.plugin_instrument is not None and track.plugin_instrument.enabled:
+        if track.played_plugin is not None:
             return "plug-in"
         if instrument.kind == "synth":
             return "synth", instrument.release, instrument.mode
         if instrument.kind == "sampler":
-            return ("sampler", instrument.release, instrument.mode, instrument.one_shot, instrument.sample_id, instrument.root,
+            return ("sampler", instrument.release, instrument.mode, instrument.one_shot, instrument.grains, instrument.sample_id, instrument.root,
                     instrument.sample_map)
         return instrument.model_copy(update={"volume_db": 0, "patch": "Init"})
     return None
@@ -455,18 +498,17 @@ class Compiler:
             self.known[row] = [clip.model_copy(deep=True) for clip in track.clips], played, list(track.midi_fx), clock, result, apart
         return result
 
-    def inserts(self, effects, plugins, owner, clock, automated=True):
-        counts, specs = Counter(), []
-        for effect in effects:
-            place = owner, effect.kind, counts[effect.kind]
-            counts[effect.kind] += 1
-            if effect.enabled:
+    def inserts(self, effects, owner, clock, automated=True):
+        specs = []
+        for effect, place in zip(effects, places(owner, effects)):
+            if not effect.enabled:
+                continue
+            if effect.plugin is None:
                 specs.append(describe(effect, place, clock, self.rate, automated))
-        for number, plugin in enumerate(plugins):
-            if plugin.enabled:
-                loaded = self.plugins.load(plugin, (owner, number), self.rate, False)
-                specs.append(EffectSpec(identity(owner, "plugin", loaded.key), PLUGIN, 0, [], (1.0, (), ()),
-                                        latency=loaded.latency, plugin=loaded.key))
+                continue
+            loaded, curves = self.plugins.load(effect.plugin, place, self.rate, False), Curves(effect, clock, self.rate, automated)
+            specs.append(EffectSpec(identity(owner, "plugin", loaded.key, loaded.latency), PLUGIN, 0, [], curves.param("mix"),
+                                    latency=loaded.latency, plugin=loaded.key, steers=curves.steers(loaded.numbers)))
         return specs
 
     def compile(self, arrangement, settings, track_index=None, drafts=None, cancelled=None, keep=False,
@@ -493,8 +535,9 @@ class Compiler:
                 channel.events = events.get(None)
             if track.kind == "instrument" and track.instrument is not None:
                 channel.synth = synth_values(track.instrument, clock.bpms[0])
-                if track.plugin_instrument is not None and track.plugin_instrument.enabled:
-                    loaded = self.plugins.load(track.plugin_instrument, (owner, "instrument"), rate, True)
+                if (plugin := track.played_plugin) is not None:
+                    loaded = self.plugins.load(plugin, (owner, "instrument"), rate, True)
+                    channel.steers = Curves(plugin, clock, rate).steers(loaded.numbers)
                     channel.source, channel.plugin = INSTRUMENT_PLUGIN, (identity(owner, "source", loaded.key), loaded.key)
                     channel.total = loaded.latency
                     channel.synth = (*channel.synth[:-1], 1.0)  # the volume belongs to the sound it replaces
@@ -505,7 +548,7 @@ class Compiler:
                         channel.samples = self.sample_map(track.instrument, keep)
             else:
                 channel.synth = synth_values(None)
-            channel.effects = self.inserts(track.played_effects, track.plugins, owner, clock)
+            channel.effects = self.inserts(track.played_effects, owner, clock)
             channel.left, channel.right = control.gains
             channel.volume = control.point_frames, control.point_gains
             channel.pan = control.pan_frames, control.pan_values
@@ -520,24 +563,30 @@ class Compiler:
         buses = []
         for name in names:
             config = arrangement.groups.get(name, GroupBus()) if name is not None else None
-            effects = [Effect(kind="reverb", time=arrangement.reverb_time, mix=1, amount=0.8)] if config is None else config.effects
+            effects = [hall_effect(arrangement)] if config is None else config.effects
             gain = arrangement.reverb_return_db if config is None else config.gain_db
             bus = ChannelSpec(identity("bus", name), synth=synth_values(None))
-            bus.effects = self.inserts(effects, (), ("bus", name), clock)
+            bus.effects = self.inserts(effects, ("bus", name), clock)
             bus.left = bus.right = 0.0 if config is not None and config.mute else 10 ** (gain / 20)
             bus.latency = max((channels[row].total for row, _ in members[name]), default=0)
             self.align(bus, effects, rows, None, channels)
             for row, level in members[name]:
-                channels[row].routes.append([names[name], bus.latency - channels[row].total, level])
+                wait, track = bus.latency - channels[row].total, arrangement.tracks[row]
+                early = name in track.pre_sends and name in track.sends
+                if early and any(controls[row].gains):  # a muted track is silent there as well
+                    channels[row].routes.append([names[name], wait, track.sends[name], True])
+                level -= track.sends[name] if early else 0
+                if level:
+                    channels[row].routes.append([names[name], wait, level, False])
             buses.append(bus)
         output = ChannelSpec(identity("output"), synth=synth_values(None), left=master, right=master)
-        output.effects = self.inserts(arrangement.master_effects if shared else (), (), ("output",), clock)
+        output.effects = self.inserts(arrangement.master_effects if shared else (), ("output",), clock)
         direct = [channel for row, (channel, track) in enumerate(zip(channels, arrangement.tracks))
                   if not (shared and track.group) and row not in separate]
         output.latency = max((channel.total for channel in [*direct, *buses]), default=0)
         self.align(output, arrangement.master_effects if shared else (), rows, None, channels)
         for channel in [*direct, *buses]:
-            channel.routes.append([len(buses), output.latency - channel.total, 1.0])
+            channel.routes.append([len(buses), output.latency - channel.total, 1.0, False])
         buses.append(output)
 
         hosted = any(channel.source == INSTRUMENT_PLUGIN for channel in channels)
@@ -571,7 +620,7 @@ class Compiler:
         strips, gains = [], drum_gains(track.drum_channels)
         for group, settings in track.drum_channels.items():
             channel = ChannelSpec(drum_strip(track, row, group), events.get(group), synth=synth_values(track.instrument))
-            channel.effects = self.inserts(settings.effects, (), ("drum", track.uid or row, group), clock)
+            channel.effects = self.inserts(settings.effects, ("drum", track.uid or row, group), clock)
             channel.left, channel.right = gains[group]
             strips.append((group, settings.effects, channel))
         return strips
@@ -623,7 +672,6 @@ class Compiler:
                 at += spec.delay
                 spec.key_delay = min(2 * MAX_DELAY, max(0, at - channels[key].total))
             at += spec.latency
-        at += sum(spec.latency for spec in channel.effects if spec.kind == PLUGIN)
         channel.total = at
 
 
@@ -633,6 +681,6 @@ def recording_mix(path, frames, rate):
     data["frames"], data["left"], data["right"] = frames, 1, 1
     data["in_power"] = data["out_power"] = 1
     events = Events(identity("recording", str(path)), [str(path)], data, [], frames)
-    track = ChannelSpec(identity("recording"), events, synth=synth_values(None), routes=[[0, 0, 1.0]])
+    track = ChannelSpec(identity("recording"), events, synth=synth_values(None), routes=[[0, 0, 1.0, False]])
     output = ChannelSpec(identity("output"), synth=synth_values(None))
     return EngineMix(rate, frames, MusicalTime().clock, [track], [output], [0], {}, 0, (), {})

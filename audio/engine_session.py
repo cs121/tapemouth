@@ -10,7 +10,7 @@ import numpy as np
 from audio.engine_effects import render_response
 from audio.engine_graph import Compiler
 from audio.engine_plugins import PluginRack
-from audio.engine_process import (CLOSE, COMMAND, CREATE, DROP, EVENTS, GRAPH, HALT, LISTEN, PLAY, RENDER, RESPONSE, SAMPLES,
+from audio.engine_process import (CLOSE, COMMAND, CREATE, DROP, EVENTS, GRAPH, HALT, INSPECT, LISTEN, PLAY, RENDER, RESPONSE, SAMPLES,
                                   WAVETABLE, Message, shared)
 from audio.mixer import finalize
 
@@ -152,6 +152,14 @@ class EngineSession:
         head, count = answer.whole(), answer.whole()
         return head, np.frombuffer(answer.view, "<f4", count, answer.at).reshape(-1, 2)
 
+    def inspect(self, node, frames=0):
+        """Return (the gain reduction of up to four bands in dB, the latest `frames` of the sound after an insert)."""
+        answer = self.process.ask(INSPECT, Message().key(self.key, node).whole(frames))
+        reduction = np.frombuffer(answer.view, "<f4", 4)
+        answer.at = 16
+        answer.whole()
+        return reduction, np.frombuffer(answer.view, "<f4", answer.whole(), answer.at)
+
     def command(self, kind, strip, *, pitch=0, key=0, frames=0, wait=0, velocity=0.0, gain=1.0, right=None, release=-1.0,
                 bend=0.0, depth=0.0, stops=(0, 0), path="", articulation=-1):
         self.process.send(COMMAND, Message().key(self.key).whole(kind).key(strip).whole(pitch, key, frames, wait)
@@ -178,7 +186,7 @@ def render_mix(arrangement, samples, settings, track_index=None, *, process=None
     if not arrangement.duration:
         raise ValueError("Import audio into the arrangement first.")
     session = EngineSession(samples, settings.sample_rate, process)
-    rack = PluginRack(samples, session.process)
+    rack = PluginRack(samples, session.process, offline=True)
     try:
         mix = Compiler(samples, settings.sample_rate, rack).compile(arrangement, settings, track_index, drafts, cancelled,
                                                                      separate=separate)

@@ -215,15 +215,15 @@ def test_shortcuts_open_external_editors_without_replacing_tracks(desk, monkeypa
     before = len(view.model.tracks)
     menu = next(action.menu() for action in window.menuBar().actions() if action.text() == "&Sound")
     next(action for action in menu.actions() if action.text() == "Euclidean Drone…").trigger()
-    desk.wait()
+    desk.wait(lambda: opened)
     spec = view.track().plugin_instrument
     assert opened and spec.name == "Euclidean Drone" and spec.state
     assert window.current()[0].generator_type == "euclidean-drone"
     assert window.workspaces.currentIndex() == 0
-    assert view.running_plugin(view.track(), spec).key == opened[0]
+    assert view.running_plugin(spec).key == opened[0]
     items = [window.generators.item(i) for i in range(window.generators.count())]
     window.open_generator(next(i for i in items if i.data(Qt.ItemDataRole.UserRole) == "vst3:vault-resonance"))
-    desk.wait()
+    desk.wait(lambda: len(opened) == 2)
     assert len(view.model.tracks) == before + 2 and len(opened) == 2
     assert view.track().plugin_instrument.name == "Vault Resonance"
     assert spec.plugin_id in registered(window.workstation.samples)
@@ -231,6 +231,7 @@ def test_shortcuts_open_external_editors_without_replacing_tracks(desk, monkeypa
     view.show_panel("smart")
     assert not view.smart.instrument_groups
     next(b for b in view.smart.findChildren(QPushButton) if b.text() == "Open Vault Resonance…").click()
+    desk.wait(lambda: len(opened) == 3)
     assert len(opened) == 3 and opened[2] == opened[1]
 
 
@@ -241,7 +242,7 @@ def test_live_level_change_and_project_recall(desk):
     view.select(0, -1)
     view.play_note("a", 45, 115)
     assert np.abs(desk.pull(0.35)).max() > 0.01
-    loaded = view.running_plugin(view.track(), spec)
+    loaded = view.running_plugin(spec)
     loaded.process.ask(PLUGIN_PARAMETERS, Message().key(loaded.key).whole(1, loaded.names.index("Level")).real(0))
     assert not desk.pull(0.03)[RATE // 50:].any()  # fades within a few milliseconds instead of clicking
     view.play_note("a", 45, 0)

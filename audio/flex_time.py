@@ -2,8 +2,9 @@
 
 import numpy as np
 
+from audio.region_stretch import method
 from audio.samples.performance_edit import transient_slices
-from audio.samples.stretch import stretch
+from audio.samples.time_pitch import stretch, tones_and_strokes, vocoder
 from audio.samples.waveform_edit import apply_sample_edits
 from models.arrangement import FlexMarker
 
@@ -19,10 +20,19 @@ def anchors(markers, duration):
     return tuple(np.array(axis) for axis in zip((0.0, 0.0), *inside, (duration, duration)))
 
 
-def warp(data, markers, rate):
+def warp(data, markers, rate, mode=""):
     if not markers:
         return data
     sources, targets = (np.rint(axis * rate).astype(int) for axis in anchors(markers, len(data) / rate))
+    if mode == "polyphonic":  # tones glide from one speed to the next, strokes stay sharp
+        tones, beats = tones_and_strokes(np.asarray(data, np.float64), rate)
+        moved = vocoder(tones, lambda at: np.interp(at, targets, sources), rate, len(data))
+        return (moved + passages(beats, sources, targets, rate, "rhythmic")).astype(data.dtype, copy=False)
+    return passages(data, sources, targets, rate, mode)
+
+
+def passages(data, sources, targets, rate, mode):
+    """Stretch what lies between the markers, one passage after the other."""
     joint = round(JOINT * rate)
     output = np.zeros_like(data)
     shifts = targets - sources
@@ -38,7 +48,7 @@ def warp(data, markers, rate):
         passage = data[first:last + tail]
         length = end - begin + tail
         if length != len(passage):
-            passage = stretch(passage, length / len(passage), rate).astype(data.dtype, copy=False)
+            passage = stretch(passage, length / len(passage), rate, mode).astype(data.dtype, copy=False)
         passage = passage[:length]
         fade = min(joint, len(passage)) if begin else 0
         ramp = np.linspace(0, 1, fade, endpoint=False, dtype=data.dtype)[:, None]
@@ -61,7 +71,8 @@ def warp_peaks(peaks, markers, duration):
 def source_audio(samples, clip):
     """The complete recording of a region with its waveform edits and Flex Time."""
     data, rate = samples.load_arrangement(clip.sample_id)
-    return warp(apply_sample_edits(data, clip.sample_edits), clip.flex_time, rate), rate
+    data = apply_sample_edits(data, clip.sample_edits)
+    return warp(data, clip.flex_time, rate, method(clip, data, rate) if clip.flex_time else ""), rate
 
 
 def detect_markers(data, rate, sensitivity=0.6):

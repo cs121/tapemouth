@@ -5,6 +5,8 @@ import numpy as np
 from audio.effects import apply_effects
 from audio.mixer import pan_gains
 from audio.pitch import correct_pitch, pitch_shift
+from audio.region_stretch import method
+from audio.samples.time_pitch import transpose
 from models.processing import SIDECHAIN_KINDS
 
 
@@ -82,9 +84,10 @@ def fade_curve(ramp, curve):
 def process_region(data, clip, first, last, rate, samples, cancelled=None):
     """Apply the region parameters, effects and fades to one pass of an audio region."""
     if clip.flex_pitch:
-        data = correct_pitch(data, clip.flex_pitch, first, rate)
+        data = correct_pitch(data, clip.flex_pitch, first, rate, clip.algorithm != "classic")
     if clip.transpose:
-        data = pitch_shift(data, clip.transpose, rate)
+        mode = method(clip, data, rate)
+        data = transpose(data, clip.transpose, rate, mode) if mode else pitch_shift(data, clip.transpose, rate)
     if clip.effects:
         data = apply_effects(data, clip.effects, rate, np.random.default_rng(0), cancelled, samples)
     for field, direction in (("fade_in", 1), ("fade_out", -1)):

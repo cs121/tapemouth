@@ -7,10 +7,10 @@ from gui.chrome import caption, clear, local_bar, menu_button
 from gui.drum_designer import edit_drum_kit
 from gui.instrument_window import InstrumentWindow
 from gui.knob_panel import ModelKnobs
-from gui.plugins import PLUGIN_NAMES, fill_plugin_menu
+from gui.plugins import effect_name, fill_plugin_menu
 from models.instrument import note_name
 from models.midi_fx import MIDI_FX_FIELDS, MIDI_FX_NAMES
-from models.processing import EFFECT_FIELDS
+from models.processing import shown_fields
 
 ENVELOPE = ("Envelope", ("attack", "decay", "sustain", "release"))
 FILTER = ("Filter", ("filter1", "cutoff", "resonance"))
@@ -93,7 +93,7 @@ class SmartControls(QFrame):
             plugin.name if plugin else None,
             tuple(item.name for item in track.instrument.sample_map.articulations)
             if track.instrument and track.instrument.sample_map else (),
-            tuple(effect.kind for effect in track.midi_fx), tuple(effect.kind for effect in track.effects))
+            tuple(effect.kind for effect in track.midi_fx), tuple(effect_name(effect) for effect in track.effects))
         if structure != self.structure or structure is None:
             self.structure = structure
             self.build(track, plugin)
@@ -145,8 +145,9 @@ class SmartControls(QFrame):
             self.midi_groups.append(group)
             lines[0].insert(index, group)
         for index, effect in enumerate(track.effects):
-            fields = [field for field in EFFECT_FIELDS[effect.kind] if field not in ("bands", "ir_sample_id")]
-            group = self.group(PLUGIN_NAMES[effect.kind], effect, (*fields[:4], "mix"), "#6f9be8")
+            fields = [field for field in shown_fields(effect)
+                      if field not in ("bands", "ir_sample_id", "style", "sync", "sync_right")]
+            group = self.group(effect_name(effect), effect, (*fields[:4], "mix"), "#6f9be8")
             group.edited.connect(lambda update, index=index: self.edit_effect(index, update))
             self.effect_groups.append(group)
             lines[1 if lines[0] and (lines[1] or index % 2) else 0].append(group)

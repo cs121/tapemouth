@@ -3,12 +3,12 @@ from pathlib import Path
 from pydantic import TypeAdapter
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QListWidget,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QListWidget,
     QMenu, QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from models.layer import CurvePoint, NoiseBand, Partial, PartialTrack
-from models.processing import Effect, RACK_MACROS, RACK_NAMES
+from models.processing import EFFECT_FIELDS, Effect
 from models.randomization import RandomRule
 from services.storage import atomic_write
 
@@ -16,7 +16,6 @@ EFFECT_CHAIN = TypeAdapter(list[Effect])
 
 FACTORIES = {
     Partial: Partial,
-    Effect: lambda: Effect(kind="reverb"),
     RandomRule: lambda: RandomRule(path="duration", minimum=0.15, maximum=1.5),
     CurvePoint: CurvePoint,
     PartialTrack: PartialTrack,
@@ -71,41 +70,53 @@ def edit_model(parent, model, title, excluded=(), on_change=None):
     return result
 
 
-def edit_rack(parent, effect, on_change=None):
+def edit_effect(parent, effect, title, on_change=None):
+    """The knobs of the effect window in a dialog, for effects of regions and sounds."""
+    from gui.plugin_window import effect_body
+    from gui.plugins import FACTORY_SETTINGS, new_effect
+
     dialog = QDialog(parent)
-    dialog.setWindowTitle(RACK_NAMES.get(effect.kind, "Material Resonator"))
-    layout = QFormLayout(dialog)
-    names = RACK_MACROS.get(effect.kind, ("Material (wood, stone, glass, metal)", "Damping", "Size"))
-    fields = dict(zip(("amount", "tone", "motion", "mix"), (*names, "Dry / Wet")))
-    if effect.kind == "material_resonator":
-        fields["frequency"] = "Base frequency (Hz)"
-    controls = {}
-    for key, label in fields.items():
-        control = QDoubleSpinBox()
-        control.setRange(20 if key == "frequency" else 0, 20000 if key == "frequency" else 1)
-        control.setSingleStep(10 if key == "frequency" else 0.05)
-        control.setValue(getattr(effect, key))
-        layout.addRow(label, control)
-        controls[key] = control
+    dialog.setWindowTitle(title)
+    layout = QVBoxLayout(dialog)
+    layout.setContentsMargins(0, 0, 0, 10)
+    current = [effect]
+    line = QHBoxLayout()
+    line.setContentsMargins(14, 10, 14, 0)
+    settings = QComboBox()
+    settings.addItems(["Settings…", "Default", *FACTORY_SETTINGS.get(effect.kind, {})])
+    settings.setAccessibleName("Settings")
     enabled = QCheckBox("Enabled")
     enabled.setChecked(effect.enabled)
-    layout.addRow(enabled)
-    actions = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-    actions.accepted.connect(dialog.accept)
-    actions.rejected.connect(dialog.reject)
-    layout.addRow(actions)
+    line.addWidget(settings)
+    line.addStretch()
+    line.addWidget(enabled)
+    layout.addLayout(line)
+    body = effect_body(effect)
+    layout.addWidget(body)
 
-    def collect():
-        return effect.model_copy(update={"enabled": enabled.isChecked(),
-                                         **{key: control.value() for key, control in controls.items()}})
+    def take(update):
+        current[0] = current[0].model_copy(update=update)
+        body.show_model(current[0])
+        if on_change is not None:
+            on_change(current[0])
 
-    if on_change is not None:
-        for control in controls.values():
-            control.valueChanged.connect(lambda: on_change(collect()))
-        enabled.toggled.connect(lambda: on_change(collect()))
-    if dialog.exec() == QDialog.DialogCode.Accepted:
-        return collect()
-    return None
+    def choose(index):
+        if index:
+            name = settings.itemText(index)
+            chosen = new_effect(effect.kind).model_copy(update=FACTORY_SETTINGS.get(effect.kind, {}).get(name, {}))
+            take({field: getattr(chosen, field) for field in ("mix", "style", *EFFECT_FIELDS[effect.kind])})
+
+    body.edited.connect(take)
+    settings.activated.connect(choose)
+    enabled.toggled.connect(lambda on: take({"enabled": on}))
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+    buttons.setContentsMargins(14, 0, 14, 0)
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+    accepted = dialog.exec() == QDialog.DialogCode.Accepted
+    dialog.deleteLater()
+    return Effect.model_validate(current[0].model_dump()) if accepted else None
 
 
 class ListEditor(QWidget):
@@ -128,15 +139,14 @@ class ListEditor(QWidget):
         for text, callback in (("+", self.add), ("Edit", self.edit), ("−", self.remove),
                                ("↑", lambda: self.move(-1)), ("↓", lambda: self.move(1))):
             button = QPushButton(text)
-            button.clicked.connect(callback)
+            if text == "+" and item_type is Effect:
+                self.fill_effects(button)
+            else:
+                button.clicked.connect(callback)
             controls.addWidget(button)
         if item_type is Effect:
-            rack = QPushButton("Add Rack")
+            rack = QPushButton("Chain")
             menu = QMenu(rack)
-            for kind, name in RACK_NAMES.items():
-                menu.addAction(name, lambda _checked=False, kind=kind: self.add_rack(kind))
-            menu.addAction("Material Resonator", lambda: self.add_rack("material_resonator"))
-            menu.addSeparator()
             menu.addAction("Save Effect Chain…", self.save_chain)
             menu.addAction("Load Effect Chain…", self.load_chain)
             rack.setMenu(menu)
@@ -144,11 +154,33 @@ class ListEditor(QWidget):
         layout.addLayout(controls)
         self.refresh(0)
 
+    def fill_effects(self, button):
+        from gui.plugins import fill_plugin_menu
+
+        menu = QMenu(button)
+        fill_plugin_menu(menu, self.add_effect)
+        button.setMenu(menu)
+
+    def add_effect(self, kind):
+        from gui.plugins import new_effect
+
+        if len(self.items) >= self.maximum:
+            return
+        # A convolution needs an impulse response before it is valid.
+        item = Effect(kind="reverb", mix=0.3) if kind == "convolution" else new_effect(kind)
+        item = self.edit_item(item.model_copy(update={"kind": kind}), "Add", len(self.items))
+        if item is not None:
+            self.items.append(item)
+            self.refresh(len(self.items) - 1)
+        self.publish()
+
     def refresh(self, row):
+        from gui.plugins import effect_name
+
         self.listing.clear()
         for item in self.items:
             if isinstance(item, Effect):
-                label = RACK_NAMES.get(item.kind, item.kind.replace("_", " ").title())
+                label = effect_name(item)
             elif isinstance(item, Partial):
                 label = f"Harmonic {item.harmonic}  ·  {item.amplitude:.2f}"
             elif isinstance(item, CurvePoint):
@@ -181,26 +213,24 @@ class ListEditor(QWidget):
             self.publish()
 
     def edit_item(self, item, action, row):
+        from gui.plugins import effect_name
+
         def preview(candidate):
             self.preview_changed.emit([*self.items[:row], candidate, *self.items[row + 1:]])
 
         if isinstance(item, Effect):
-            if item.kind in RACK_NAMES or item.kind == "material_resonator":
-                return edit_rack(self, item, on_change=preview)
-            return edit_model(self, item, f"{action} Effect",
-                              excluded=("tone", "motion", "automation", "macro_automation", "sidechain",
-                                        "parameter_automation"), on_change=preview)
+            if item.plugin is not None:
+                QMessageBox.information(self, item.plugin.name, "Click its slot in the mixer to open this plug-in.")
+                return None
+            if item.kind == "convolution":
+                shown = "ir_sample_id", "room_part", "time", "mix", "enabled"
+                return edit_model(self, item, f"{action} Space Designer", [name for name in Effect.model_fields if name not in shown], preview)
+            return edit_effect(self, item, f"{action} {effect_name(item)}", on_change=preview)
         return edit_model(self, item, f"{action} {self.item_type.__name__}")
 
     def publish(self):
         self.changed.emit()
         self.preview_changed.emit(list(self.items))
-
-    def add_rack(self, kind):
-        if len(self.items) < self.maximum:
-            self.items.append(Effect(kind=kind, mix=0.65, frequency=220))
-            self.refresh(len(self.items) - 1)
-            self.publish()
 
     def save_chain(self):
         filename, _ = QFileDialog.getSaveFileName(self, "Save effect chain", filter="Effect Chain (*.affx)")

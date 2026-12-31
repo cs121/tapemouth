@@ -10,7 +10,7 @@ from audio.engine_plugins import PluginRack
 from audio.engine_process import PLAY, Message
 from audio.engine_session import EngineSession
 
-FIRST_BUS = 129  # native/engine.h: tracks from 0, buses from here, and the output right after the last track
+FIRST_BUS = 257  # native/engine.h: tracks from 0, buses from here, and the output right after the last track
 
 
 def track_strip(track, row):
@@ -29,6 +29,11 @@ class ProjectSound:
     @property
     def active(self):
         return self.session is not None and self.session.process.alive and self.session.mix is not None
+
+    @property
+    def ready(self):
+        """Whether live notes can start at once: the device is open and the plug-ins of the project are loaded."""
+        return self.active and self.session.process.device is not None
 
     def compile(self, model, settings, cancelled=None, drafts=None):
         """Return (session, mix) for the device's sample rate."""
@@ -59,17 +64,23 @@ class ProjectSound:
         try:
             if self.order != [track_strip(track, row) for row, track in enumerate(model.tracks)]:
                 return False
+            self.compiler.plugins.may_start = False  # that takes seconds, so the complete update does it in the background
             self.session.update(self.compiler.compile(model, self.settings, keep=True))
             return True
         except ValueError:  # such as a blocked plug-in: the complete update reports it
             return False
         finally:
+            self.compiler.plugins.may_start = True
             self.lock.release()
 
     def attach(self, model, settings):
         """Make the tracks sound while the transport stands still, for live playing and monitoring."""
         with self.lock:
-            settings = self.preview.arrangement_settings(settings)
+            self.preview.attaching = True
+            try:
+                settings = self.preview.arrangement_settings(settings)
+            finally:
+                self.preview.attaching = False
             if not self.active or self.session.rate != settings.sample_rate:
                 self.sync(model, settings)
             if not self.session.attached:
@@ -79,6 +90,12 @@ class ProjectSound:
 
     def plugin(self, spec, place):
         return self.compiler.plugins.find(spec, place, self.session.rate) if self.active else None
+
+    @property
+    def plugins_busy(self):
+        """True while a plug-in is being loaded or builds its window. No other one answers meanwhile."""
+        session = self.session
+        return session is not None and session.process.long_requests > 0
 
     def close(self):
         with self.lock:

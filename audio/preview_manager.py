@@ -71,6 +71,7 @@ class PreviewManager:
         self.feed = None
         self.playback = None
         self.underruns = 0
+        self.attaching = False  # the device opens for live notes, nothing starts to play
 
     # ------------------------------------------------------------------ device
     @property
@@ -161,6 +162,8 @@ class PreviewManager:
             self.playback = playback
 
     def stop(self):
+        if self.attaching and self.feed is None and self.playback is None:
+            return
         with self.lock:
             self.close_output()
             if self.playback is not None:

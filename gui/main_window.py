@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from app.config import APP_NAME
 from app.theme import COLORS
 from gui.chrome import Lcd, PageStack, bar_row, heading as chrome_heading, panel_bar, segmented
+from gui.help import Help
 from gui.icons import icon
 from audio.analysis import playback_spectra, spectrum
 from audio.buffer_playback import BufferPlayback
@@ -56,7 +57,7 @@ from services.credentials import save_api_key
 from models.slice_kit import SliceKit
 
 
-class MainWindow(ProjectSession, QMainWindow):
+class MainWindow(Help, ProjectSession, QMainWindow):
     def __init__(self, workstation):
         super().__init__()
         self.workstation = workstation

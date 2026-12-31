@@ -12,21 +12,19 @@ from PySide6.QtWidgets import (
 
 from app.theme import palette_color
 from audio.dynamics import eq_response
-from audio.sound_instruments import INSTRUMENTS
 from gui.arrangement_timeline import track_color
 from gui.automation_writing import automation_mode
 from gui.chrome import clear, discard
 from gui.controls import EqThumbnail, Fader, Knob, LevelMeter, Slot, db_text, level_db
 from gui.icons import pixmap
-from gui.plugins import PLUGIN_NAMES, plugin_menu
+from gui.plugins import effect_name, plugin_menu
 from gui.track_icons import track_icon
-from models.arrangement import BUSES, GroupBus
+from models.arrangement import BUSES, MAX_INSERTS, GroupBus
 from models.midi_fx import MIDI_FX_NAMES
 
 INSERT_MIME = "application/x-aetherforge-insert"
 STRIP_WIDTH = 92
 EQ_FREQUENCIES = np.geomspace(25, 18000, 40)
-MAX_EFFECTS = 8
 
 
 class InsertSlot(Slot):
@@ -136,9 +134,6 @@ class ChannelStrip(QFrame):
         self.input.clicked.connect(self.click_input)
         self.input.menu_requested.connect(self.input_menu)
         self.inserts, self.insert_rows = self.slot_area()
-        self.external = Slot()
-        self.external.clicked.connect(lambda: view.external_plugins(self.key))
-        self.external.hide()
         self.sends, self.send_rows = self.slot_area()
         self.output = Slot("Stereo Out", "output")
         self.output.clicked.connect(self.output_menu)
@@ -152,7 +147,7 @@ class ChannelStrip(QFrame):
         self.group.clicked.connect(lambda: view.group_menu(self.key, self.below(self.group)))
         self.vca = Slot("VCA")
         self.vca.clicked.connect(lambda: view.vca_menu(self.key, self.below(self.vca)))
-        for widget in (self.setting, self.eq, self.midi_fx, self.input, self.inserts, self.external, self.sends,
+        for widget in (self.setting, self.eq, self.midi_fx, self.input, self.inserts, self.sends,
                        self.output, self.group, self.vca, self.automation, self.icon):
             self.layout_.addWidget(widget)
 
@@ -269,10 +264,8 @@ class ChannelStrip(QFrame):
     def click_input(self):
         if self.view.model.tracks[self.key].kind == "instrument":
             plugin = self.view.model.tracks[self.key].plugin_instrument
-            if plugin and plugin.enabled and plugin.name in INSTRUMENTS.values():
+            if plugin and plugin.enabled:
                 self.view.edit_instrument_plugin(self.key)
-            elif plugin and plugin.enabled:
-                self.view.external_plugins(self.key)
             else:
                 self.view.open_instrument(self.key)
         else:
@@ -303,9 +296,15 @@ class ChannelStrip(QFrame):
                            remove=lambda: self.view.remove_effect(self.target, slot.index),
                            bypass=lambda: self.view.bypass_effect(self.target, slot.index),
                            open_window=lambda: self.view.open_plugin(self.target, slot.index))
-        if self.kind == "track":
+        menu.addSeparator()
+        self.view.fill_hosted_menu(menu.addMenu("VST3 / AU"), False,
+                                   lambda spec: self.view.insert_hosted(self.target, slot.index, spec))
+        if effect is not None and effect.plugin is not None:
             menu.addSeparator()
-            menu.addAction("VST3 / AU Plug-ins…", lambda: self.view.external_plugins(self.key))
+            self.view.fill_hosted_settings(menu.addMenu("Settings"), effect.plugin)
+            loaded = self.view.running_plugin(effect.plugin)
+            if effect.sidechain or loaded is not None and loaded.sidechain:
+                self.view.fill_side_chain(menu.addMenu("Side Chain"), self.target, slot.index)
         menu.exec(self.below(slot))
 
     def click_insert(self, slot):
@@ -319,6 +318,11 @@ class ChannelStrip(QFrame):
         menu = QMenu(self)
         if bus is not None:
             menu.addAction("No Send", lambda: self.view.set_send(self.key, bus, None))
+            if bus != "hall":
+                early = menu.addAction("Pre Fader", lambda: self.view.set_pre_fader(self.key, bus, bus not in track.pre_sends))
+                early.setCheckable(True)
+                early.setChecked(bus in track.pre_sends)
+                early.setToolTip("The send keeps its level when the fader moves")
             menu.addSeparator()
         if not track.reverb_send:
             menu.addAction("Shared Hall", lambda: self.view.set_send(self.key, "hall", 0.35, replaces=bus))
@@ -363,17 +367,11 @@ class ChannelStrip(QFrame):
             self.setProperty("selected", selected)
             self.style().unpolish(self)
             self.style().polish(self)
-        plugins = model.tracks[self.key].plugins if self.kind == "track" else []
         self.vca.setVisible(any(track.vca for track in model.tracks))
         self.vca.setEnabled(self.kind == "track")
         number = model.tracks[self.key].vca if self.kind == "track" else 0
         self.vca.set_role("send" if number else "empty")
         self.vca.show_text(view.vca_name(number) if number else "VCA" if self.kind == "track" else "")
-        self.external.setVisible(any(track.plugins for track in model.tracks))
-        self.external.setEnabled(self.kind == "track")
-        self.external.set_role("insert" if any(p.enabled for p in plugins) else "bypass" if plugins else "empty")
-        label = f"{plugins[0].name} +{len(plugins) - 1}" if len(plugins) > 1 else plugins[0].name if plugins else "VST3 / AU"
-        self.external.show_text(label if self.kind == "track" else "")
         self.show_inserts(insert_rows)
         self.show_sends(send_rows)
 
@@ -433,7 +431,7 @@ class ChannelStrip(QFrame):
             effect = effects[slot.index] if slot.index < len(effects) else None
             slot.set_role("empty" if effect is None else "insert" if effect.enabled else "bypass")
             if effect is not None:
-                slot.show_text(PLUGIN_NAMES[effect.kind])
+                slot.show_text(effect_name(effect))
             else:
                 slot.setText("Audio FX" if slot.index == len(effects) else "")
                 slot.setToolTip("Click to insert a plug-in" if slot.index == len(effects) else "")
@@ -476,7 +474,8 @@ class ChannelStrip(QFrame):
                 box.slot.setText("Send" if index == len(sends) else "")
                 box.slot.setToolTip("Click to add a send" if index == len(sends) else "")
             else:
-                box.slot.show_text("Hall" if box.bus == "hall" else self.view.bus_name(box.bus))
+                name = "Hall" if box.bus == "hall" else self.view.bus_name(box.bus)
+                box.slot.show_text(f"{name} · Pre" if box.bus in track.pre_sends else name)
                 with QSignalBlocker(box.knob):
                     box.knob.setValue(min(1, level))
         self.sends.setFixedHeight(max(1, rows * 19 + 2))
@@ -501,6 +500,6 @@ class ChannelStrip(QFrame):
 
 def strip_rows(model, targets_effects, tracks=None):
     """Common number of insert and send rows, so that every strip lines up."""
-    inserts = min(MAX_EFFECTS, max([2, *(len(effects) for effects in targets_effects)]) + 1)
+    inserts = min(MAX_INSERTS, max([2, *(len(effects) for effects in targets_effects)]) + 1)
     sends = max([1, *(len(track.sends) + bool(track.reverb_send) for track in (model.tracks if tracks is None else tracks))]) + 1
     return inserts, sends
