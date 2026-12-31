@@ -29,6 +29,8 @@ class BeatBender final : public Effect {
     struct Head { double at = 0, speed = 1; };
     Head head, old;
     float blend = 1, level = 1;
+    Stereo last, rest;  // what was heard last, and what a blend that was cut short leaves over
+    double piece = 6000;  // how long it stays before the next cut
     double beat = 0, span = 6000;
     int64_t step = std::numeric_limits<int64_t>::min();
     int action = play, cut = 4, segment = 0;
@@ -45,6 +47,7 @@ class BeatBender final : public Effect {
         now = start = 0;
         head = old = {};
         blend = level = 1;
+        last = rest = {};
         beat = 0;
         step = std::numeric_limits<int64_t>::min();
         action = play, segment = 0, forced = -1;
@@ -69,7 +72,10 @@ class BeatBender final : public Effect {
         h = (h ^ (h >> 12)) * 0x297a2d39u;
         return float((h ^ (h >> 15)) >> 8) / 16777216.f;
     }
-    void jump(double at, double speed) {
+    void jump(double at, double speed, double length) {
+        const auto x = read(head.at);
+        rest = blend < 1 ? Stereo{last.left - x.left, last.right - x.right} : Stereo{};
+        piece = length;
         old = head;
         blend = 0;
         head = {at, speed};
@@ -79,10 +85,10 @@ class BeatBender final : public Effect {
         shownAction.store(what, std::memory_order_relaxed);
         const double from = double(start), here = double(now);
         switch (what) {
-            case reverse: jump(from - 1 - (here - from), -1); break;
-            case back: jump(here - std::min(double(mask) * 0.45, beats()), 1); break;
-            case slow: jump(from + 0.5 * (here - from), 0.5); break;
-            default: if (head.at != here || head.speed != 1) jump(here, 1);
+            case reverse: jump(from - 1 - (here - from), -1, span); break;
+            case back: jump(here - std::min(double(mask) * 0.45, beats()), 1, span); break;
+            case slow: jump(from + 0.5 * (here - from), 0.5, span); break;
+            default: if (head.at != here || head.speed != 1) jump(here, 1, what == repeat || what == roll ? span / pieces : span);
         }
     }
     double beats() const { return 60 * double(rate) / (transport.bpm > 0 ? transport.bpm : 120.); }
@@ -150,7 +156,7 @@ class BeatBender final : public Effect {
                         segment = number;
                         const int turn = forced >= 0 ? number % cut : number;
                         const double speed = std::min(double(ratio(bendBy * float(turn))), 1. + number);
-                        jump(double(start) + in * speed, speed);
+                        jump(double(start) + in * speed, speed, piece);
                     }
                     wanted = std::pow(1 - 0.7f * fade, float(forced >= 0 ? number % cut : number));
                     break;
@@ -174,10 +180,11 @@ class BeatBender final : public Effect {
             if (blend < 1) {
                 const auto before = read(old.at);
                 const float a = 0.5f - 0.5f * std::cos(0.5f * tau * blend);
-                out = {before.left + a * (out.left - before.left), before.right + a * (out.right - before.right)};
-                blend = std::min(1.f, blend + smooth);
+                out = {before.left + rest.left + a * (out.left - before.left - rest.left), before.right + rest.right + a * (out.right - before.right - rest.right)};
+                blend = std::min(1.f, blend + std::max(smooth, 2 / float(std::max(8., this->piece))));
                 old.at += old.speed;
             }
+            last = out;
             head.at += head.speed;
             l[i] = out.left * level, r[i] = out.right * level;
             ++now;

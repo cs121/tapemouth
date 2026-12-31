@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.1 (unveröffentlicht)
+
+- Beat Bender knackst nicht mehr, wenn **Soft** hoch eingestellt ist und viele Schnitte dicht aufeinander folgen.
+
 ## 2.1.0 (2026-12-31)
 
 - Neuer Sampler: beliebig viele Aufnahmen je Tonhöhe und Anschlagstärke, Wechselsamples, Halteschleifen, Loslassgeräusche und umschaltbare Spielweisen. Tonhöhen und Schleifen findet er auf Wunsch selbst.

@@ -313,6 +313,24 @@ int main(int argc, char** argv) {
         check(apart(pattern(3, 1), 18000, 17999, 6000, -1) < 1.e-3f, "reverse plays the step before backwards");
         check(apart(pattern(6, 1), 42000, 42000 - 24000, 6000) < 1.e-3f, "one beat back");
         check(pattern(8, 1).getMagnitude(0, 18200, 5600) < 1.e-5f, "mute");
+        {   // A pure tone shows every click: nowhere may it move much faster than the tone itself does.
+            Audio hum(4, 192000);
+            hum.clear();
+            addTone(hum, 110, 0.5f);
+            const auto fastest = [](const Audio& b) { float most = 0; for (int i = 1; i < b.getNumSamples(); ++i) most = std::max(most, std::abs(b.getSample(0, i) - b.getSample(0, i - 1))); return most; };
+            const auto rough = [&] { Host host; return fastest(run(*synth, hum, 128, &host)) / fastest(hum); };
+            for (const float soft : {0.2f, 0.5f, 1.f}) {
+                float worst = 0;
+                for (int action : {1, 2, 3, 6, 7}) for (int cut : {1, 3, 6}) {
+                    Values v{{"soft", soft}, {"fade", 0}, {"wild", 0.3f}};
+                    for (int i = 1; i <= 16; ++i) v.emplace_back("step" + juce::String(i), i % 3 ? action : 0), v.emplace_back("cuts" + juce::String(i), cut);
+                    synth->apply({"Check/Clicks", v});
+                    worst = std::max(worst, rough());
+                }
+                std::printf("  soft %.1f: steepest place %.1f times the tone\n", soft, worst);
+                check(worst < 3, "no clicks");
+            }
+        }
         const auto wild = pattern(0, 1, {{"wild", 1}}), again = pattern(0, 1, {{"wild", 1}}), other = pattern(0, 1, {{"wild", 1}, {"seed", 2}});
         check(difference(wild, again) == 0 && difference(wild, other) > 0.01f && difference(wild, stereo(song)) > 0.01f, "surprises repeat with the same number");
         synth->apply(synth->presets().back());
