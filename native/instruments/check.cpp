@@ -184,6 +184,27 @@ int main(int argc, char** argv) {
         synth->replace(0, {folder.getChildFile("silence.wav")});
         check(sane(render(*synth, chord({60}, 0.5), 0.5)), "a silent recording");
         synth->replace(0, {});
+
+        // The built-in bodies are in tune, a pickup growls when it is played hard, the tremolo moves between the sides.
+        const auto struck = [&](float velocity, int key) { return render(*synth, {{0, juce::MidiMessage::noteOn(1, key, velocity)}}, 1.5); };
+        for (int kind = 1; kind <= 6; ++kind) for (int key : {48, 60, 79}) {
+            synth->apply({"Check/Built-in", {{"body", kind}, {"excitation", 0}, {"beating", 0}, {"space", 0}, {"width", 0}, {"damping", 0.1}}});
+            const auto sound = struck(0.8f, key);
+            const double hz = 440 * std::exp2((key - 69) / 12.);
+            const float hit = tone(sound, 2400, 48000, hz), beside = tone(sound, 2400, 48000, hz * 1.03);
+            check(hit > 0.01f && hit > 12 * beside, "body " + juce::String(kind) + " in tune at " + juce::String(key) + ": " + juce::String(hit) + " beside " + juce::String(beside));
+        }
+        const auto bite = [&](float velocity) {
+            synth->apply({"Check/Pickup", {{"body", 1}, {"excitation", 0}, {"beating", 0}, {"space", 0}, {"width", 0}, {"pickup", 0.6}, {"strike", 0}}});
+            const auto sound = struck(velocity, 60);
+            return tone(sound, 12000, 48000, 3 * 261.6) / tone(sound, 12000, 48000, 261.6);
+        };
+        check(bite(1) > 3 * bite(0.2f), "the pickup growls: " + juce::String(bite(0.2f)) + " " + juce::String(bite(1)));
+        synth->apply({"Check/Tremolo", {{"body", 1}, {"damping", 0}, {"beating", 0}, {"space", 0}, {"width", 1}, {"tremolo", 1}, {"speed", 2}}});
+        const auto moving = struck(0.8f, 60);
+        float most = 0;
+        for (int i = 4800; i + 4800 < moving.getNumSamples(); i += 2400) most = std::max(most, std::abs(db(moving.getRMSLevel(0, i, 2400)) - db(moving.getRMSLevel(1, i, 2400))));
+        check(most > 6, "the tremolo wanders: " + juce::String(most) + " dB");
     }
     if (drums) {
         const auto count = [&](double chance, int repeat) {

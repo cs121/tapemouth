@@ -57,12 +57,12 @@ int save(const juce::AudioBuffer<float>& sound, const char* name) {  // the exit
     auto writer = juce::WavAudioFormat().createWriterFor(stream, juce::AudioFormatWriterOptions{}.withSampleRate(rate).withNumChannels(2).withBitsPerSample(24));
     return writer && writer->writeFromAudioSampleBuffer(sound, 0, sound.getNumSamples()) ? 0 : 1;
 }
-std::vector<Event> played(int count, char** texts) {  // <key:start:length>...
+std::vector<Event> played(int count, char** texts) {  // <key:start:length[:velocity]>...
     std::vector<Event> events;
     for (int i = 0; i < count; ++i) {
         const auto part = juce::StringArray::fromTokens(texts[i], ":", "");
         const double at = part[1].getDoubleValue();
-        events.push_back({int(at * rate), juce::MidiMessage::noteOn(1, part[0].getIntValue(), 0.8f)});
+        events.push_back({int(at * rate), juce::MidiMessage::noteOn(1, part[0].getIntValue(), part.size() > 3 ? part[3].getFloatValue() : 0.8f)});
         events.push_back({int((at + part[2].getDoubleValue()) * rate), juce::MidiMessage::noteOff(1, part[0].getIntValue())});
     }
     return events;

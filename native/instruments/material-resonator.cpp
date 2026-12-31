@@ -21,6 +21,35 @@ struct Body final : Bank::Prepared {
     std::array<float, kModes> ratio{}, level{}, fall{};
 };
 
+// Bodies that are built in. Written for key C4: ratio to the played pitch, level, decay per second.
+const juce::StringArray kBodies{"Material", "Tine", "Reed", "Celesta", "Kalimba", "Handpan", "Bar"};
+const Body& builtIn(int kind) {
+    struct Partial { float ratio, level, fall; };
+    static const auto all = [] {
+        const std::vector<Partial> lists[] = {
+            {{1, 1, 0.75f}, {2, 0.05f, 1.6f}, {3, 0.02f, 2.6f}, {6.27f, 0.3f, 6}, {11.3f, 0.06f, 15}, {17.55f, 0.16f, 13}},                 // a struck rod with a tuned bar beside it
+            {{1, 1, 1.5f}, {2, 0.34f, 2.1f}, {3, 0.2f, 2.8f}, {4, 0.1f, 3.8f}, {5, 0.06f, 5}, {6.3f, 0.14f, 14}, {17.6f, 0.06f, 30}},      // a steel reed
+            {{1, 1, 2.1f}, {2, 0.05f, 4}, {2.76f, 0.1f, 9}, {4, 0.24f, 5}, {5.41f, 0.12f, 12}, {8.94f, 0.08f, 22}, {13.3f, 0.04f, 40}},     // plates over wooden boxes
+            {{1, 1, 3.6f}, {2.01f, 0.05f, 6}, {5.42f, 0.24f, 15}, {6.2f, 0.12f, 19}, {14.7f, 0.12f, 38}, {17.1f, 0.05f, 50}},               // a plucked tongue
+            {{1, 1, 1.9f}, {2.003f, 0.62f, 2.5f}, {2.995f, 0.36f, 3.3f}, {4.02f, 0.12f, 6}, {5.13f, 0.09f, 8}, {6.71f, 0.07f, 12}, {9.2f, 0.04f, 20}},  // octave and twelfth are tuned
+            {{1, 1, 2.4f}, {3.98f, 0.3f, 7}, {9.9f, 0.12f, 18}, {16.8f, 0.04f, 36}},                                                          // a bar with a tuned second partial
+        };
+        std::array<Body, std::size(lists)> made;
+        for (size_t k = 0; k < made.size(); ++k) {
+            float energy = 0;
+            made[k].hz = 261.6f;
+            for (const auto& p : lists[k]) {
+                const auto m = size_t(made[k].count++);
+                made[k].ratio[m] = p.ratio, made[k].level[m] = p.level, made[k].fall[m] = p.fall;
+                energy += p.level * p.level;
+            }
+            for (auto& level : made[k].level) level *= 1 / std::sqrt(energy);
+        }
+        return made;
+    }();
+    return all[size_t(kind - 1)];
+}
+
 void fourier(std::vector<std::complex<float>>& x) {
     const size_t n = x.size();
     for (size_t i = 1, j = 0; i < n; ++i) {
@@ -141,6 +170,10 @@ class MaterialResonator final : public Instrument {
     const float& ring = knob("ring", "Ring", 0, 1, 1, {.help = "100 % rings on after the key is released, less mutes it.", .legacy = 1});
     const float& duration = knob("duration", "Duration", 0.1f, 5, 2.5f, {.skew = 0.6f, .label = "Limit", .unit = "s", .help = "Longest time a strike may ring.", .smooth = false});
     const float& width = knob("width", "Width", 0, 1, 0.45f, {.help = "Spreads the partials between left and right.", .legacy = 0});
+    const float& kind = knob("body", "Body", 0, 6, 0, {.help = "Material is the body that the dial Material shapes. The others are tuned bodies with a felt hammer. A recording replaces them.", .choices = kBodies});
+    const float& pickup = knob("pickup", "Pickup", 0, 1, 0, {.help = "An electric pickup close to the body. Loud notes growl, soft ones stay round."});
+    const float& tremolo = knob("tremolo", "Tremolo", 0, 1, 0, {.help = "Loudness swings up and down. With Width it wanders between left and right."});
+    const float& speed = knob("speed", "Tremolo speed", 0.5f, 12, 5, {.step = 0.1f, .skew = 0.6f, .label = "Speed", .unit = "Hz", .help = "Speed of the tremolo."});
     const float& space = knob("space", "Space", 0, 1, 0.18f, {.label = "Reverb", .help = "Room around the body.", .legacy = 0});
 
     // Four resonators at a time. The detuned twins follow the partials, both parts are padded to whole groups of four.
@@ -149,12 +182,15 @@ class MaterialResonator final : public Instrument {
         alignas(16) std::array<float, kLanes> x{}, y{}, cosine{}, sine{}, decay{}, rub{};
         float pitch = 0, velocity = 0, soft = 1, smooth = 0, rubbing = 0;
         int age = 0, left = 0;
+        float hammer = 0;  // length of its touch in samples
+        Stereo offset;
         Random random;
     };
     std::array<Voice, 24> voices{};
     alignas(16) std::array<float, kLanes> toLeft{}, toRight{};
     std::array<float, 10> known{};
     const Body* body = nullptr;
+    float swing = 0;
     int count = 6, stride = 8;
     juce::Reverb room;
 
@@ -182,11 +218,12 @@ class MaterialResonator final : public Instrument {
     static float comb(float strike, float partial) {
         return 1 - strike + strike * 1.4f * std::abs(std::sin(0.5f * tau * partial * (0.08f + 0.42f * strike)));
     }
+    bool tuned() const { return body && kind > 0 && !preparedBank(); }
     void tune(Voice& voice) const {
         const float mute = voice.off ? 60 * (1 - ring) * (1 - ring) : 0;
         const float base = frequency * (lock ? 1 : 1.5f - size) * voice.pitch * bend;
         for (int i = 0; i < count; ++i) {
-            const float fell = body ? fall(*body, material, damping, size, lock > 0, i) : fall(material, damping, size, lock > 0, i);
+            const float fell = body ? fall(*body, material, damping, size, lock > 0, i) * (tuned() ? std::sqrt(voice.pitch) : 1) : fall(material, damping, size, lock > 0, i);
             const auto set = [&](int lane, float hz) {
                 const auto m = size_t(lane);
                 const float decay = hz < 0.48f * rate ? std::exp(-(fell + mute) / rate) : 0;
@@ -201,8 +238,8 @@ class MaterialResonator final : public Instrument {
         }
         voice.soft = hardness > 0.995f ? 1 : 1 - std::exp(-tau * std::min(0.45f, 350 * std::exp2(5.6f * hardness + 1.6f * voice.velocity) / rate));
     }
-    void prepare() override { room.setSampleRate(rate); }
-    void silence() override { voices = {}; room.reset(); }
+    void prepare() override { builtIn(1); room.setSampleRate(rate); }
+    void silence() override { voices = {}; room.reset(); swing = 0; }
     int active() const override { int n = 0; for (auto& v : voices) n += v.key >= 0; return n; }
     void note(int key, float velocity) override {
         if (velocity == 0) {
@@ -215,11 +252,15 @@ class MaterialResonator final : public Instrument {
         v.pitch = ratio(float(key - 60));
         v.left = int(duration * rate);
         v.random.seed = 19871u + 7919u * v.order;
+        v.hammer = std::max(8.f, 0.009f * rate * std::exp2(-3.4f * hardness - 1.3f * velocity) / std::pow(std::max(0.5f, v.pitch), 0.8f));
         tune(v);
         hits[0].fetch_add(1, std::memory_order_relaxed);
     }
     void control() override {
-        if (const auto* now = static_cast<const Body*>(preparedBank()); now != body) {  // no voice sounds when recordings change
+        const auto* now = static_cast<const Body*>(preparedBank());
+        if (!now && kind > 0) now = &builtIn(int(kind));
+        if (now != body) {
+            for (auto& v : voices) if (v.key >= 0) stolen.add(v.last), v.key = -1;
             body = now;
             known[0] = -1;
         }
@@ -236,9 +277,9 @@ class MaterialResonator final : public Instrument {
             }
         }
         room.setParameters({0.35f + 0.5f * space, 0.5f, 0.45f * space, 0.5f - 0.15f * space, 1, 0});
-        const std::array<float, 10> now{material, frequency, size, lock, beating, damping, ring, hardness, bend, 0};
-        if (now == known) return;
-        known = now;
+        const std::array<float, 10> dials{material, frequency, size, lock, beating, damping, ring, hardness, bend, 0};
+        if (dials == known) return;
+        known = dials;
         for (auto& v : voices) if (v.key >= 0) tune(v);
     }
     void render(float* l, float* r, int frames) override {
@@ -249,6 +290,8 @@ class MaterialResonator final : public Instrument {
         }
         const float burst = (0.002f + 0.09f * excitation) * rate;
         const float gain = 0.42f / std::sqrt(burst) * (1 + 0.5f * (1 - hardness));
+        const bool felt = tuned();
+        const float reach = 1.7f + 13 * pickup, place = 0.55f, rest = std::tanh(place), even = 1 / (reach * (1 - rest * rest)), settle = 1 - std::exp(-tau * 18 / rate);
         const int lanes = beating > 0.001f ? 2 * stride : stride;
         for (auto& v : voices) {
             if (v.key < 0) continue;
@@ -259,7 +302,11 @@ class MaterialResonator final : public Instrument {
                 if (--v.left <= 0) { v.key = -1; break; }
                 const float noise = v.random.bipolar();
                 v.smooth += v.soft * (noise - v.smooth);
-                const float hit = float(v.age) < burst ? v.smooth * (1 - float(v.age) / burst) * gain * (1 - 0.8f * bow) : 0;
+                float hit = float(v.age) < burst ? v.smooth * (1 - float(v.age) / burst) * gain * (1 - 0.8f * bow) : 0;
+                if (felt) {
+                    hit *= excitation;
+                    if (float(v.age) < v.hammer) hit += (1 - std::cos(tau * float(v.age) / v.hammer)) / v.hammer * 0.34f * (1 - 0.9f * bow);
+                }
                 const __m128 push = _mm_set1_ps(hit), stroke = _mm_set1_ps(v.smooth * v.rubbing * bow);
                 __m128 sumLeft = _mm_setzero_ps(), sumRight = sumLeft;
                 for (int m = 0; m < lanes; m += 4) {
@@ -277,9 +324,23 @@ class MaterialResonator final : public Instrument {
                 _mm_store_ps(sum, _mm_add_ps(pairs, _mm_movehl_ps(pairs, pairs)));
                 const float level = v.velocity * std::min(1.f, float(v.left) / (rate * 0.01f));
                 v.last = {sum[0] * level, sum[1] * level};
+                if (pickup > 0) {
+                    const auto bark = [&](float x, float& mean) {
+                        const float y = (std::tanh(place + reach * x) - rest) * even;
+                        mean += settle * (y - mean);
+                        return x + std::min(1.f, 10 * pickup) * ((y - mean) * (1 + 1.4f * pickup) - x);
+                    };
+                    v.last = {bark(v.last.left, v.offset.left), bark(v.last.right, v.offset.right)};
+                }
                 l[f] += v.last.left;
                 r[f] += v.last.right;
             }
+        }
+        if (tremolo > 0) for (int i = 0; i < frames; ++i) {
+            l[i] *= 1 - 0.85f * tremolo * (0.5f + 0.5f * std::sin(tau * swing));
+            r[i] *= 1 - 0.85f * tremolo * (0.5f + 0.5f * std::sin(tau * (swing + 0.5f * width)));
+            swing += speed / rate;
+            if (swing >= 1) swing -= 1;
         }
         if (space > 0) room.processStereo(l, r, frames);
     }
@@ -318,6 +379,8 @@ class MaterialResonator final : public Instrument {
             const float floor = area.getBottom() - 18, high = floor - area.getY() - 20;
             const auto prepared = synth.shownPrepared();
             const auto* recorded = static_cast<const Body*>(prepared.get());
+            const int kind = int(value("body"));
+            if (!recorded && kind > 0) recorded = &builtIn(kind);
             const int many = recorded ? recorded->count : 6;
             for (int i = many - 1; i >= 0; --i) {
                 const float partial = recorded ? recorded->ratio[size_t(i)] : multiple(body, i), hz = partial * base;
@@ -340,7 +403,7 @@ class MaterialResonator final : public Instrument {
             }
             g.setColour(juce::Colour(kText));
             g.setFont(juce::FontOptions(14.f, juce::Font::bold));
-            g.drawText((recorded ? "Recorded body" : materialName(body)) + "   /   C4 sounds as " + noteName(69 + 12 * std::log2(base / 440)), getLocalBounds().reduced(16, 9),
+            g.drawText((prepared ? "Recorded body" : kind > 0 ? kBodies[kind] : materialName(body)) + "   /   C4 sounds as " + noteName(69 + 12 * std::log2(base / 440)), getLocalBounds().reduced(16, 9),
                        juce::Justification::topRight);
         }
     };
@@ -349,9 +412,9 @@ class MaterialResonator final : public Instrument {
         return {900, 560, {
             {"Recording", {652, 64, 232, 150}, kViolet, {}},
             {"Strike", {16, 226, 428, 124}, kAmber, {"excitation", "hardness", "strike", "bow"}, 4},
-            {"Body", {456, 226, 428, 124}, kCyan, {"material", "frequency", "size", "lock", "beating"}, 5},
+            {"Body", {456, 226, 428, 124}, kCyan, {"body", "material", "frequency", "size", "lock", "beating"}, 6},
             {"Decay", {16, 362, 428, 124}, kMint, {"damping", "ring", "duration"}, 3},
-            {"Output", {456, 362, 428, 124}, kBlue, {"width", "space", "level"}, 3},
+            {"Output", {456, 362, 428, 124}, kBlue, {"pickup", "tremolo", "speed", "width", "space", "level"}, 6},
         }, {16, 496, 868, 34}};
     }
     void displays(Editor& e) override {
@@ -387,6 +450,30 @@ class MaterialResonator final : public Instrument {
             {"Percussion/Stone Clicks", {{"level", 1}, {"material", 0.33f}, {"frequency", 523.3f}, {"damping", 0.72f}, {"excitation", 0.04f}, {"hardness", 1}, {"duration", 0.6f}, {"beating", 0}, {"space", 0.1f}}},
             {"Percussion/Pipe Hits", {{"material", 0.85f}, {"frequency", 98}, {"damping", 0.45f}, {"excitation", 0.35f}, {"hardness", 0.8f}, {"strike", 0.7f}, {"space", 0.3f}}},
             {"Percussion/Brushed Sheet", {{"material", 1}, {"excitation", 1}, {"hardness", 1}, {"damping", 0.4f}, {"strike", 0.9f}, {"width", 1}, {"beating", 1}, {"space", 0.25f}}},
+            {"Vintage/Suitcase Tines", routed({{"level", 0.62f}, {"body", 1}, {"excitation", 0}, {"strike", 0.1f}, {"hardness", 0.35f}, {"damping", 0.3f}, {"ring", 0.35f}, {"duration", 5}, {"beating", 0.04f}, {"pickup", 0.3f}, {"tremolo", 0.5f}, {"speed", 4.6f}, {"width", 1}, {"space", 0.12f}},
+                {{Motion::velocity, "hardness", 0.3}, {Motion::velocity, "pickup", 0.2}, {Motion::wheel, "tremolo", 0.5}})},
+            {"Vintage/Barking Stage", routed({{"level", 0.58f}, {"body", 1}, {"excitation", 0}, {"strike", 0.25f}, {"hardness", 0.55f}, {"damping", 0.4f}, {"ring", 0.3f}, {"duration", 5}, {"beating", 0}, {"pickup", 0.65f}, {"width", 0.2f}, {"space", 0.06f}},
+                {{Motion::velocity, "hardness", 0.35}, {Motion::velocity, "pickup", 0.35}, {Motion::wheel, "tremolo", 0.8}})},
+            {"Vintage/Reed Combo", routed({{"level", 0.66f}, {"body", 2}, {"excitation", 0}, {"strike", 0.1f}, {"hardness", 0.5f}, {"damping", 0.35f}, {"ring", 0.28f}, {"duration", 5}, {"beating", 0}, {"pickup", 0.5f}, {"tremolo", 0.45f}, {"speed", 5.6f}, {"width", 0}, {"space", 0.08f}},
+                {{Motion::velocity, "hardness", 0.3}, {Motion::velocity, "pickup", 0.4}, {Motion::wheel, "tremolo", 0.5}})},
+            {"Vintage/Worn Tape Piano", routed({{"level", 0.56f}, {"body", 1}, {"excitation", 0.02f}, {"strike", 0.05f}, {"hardness", 0.12f}, {"damping", 0.42f}, {"ring", 0.45f}, {"duration", 5}, {"beating", 0.3f}, {"pickup", 0.45f}, {"width", 0.3f}, {"space", 0.2f}, {"curve1Length", 5}, {"curve2Length", 7}},
+                {{Motion::curve1, "frequency", 0.0012}, {Motion::curve2, "frequency", 0.0015}, {Motion::velocity, "hardness", 0.2}})},
+            {"Vintage/Celesta Cabinet", routed({{"level", 0.7f}, {"body", 3}, {"frequency", 523.3f}, {"excitation", 0}, {"strike", 0.15f}, {"hardness", 0.55f}, {"damping", 0.3f}, {"ring", 0.6f}, {"duration", 4}, {"beating", 0.06f}, {"width", 0.5f}, {"space", 0.3f}},
+                {{Motion::velocity, "hardness", 0.3}})},
+            {"Vintage/Motor Vibes", routed({{"level", 0.7f}, {"body", 6}, {"excitation", 0}, {"strike", 0.1f}, {"hardness", 0.35f}, {"damping", 0}, {"ring", 0.7f}, {"duration", 5}, {"beating", 0.05f}, {"tremolo", 0.45f}, {"speed", 5.8f}, {"width", 0.2f}, {"space", 0.3f}},
+                {{Motion::velocity, "hardness", 0.35}, {Motion::wheel, "tremolo", 0.5}})},
+            {"Modern/Thumb Piano", routed({{"level", 0.72f}, {"body", 4}, {"excitation", 0.02f}, {"strike", 0.3f}, {"hardness", 0.55f}, {"damping", 0.3f}, {"beating", 0.03f}, {"width", 0.5f}, {"space", 0.2f}},
+                {{Motion::velocity, "hardness", 0.3}, {Motion::chance, "strike", 0.15}})},
+            {"Modern/Handpan Sunrise", routed({{"level", 0.62f}, {"body", 5}, {"excitation", 0.01f}, {"strike", 0.2f}, {"hardness", 0.35f}, {"damping", 0.22f}, {"duration", 5}, {"beating", 0.12f}, {"width", 0.7f}, {"space", 0.42f}},
+                {{Motion::velocity, "hardness", 0.35}, {Motion::chance, "strike", 0.25}})},
+            {"Modern/Muted Lo-Fi Mallets", routed({{"level", 0.72f}, {"body", 6}, {"excitation", 0.03f}, {"strike", 0.05f}, {"hardness", 0.12f}, {"damping", 0.68f}, {"ring", 0.6f}, {"beating", 0.2f}, {"pickup", 0.5f}, {"width", 0.3f}, {"space", 0.16f}, {"curve1Length", 6}},
+                {{Motion::curve1, "frequency", 0.0015}, {Motion::velocity, "hardness", 0.25}})},
+            {"Modern/Sunset Pluck", routed({{"level", 0.68f}, {"body", 4}, {"excitation", 0}, {"strike", 0.5f}, {"hardness", 0.75f}, {"damping", 0.55f}, {"ring", 0.7f}, {"beating", 0.15f}, {"pickup", 0.4f}, {"width", 0.8f}, {"space", 0.3f}},
+                {{Motion::velocity, "hardness", 0.25}, {Motion::key, "damping", 0.1}})},
+            {"Modern/Deep Pan Night", {{"level", 0.5f}, {"body", 5}, {"frequency", 130.8f}, {"excitation", 0.02f}, {"strike", 0.4f}, {"hardness", 0.25f}, {"damping", 0.1f}, {"duration", 5}, {"beating", 0.35f}, {"width", 0.9f}, {"space", 0.6f}}},
+            {"Modern/Glass Tines", routed({{"level", 0.68f}, {"body", 1}, {"frequency", 523.3f}, {"excitation", 0}, {"strike", 0.45f}, {"hardness", 0.8f}, {"damping", 0.2f}, {"ring", 0.7f}, {"duration", 5}, {"beating", 0.5f}, {"pickup", 0.2f}, {"tremolo", 0.3f}, {"speed", 3}, {"width", 1}, {"space", 0.45f}},
+                {{Motion::velocity, "hardness", 0.2}})},
+            {"Modern/Bowed Handpan", {{"level", 1}, {"body", 5}, {"bow", 0.85f}, {"excitation", 0.05f}, {"strike", 0.2f}, {"hardness", 0.35f}, {"damping", 0.1f}, {"ring", 0.8f}, {"beating", 0.4f}, {"width", 0.9f}, {"space", 0.6f}}},
         };
     }
 public:
