@@ -248,6 +248,22 @@ int main(int argc, char** argv) {
     }
     folder.deleteRecursively();
 
+    if (synth->find("age")) {  // the reels are in tune over the whole keyboard, the tape wavers
+        const auto held = [&](int kind, float age, int key) {
+            synth->apply({"Check/Reel", {{"source", kind}, {"age", age}, {"overtone", 0}, {"texture", 0}, {"movement", 0}, {"harmonics", 0.6}, {"attack", 0.005f}, {"sustain", 1}, {"space", 0}, {"hall", 0}, {"activity", 0}}});
+            return render(*synth, {{0, juce::MidiMessage::noteOn(1, key, 0.8f)}}, 2.2);
+        };
+        for (int kind = 1; kind <= 5; ++kind) for (int key : {36, 57, 69, 84}) {
+            const auto sound = held(kind, 0, key);
+            const double hz = 440 * std::exp2((key - 69) / 12.);
+            float hit = 0, beside = 0;  // a chorus is a band: look around the note and between two notes
+            for (double c = -30; c <= 30; c += 5) hit += tone(sound, 4800, 96000, hz * std::exp2(c / 1200)), beside += tone(sound, 4800, 96000, hz * std::exp2((c + 150) / 1200));
+            check(hit > 6 * beside, "reel " + juce::String(kind) + " at " + juce::String(key) + ": " + juce::String(hit) + " beside " + juce::String(beside));
+        }
+        const auto fresh = held(3, 0, 69), worn = held(3, 1, 69);
+        const float bright = tone(fresh, 4800, 96000, 440), dim = tone(worn, 4800, 96000, 440);
+        check(dim < 0.8f * bright, "an old tape wavers: " + juce::String(dim) + " of " + juce::String(bright));
+    }
     if (synth->find("textureMode")) {
         const auto play = [&](const Preset& patch) {
             synth->apply(patch);

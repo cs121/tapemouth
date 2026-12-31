@@ -1,5 +1,6 @@
 #include "editor.h"
-#include "../dsp.h"
+#include "ensemble.h"
+#include <future>
 
 using namespace tapemouth;
 
@@ -18,6 +19,50 @@ const SamplePtr& whale() {  // the call that sounds without recordings
         return s;
     }();
     return call;
+}
+// Five bodies that sound instead of the plain pad, each one in eight pitches so that vowels and wood keep their place.
+constexpr int kZones = 8;
+float zoneHertz(int zone) { return 46.25f * std::exp2(float(zone) * 8 / 12); }
+using Reels = std::array<std::array<SamplePtr, kZones>, 5>;
+const Reels& reels() {
+    static const auto all = [] {
+        const auto partials = [](int kind, float hz) {
+            std::vector<Band> b;
+            const auto series = [&](float top, const auto& level, float cents) {
+                for (int h = 1; float(h) * hz < top; ++h) if (const float x = level(float(h), float(h) * hz); x > 1.e-4f) b.push_back({float(h) * hz, x, cents});
+            };
+            switch (kind) {
+            case 0:  // a small string section
+                series(11000, [](float h, float f) { return std::pow(h, -0.9f) * (0.5f + 1.1f * peakAt(f, 290, 90) + 0.8f * peakAt(f, 520, 130) + 0.9f * peakAt(f, 2500, 900)); }, 13);
+                b.push_back({3200, 0.02f, 900});
+                break;
+            case 1:  // singers on an open vowel
+                series(9000, [](float h, float f) { return 0.22f / h + std::pow(h, -0.3f) * (peakAt(f, 620, 150) + 0.55f * peakAt(f, 1040, 170) + 0.2f * peakAt(f, 2700, 380) + 0.1f * peakAt(f, 3500, 450)); }, 19);
+                b.push_back({3000, 0.02f, 700});
+                break;
+            case 2:  // wood wind with a lot of breath
+                series(9000, [](float h, float) { constexpr float levels[] = {1, 0.34f, 0.17f, 0.05f, 0.03f, 0.012f}; return h < 7 ? levels[int(h) - 1] : 0.f; }, 5);
+                b.push_back({hz, 0.07f, 170}), b.push_back({2 * hz, 0.04f, 170}), b.push_back({2400, 0.02f, 800});
+                break;
+            case 3:  // a large orchestra, an octave below it the basses
+                series(12000, [](float h, float f) { return std::pow(h, -1.05f) * (0.7f + 0.6f * peakAt(f, 420, 200) + 0.5f * peakAt(f, 1500, 700)); }, 23);
+                for (int h = 1; h < 24; h += 2) b.push_back({0.5f * float(h) * hz, 0.34f * std::pow(float(h), -1.2f), 15});
+                break;
+            default:  // wires and plates, no harmonic series
+                for (const auto& p : {Band{1, 1, 3.5f}, {1.414f, 0.42f, 3.5f}, {2.76f, 0.5f, 3.5f}, {3.53f, 0.24f, 3.5f}, {5.4f, 0.28f, 3.5f}, {6.93f, 0.15f, 3.5f}, {8.93f, 0.12f, 3.5f}, {12.4f, 0.06f, 3.5f}})
+                    if (p.hz * hz < 13000) b.push_back({p.hz * hz, p.level, p.cents});
+            }
+            return b;
+        };
+        Reels made;
+        std::array<std::future<void>, 5> work;
+        for (int k = 0; k < 5; ++k) work[size_t(k)] = std::async(std::launch::async, [&made, &partials, k] {
+            for (int z = 0; z < kZones; ++z) made[size_t(k)][size_t(z)] = ensemble("Reel", partials(k, zoneHertz(z)), uint32_t(1000 * k + z + 1));
+        });
+        for (auto& w : work) w.get();
+        return made;
+    }();
+    return all;
 }
 constexpr float kBeats[] = {0.25f, 0.5f, 0.75f, 1, 1.5f};
 }
@@ -66,6 +111,8 @@ class VaultResonance final : public Instrument {
     const float& width = knob("width", "Call spread", 0, 1, 0.4f, {.label = "Spread", .help = "Spreads individual events across the stereo field and in depth.", .legacy = 0});
     const float& irMix = knob("irMix", "Room response", 0, 1, 0.28f, {.label = "IR mix", .help = "Mix of the imported impulse response, up to 8 seconds."});
     const float& freeze = knob("freeze", "Freeze hall", 0, 1, 0, {.label = "Freeze", .help = "Holds what is in the hall for as long as it is on. New notes play over it.", .choices = kOffOn});
+    const float& reel = knob("source", "Source", 0, 5, 0, {.help = "What the pad is made of. Vault is the plain tone, the others are whole groups of players.", .choices = {"Vault", "Strings", "Choir", "Flute", "Cinema", "Wire"}});
+    const float& age = knob("age", "Tape age", 0, 1, 0, {.label = "Tape", .help = "Plays the pad from an old tape: it wavers, gets dull and hisses."});
     struct EventSettings { const float &weight, &depth, &azimuth; };
     std::deque<EventSettings> events;
 
@@ -100,6 +147,10 @@ class VaultResonance final : public Instrument {
         float until = 0;
         float gain = 0, pitch = 0, envelope = 0, fall = 0, bright = 0, high = 0, drift = 0, balance = 0;
         double age = 0, bass = 0, upper = 0, delta = 0;
+        double read = 0, turn = 0;
+        int zone = 0;
+        float astray = 0;  // of this key on the old tape
+        Stereo low;
     };
     struct Grain {
         double read = 0;
@@ -123,9 +174,13 @@ class VaultResonance final : public Instrument {
     int head = 0, window = 0, positionInWindow = 0, lowest = 128;
     std::vector<Stereo> room;
     juce::Reverb vault;
+    Random crackle;
+    float wow = 0, flutter = 0, stray = 0, warp = 1;
+    Stereo dull, duller;
 
     void prepare() override {
         whale();
+        reels();
         room.resize(size_t(2.0 * rate) + 4);
         window = 2 * int(0.026 * rate);
         vault.setSampleRate(rate);
@@ -134,6 +189,9 @@ class VaultResonance final : public Instrument {
     void silence() override {
         if (auto* roomIR = static_cast<Room*>(preparedBank())) roomIR->filter.reset();
         lastSeed = 0;
+        crackle = {};
+        wow = flutter = stray = 0, warp = 1;
+        dull = duller = {};
         countdown = 0;
         voices = {};
         calls = {};
@@ -158,12 +216,17 @@ class VaultResonance final : public Instrument {
         v.bright = 0.35f + 0.65f * velocity;
         v.pitch = 440 * ratio(float(key - 69));
         v.dust.seed = uint32_t(seed) ^ (v.order * 2654435761u) ^ uint32_t(key);
+        Random start{uint32_t(seed) + 7919u * v.order};  // its own, the cloud keeps its sequence
+        v.astray = start.bipolar();
+        v.zone = std::clamp(int(std::lround(1.5f * std::log2(v.pitch * std::exp2(octave) / zoneHertz(0)))), 0, kZones - 1);
+        v.read = double(start.unit()) * reels()[0][0]->size();
         shape(v);
         if (!held) countdown = 0.12f * rate;
     }
     void shape(Voice& v) {
-        const float hz = v.pitch * std::exp2(octave) * bend, move = std::min(1.f, motion + wheel);
+        const float hz = v.pitch * std::exp2(octave) * bend * (age > 0 ? warp * ratio(0.09f * age * v.astray) : 1), move = std::min(1.f, motion + wheel);
         v.delta = tau * hz / rate;
+        v.turn = double(hz / zoneHertz(v.zone)) * 44100 / double(rate);
         v.high = hz * 4.01f < rate * 0.46f ? 0.19f * overtone + (textureMode ? 0 : 0.1f * texture) : 0;
         v.drift = 0.11f * move * std::sin(tau * 0.19f * float(v.age) + 0.13f * float(v.key));
         v.balance = 0.44f * move * std::sin(tau * 0.13f * float(v.age) + float(v.key));
@@ -191,6 +254,13 @@ class VaultResonance final : public Instrument {
         presence = blend(callLevel, target.calls);
         frequency = blend(activity, target.activity) * (1 + 3 * stress);
         reach = blend(distance, target.distance);
+        if (age > 0) {
+            const float tick = kTick / rate;
+            wow += 0.7f * tick, flutter += 6.3f * tick;
+            wow -= std::floor(wow), flutter -= std::floor(flutter);
+            stray += tick * (-1.5f * stray) + 1.2f * std::sqrt(tick) * crackle.bipolar();
+            warp = 1 + age * (0.0035f * std::sin(tau * wow) + 0.0011f * std::sin(tau * flutter) + 0.004f * std::clamp(stray, -1.5f, 1.5f));
+        }
         lowest = 128;
         for (auto& v : voices) if (v.key >= 0) {
             shape(v);
@@ -293,8 +363,13 @@ class VaultResonance final : public Instrument {
             l[i] += rest.left;
             r[i] += rest.right;
         }
+        const auto* tapes = reel > 0 ? &reels()[size_t(reel) - 1] : nullptr;
+        float present = 0;
         for (auto& v : voices) {
             if (v.key < 0) continue;
+            present = std::max(present, v.envelope);
+            const Sample* tape = tapes ? (*tapes)[size_t(v.zone)].get() : nullptr;
+            const float open = 1 - std::exp(-tau * std::min(0.45f, 800 * std::exp2(4.5f * std::min(1.f, brightness * v.bright)) / rate));
             // Three more harmonics, faded out before they reach the upper limit.
             const float bright = brightness * v.bright * std::clamp(4 - 20 * float(v.delta) / tau, 0.f, 1.f);
             for (int i = 0; i < frames; ++i) {
@@ -315,6 +390,18 @@ class VaultResonance final : public Instrument {
                 }
                 const float value = body * v.gain * v.envelope * tone;
                 v.last = {value * (1 - std::max(0.f, v.balance)), value * (1 + std::min(0.f, v.balance))};
+                if (tape) {
+                    const int size = tape->size();
+                    v.read += v.turn;
+                    if (v.read >= size) v.read -= size;
+                    double other = v.read + 0.43 * size;  // far away on the loop the players are others
+                    if (other >= size) other -= size;
+                    const float near = tape->read(v.read, 0, size, true).left, far = tape->read(other, 0, size, true).left;
+                    v.low.left += open * (0.96f * near + 0.29f * far - v.low.left);
+                    v.low.right += open * (0.96f * far + 0.29f * near - v.low.right);
+                    const float loud = body * v.gain * v.envelope, above = v.high * std::sin(float(v.upper));
+                    v.last = {loud * (v.low.left + above) * (1 - std::max(0.f, v.balance)), loud * (v.low.right + above) * (1 + std::min(0.f, v.balance))};
+                }
                 if (mist > 0) cloud(v);
                 l[i] += v.last.left;
                 r[i] += v.last.right;
@@ -324,6 +411,14 @@ class VaultResonance final : public Instrument {
             }
             v.bass = std::fmod(v.bass, double(tau));
             v.upper = std::fmod(v.upper, double(tau));
+        }
+        if (age > 0) {
+            const float dim = 1 - std::exp(-tau * std::min(0.45f, 15000 * std::exp2(-2.3f * age) / rate)), hiss = 0.006f * age * present;
+            for (int i = 0; i < frames; ++i) {
+                dull.left += dim * (l[i] + hiss * crackle.bipolar() - dull.left), dull.right += dim * (r[i] + hiss * crackle.bipolar() - dull.right);
+                duller.left += dim * (dull.left - duller.left), duller.right += dim * (dull.right - duller.right);
+                l[i] = duller.left, r[i] = duller.right;
+            }
         }
         const int size = int(room.size());
         const auto tap = [&](int delay) { return room[size_t((head + size - delay) % size)]; };
@@ -367,7 +462,7 @@ class VaultResonance final : public Instrument {
 
     Design design() const override {
         return {1000, 778, {
-            {"Pad", {16, 64, 480, 124}, kCyan, {"octave", "movement", "overtone", "texture", "harmonics"}, 5},
+            {"Pad", {16, 64, 480, 124}, kCyan, {"source", "octave", "harmonics", "overtone", "texture", "movement", "age"}, 7},
             {"Envelope", {508, 64, 476, 208}, kMint, {"attack", "hold", "decay", "sustain", "release"}, 5},
             {"Space", {16, 200, 480, 208}, kBlue, {"hall", "freeze", "shimmer", "irMix", "level", "space", "sync", "division", "bpm"}, 5},
             {"Calls", {508, 284, 476, 262}, kAmber, {"activity", "probability", "gap", "length", "distance", "root", "detune"}, 7},
@@ -441,6 +536,27 @@ class VaultResonance final : public Instrument {
             {"Creatures/Far Colony", {{"activity", 1}, {"gap", 0.3f}, {"probability", 0.8f}, {"distance", 0.8f}, {"length", 1.2f}, {"detune", 9}, {"pan", 0.9f}, {"lfo", 0.6f}, {"hall", 0.8f}}},
             {"Creatures/Insect Walls", {{"activity", 1}, {"gap", 0.12f}, {"probability", 1}, {"granular", 1}, {"grainSize", 14}, {"density", 70}, {"spray", 0.8f}, {"distance", 0.3f}, {"root", 36}, {"detune", 12}, {"filter", 1.4f}, {"lfo", 3.2f}, {"pan", 0.7f}}},
             {"Creatures/Frozen Breath", {{"granular", 1}, {"grainSize", 240}, {"density", 18}, {"position", 0.7f}, {"lfo", 0.1f}, {"length", 5}, {"activity", 0.6f}, {"probability", 1}, {"distance", 0.4f}, {"attack", 1.4f}, {"release", 3}, {"hall", 0.7f}}},
+            {"Vintage/Tape Choir", {{"source", 2}, {"age", 0.55f}, {"harmonics", 0.55f}, {"overtone", 0}, {"texture", 0}, {"movement", 0.1f}, {"attack", 0.06f}, {"hold", 0}, {"sustain", 1}, {"release", 0.3f}, {"space", 0.15f}, {"hall", 0.3f}, {"activity", 0}}},
+            {"Vintage/Worn String Reels", {{"source", 1}, {"age", 0.6f}, {"harmonics", 0.6f}, {"overtone", 0}, {"texture", 0}, {"movement", 0.1f}, {"attack", 0.05f}, {"hold", 0}, {"sustain", 1}, {"release", 0.25f}, {"space", 0.1f}, {"hall", 0.25f}, {"activity", 0}}},
+            {"Vintage/Attic Flutes", {{"source", 3}, {"age", 0.75f}, {"harmonics", 0.5f}, {"overtone", 0}, {"texture", 0}, {"movement", 0.05f}, {"attack", 0.03f}, {"hold", 0}, {"sustain", 0.9f}, {"release", 0.22f}, {"space", 0.2f}, {"hall", 0.35f}, {"activity", 0}}},
+            {"Vintage/Haunted Newsreel", routed({{"source", 2}, {"age", 1}, {"octave", -1}, {"harmonics", 0.4f}, {"overtone", 0.1f}, {"texture", 0.15f}, {"attack", 0.8f}, {"sustain", 1}, {"release", 2}, {"tension", 0.15f}, {"space", 0.5f}, {"hall", 0.65f}, {"activity", 0.2f}, {"distance", 0.8f}},
+                {{Motion::wheel, "tension", 0.6}, {Motion::pressure, "harmonics", 0.3}})},
+            {"Vintage/Forgotten Planet", routed({{"source", 5}, {"age", 0.35f}, {"harmonics", 0.45f}, {"overtone", 0.5f}, {"texture", 0.5f}, {"rough", 0.7f}, {"movement", 0.7f}, {"attack", 0.4f}, {"release", 2.2f}, {"space", 0.9f}, {"division", 2}, {"hall", 0.5f}, {"activity", 0.35f}, {"detune", 9}, {"granular", 1}, {"grainSize", 60}, {"curve1Length", 6}},
+                {{Motion::curve1, "harmonics", 0.35}, {Motion::wheel, "tension", 0.7}})},
+            {"Vintage/Valve Laboratory", drawn(routed({{"source", 5}, {"age", 0.5f}, {"octave", 1}, {"harmonics", 0.3f}, {"overtone", 0.8f}, {"texture", 0}, {"movement", 0.3f}, {"attack", 0.005f}, {"hold", 0.05f}, {"decay", 0.8f}, {"sustain", 0.25f}, {"release", 0.8f}, {"space", 1}, {"division", 1}, {"hall", 0.3f}, {"activity", 0}, {"curve1Length", 4}, {"curve1Smooth", 0.1f}},
+                {{Motion::curve1, "harmonics", 0.5}}), 1, {0.2, 1, 0, 0.6})},
+            {"Modern/Widescreen Dawn", routed({{"source", 4}, {"harmonics", 0.35f}, {"overtone", 0.05f}, {"texture", 0.1f}, {"movement", 0.25f}, {"attack", 1.3f}, {"sustain", 1}, {"release", 2.8f}, {"space", 0.3f}, {"hall", 0.55f}, {"activity", 0}, {"curve1Length", 8}},
+                {{Motion::curve1, "harmonics", 0.25}, {Motion::wheel, "harmonics", 0.5}, {Motion::pressure, "shimmer", 0.4}})},
+            {"Modern/Under Suspicion", routed({{"source", 4}, {"octave", -1}, {"harmonics", 0.2f}, {"overtone", 0.1f}, {"texture", 0.45f}, {"rough", 0.6f}, {"tension", 0.3f}, {"attack", 1.5f}, {"sustain", 1}, {"release", 3}, {"space", 0.4f}, {"hall", 0.6f}, {"activity", 0.12f}, {"distance", 0.85f}, {"curve1Length", 8}},
+                {{Motion::curve1, "tension", 0.35}, {Motion::wheel, "tension", 0.5}, {Motion::pressure, "harmonics", 0.4}})},
+            {"Modern/Ticking Strings", drawn(routed({{"level", 0.35f}, {"source", 1}, {"harmonics", 0.45f}, {"overtone", 0}, {"texture", 0}, {"movement", 0.15f}, {"attack", 0.01f}, {"hold", 0}, {"sustain", 1}, {"release", 0.2f}, {"space", 0.3f}, {"hall", 0.3f}, {"activity", 0}, {"curve1Length", 3}, {"curve1Smooth", 0.08f}, {"curve2Length", 7}},
+                {{Motion::curve1, "level", 0.6}, {Motion::curve2, "harmonics", 0.35}, {Motion::wheel, "harmonics", 0.4}}), 1, {1, 0.1, 0.55, 0.1})},
+            {"Modern/Arctic Voices", routed({{"source", 2}, {"octave", 1}, {"harmonics", 0.3f}, {"overtone", 0.05f}, {"texture", 0.2f}, {"movement", 0.5f}, {"attack", 1.6f}, {"sustain", 0.9f}, {"release", 4}, {"shimmer", 0.45f}, {"space", 0.8f}, {"hall", 0.8f}, {"activity", 0}, {"curve2Length", 8}},
+                {{Motion::curve2, "movement", 0.4}, {Motion::pressure, "shimmer", 0.4}})},
+            {"Modern/Weightless", routed({{"source", 3}, {"age", 0.15f}, {"harmonics", 0.35f}, {"overtone", 0}, {"texture", 0.3f}, {"rough", 0.15f}, {"movement", 0.6f}, {"attack", 0.9f}, {"release", 3.5f}, {"shimmer", 0.6f}, {"space", 0.9f}, {"division", 4}, {"hall", 0.75f}, {"activity", 0}, {"curve1Length", 8}},
+                {{Motion::curve1, "texture", 0.4}, {Motion::wheel, "shimmer", 0.4}})},
+            {"Modern/Iron Horizon", routed({{"source", 4}, {"octave", -2}, {"harmonics", 0.4f}, {"overtone", 0.2f}, {"texture", 0.1f}, {"movement", 0.2f}, {"attack", 0.25f}, {"sustain", 1}, {"release", 2.5f}, {"space", 0.25f}, {"hall", 0.6f}, {"activity", 0}, {"curve1Length", 7}, {"curve1Mode", 2}},
+                {{Motion::curve1, "harmonics", 0.6}, {Motion::wheel, "tension", 0.5}})},
         };
     }
 public:
