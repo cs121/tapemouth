@@ -26,6 +26,20 @@ Der Zufallstest würfelt auch Ausgangspegel, Einschwingzeit und Filter. Bei 48 k
 
 ## Zeitmessung
 
+### Interne Rate ab 88 kHz
+
+Alte und neue Fassung zweimal im Wechsel auf demselben Rechner. `Processor::processBlock` mit 16 gehaltenen Stimmen, vier bewegten Quellen und 128 Samples. Angaben in Mikrosekunden, je Zelle beide Läufe.
+
+| Hz | Mittel vorher | Mittel jetzt | Zeitbudget | Über Budget vorher | Über Budget jetzt |
+|---:|---:|---:|---:|---:|---:|
+| 48000 | 707 / 786 | 727 / 767 | 2667 | 0 / 0 von 375 | 0 / 0 von 375 |
+| 96000 | 726 / 744 | 368 / 381 | 1333 | 6 / 4 von 750 | 0 / 0 von 750 |
+| 192000 | 728 / 742 | 185 / 203 | 667 | 1168 / 1171 von 1500 | 3 / 3 von 1500 |
+
+Die Wanduhr erfasst weiterhin Unterbrechungen durch das Betriebssystem. Aussetzerfreiheit am Gerät ist nicht nachgewiesen. Die folgenden Messreihen stammen aus der Zeit vor dieser Änderung.
+
+### Kern vor der Änderung
+
 Intel Core Ultra 7 165H. Offline-Wanduhrzeit des DSP-Kerns in Mikrosekunden je Block. 16 gehaltene Stimmen, Alien Atmosphere, Seed 123. Aufwärmphase 20 × 2048 Samples, dann je Kombination mindestens 100 Durchläufe. Bei nur 100 Durchläufen fällt das hier verwendete 99. Perzentil mit dem Maximum zusammen. Die Tabelle zeigt den letzten vollständigen Lauf. Die Zeit für JUCE, Treiber und Benutzeroberfläche ist in diesen Messungen nicht enthalten.
 
 | Hz | Samples | Mittel | P99 | Maximum | Zeitbudget |

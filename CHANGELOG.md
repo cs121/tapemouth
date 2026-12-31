@@ -26,6 +26,7 @@
   - Material Resonator: gestimmte Körper für E-Piano, Celesta, Kalimba, Handpan und Vibraphon, dazu **Pickup** und **Tremolo**.
   - Vault Resonance: Streicher, Chor, Flöte, Orchester und Drähte als **Source**, **Tape** für den Klang alter Tonbänder.
   - Euclidean Drone: zehn neue Quellen mit **Reel**, von Kurzwelle und altem Klavier bis zu Rhythmen für Techno.
+- HELIX braucht bei 96 kHz nur noch die Hälfte und bei 192 kHz ein Viertel der Rechenzeit. Bei voller Polyphonie konnte es dort zu Aussetzern kommen. Der Klang ist jetzt bei jeder Abtastrate derselbe.
 
 ## 2.1.1 (2026-12-31)
 
