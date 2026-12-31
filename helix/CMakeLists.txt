@@ -17,7 +17,9 @@ if(HELIX_VST3_DIR) # Tapemouth collects its instruments in one folder
     set(HELIX_COPY COPY_PLUGIN_AFTER_BUILD TRUE VST3_COPY_DIR "${HELIX_VST3_DIR}")
 endif()
 
-add_library(helix-core STATIC src/audio/Synth.cpp src/genetics/Genome.cpp src/genetics/Factory.cpp src/genetics/Evolution.cpp)
+add_library(helix-core STATIC src/audio/Synth.cpp src/genetics/Genome.cpp src/genetics/Factory.cpp src/genetics/Evolution.cpp src/genetics/Growth.cpp)
+find_package(Threads REQUIRED)
+target_link_libraries(helix-core PUBLIC Threads::Threads)
 target_include_directories(helix-core PUBLIC src)
 set_target_properties(helix-core PROPERTIES POSITION_INDEPENDENT_CODE ON) # linked into the VST3 on Linux
 if(MSVC)

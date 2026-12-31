@@ -98,11 +98,11 @@ class SliceSampler final : public Instrument {
     const float& bars = knob("bars", "Bars", 1, 4, 1, {.step = 1, .help = "Length of the pattern in bars.", .smooth = false});
     const float& swing = knob("swing", "Swing", 0, 1, 0, {.help = "Delays every second step."});
     struct PadControls {
-        const float &level, &pan, &pitch, &start, &decay, &tone, &choke, &reverse, &gate, &end, &layers;
+        const float &level, &pan, &pitch, &start, &decay, &tone, &choke, &reverse, &gate, &end, &layers, &chance, &repeat;
     };
     std::deque<Rhythm> rhythms;
     std::deque<PadControls> settings;
-    struct Pad { int variant = 0, step = -1; };
+    struct Pad { int variant = 0, step = -1, struck = 0; bool live = false; };
     std::array<Pad, 16> pads{};
     struct Voice : VoiceBase {
         const Sample* source = nullptr;
@@ -154,6 +154,8 @@ class SliceSampler final : public Instrument {
         v.gain = 0.6f * p.level;
     }
     void strike(int pad, float velocity) {
+        motion.aim[Motion::velocity] = velocity;  // hits of the pattern count like played ones
+        motion.aim[Motion::chance] = motion.random.bipolar();
         const auto& p = settings[size_t(pad)];
         if (p.choke > 0)
             for (auto& v : voices)
@@ -231,8 +233,18 @@ class SliceSampler final : public Instrument {
                     const auto& rhythm = rhythms[j];
                     if (int(rhythm.hits) == 0) continue;
                     const int step = place(rhythm);
-                    if (pads[j].step != step && rhythm.order[size_t(step)] >= 0) strike(int(j), gate > 0 ? gate : 0.85f);
-                    pads[j].step = step;
+                    auto& pad = pads[j];
+                    const float force = gate > 0 ? gate : 0.85f;
+                    const int times = int(settings[j].repeat);
+                    if (pad.step != step) {
+                        pad.step = step;
+                        pad.live = rhythm.order[size_t(step)] >= 0 && (settings[j].chance >= 1 || random.unit() < settings[j].chance);
+                        if (pad.live) strike(int(j), force);
+                        pad.struck = int((phase * rhythm.count - step) * times);
+                    } else if (times > 1 && pad.live) {
+                        const int part = std::min(times - 1, int((phase * rhythm.count - step) * times));
+                        if (part > pad.struck) pad.struck = part, strike(int(j), force * (1 - 0.5f * float(part) / float(times)));
+                    }
                 }
                 phase += advance;
                 if (phase >= 1) {
@@ -278,9 +290,9 @@ class SliceSampler final : public Instrument {
     }
 
     Design design() const override {
-        return {1000, 660, {
+        return {1000, 640, {
             {"Selected pad", {508, 64, 476, 344}, kCyan, {"pad#Level", "pad#Pan", "pad#Pitch", "pad#Tone", "pad#Decay", "pad#Layers", "pad#Start", "pad#End", "pad#Choke", "pad#Reverse", "pad#Gate"}, 6},
-            {"Pattern of this pad", {508, 420, 476, 184}, kMint, {"pad#Steps", "pad#Hits", "pad#Rotate"}, 3},
+            {"Pattern of this pad", {508, 420, 476, 184}, kMint, {"pad#Steps", "pad#Hits", "pad#Rotate", "pad#Chance", "pad#Repeat"}, 5},
             {"Kit and playback", {16, 480, 480, 124}, kBlue, {"kit", "pitch", "level", "run", "sync", "bpm", "bars", "swing"}, 8},
         }, {}};
     }
@@ -291,7 +303,6 @@ class SliceSampler final : public Instrument {
     }
     SamplePtr builtin(int pad) const override { return kits()[size_t(find("kit")->get())][size_t(pad)]; }
 
-    using Values = std::vector<std::pair<juce::String, double>>;
     static Values beat(std::initializer_list<std::array<int, 4>> lanes, Values more = {}) {
         Values all;
         for (int i = 1; i <= 16; ++i) all.emplace_back("pad" + juce::String(i) + "Hits", 0.f);
@@ -311,6 +322,10 @@ class SliceSampler final : public Instrument {
             {"Beats/Tresillo", beat({{1, 8, 3, 0}, {4, 16, 2, 4}, {7, 16, 9, 0}, {2, 16, 5, 1}}, {{"swing", 0.2f}, {"pad7Level", 0.55f}, {"pad2Level", 0.5f}, {"pad2Pan", 0.35f}})},
             {"Beats/Half Time", beat({{1, 16, 3, 0}, {3, 2, 1, 1}, {7, 16, 8, 0}, {11, 16, 1, 14}}, {{"bars", 1}, {"kit", 1}, {"swing", 0.25f}, {"pad7Level", 0.6f}})},
             {"Beats/Breakneck", beat({{1, 16, 3, 0}, {3, 16, 2, 4}, {5, 16, 3, 7}, {7, 16, 11, 0}, {16, 8, 3, 1}}, {{"pad5Level", 0.4f}, {"pad7Level", 0.6f}, {"pad16Level", 0.4f}, {"pitch", 2}})},
+            {"Beats/Rolling Hats", beat({{1, 16, 3, 0}, {3, 16, 2, 4}, {7, 16, 8, 0}, {11, 16, 1, 14}, {2, 16, 5, 1}},
+                routed({{"kit", 3}, {"pad7Repeat", 3}, {"pad7Chance", 0.8f}, {"pad7Level", 0.6f}, {"pad2Chance", 0.5f}, {"pad2Level", 0.45f}, {"pad3Repeat", 2}, {"curve1Length", 6}}, {{Motion::curve1, "pad7Tone", -0.45}, {Motion::curve1, "pad7Pitch", 0.12}}))},
+            {"Beats/Never Twice", beat({{1, 16, 5, 0}, {3, 16, 2, 4}, {5, 16, 7, 1}, {7, 16, 11, 0}, {12, 12, 5, 2}, {15, 16, 4, 3}},
+                {{"kit", 1}, {"bars", 2}, {"swing", 0.2f}, {"pad1Chance", 0.85f}, {"pad5Chance", 0.35f}, {"pad5Level", 0.4f}, {"pad7Chance", 0.7f}, {"pad7Level", 0.55f}, {"pad12Chance", 0.6f}, {"pad12Level", 0.6f}, {"pad12Pan", -0.4f}, {"pad15Chance", 0.45f}, {"pad15Repeat", 2}, {"pad15Pan", 0.4f}})},
             {"Polymeter/Seven Against Five", beat({{1, 7, 3, 0}, {3, 5, 2, 1}, {7, 16, 7, 0}, {12, 11, 5, 0}, {15, 13, 4, 2}}, {{"bars", 2}, {"pad12Pan", -0.5f}, {"pad15Pan", 0.5f}, {"pad12Level", 0.6f}, {"pad15Level", 0.6f}})},
             {"Polymeter/Tom Circle", beat({{1, 16, 4, 0}, {6, 12, 5, 0}, {8, 16, 3, 5}, {10, 12, 5, 2}, {13, 9, 4, 1}, {9, 16, 8, 1}}, {{"pad10Pan", -0.4f}, {"pad13Pan", 0.4f}, {"pad9Level", 0.5f}, {"level", 0.62f}})},
             {"Industrial/Press Hall", beat({{1, 16, 4, 0}, {3, 16, 2, 4}, {14, 8, 1, 6}, {12, 16, 7, 1}, {2, 16, 9, 0}}, {{"level", 0.55f}, {"kit", 2}, {"pad14Level", 0.4f}, {"pad14Decay", 0.6f}, {"pad12Tone", 0.5f}, {"pad2Level", 0.5f}})},
@@ -338,8 +353,11 @@ public:
                 knob(id + "Reverse", name + " Reverse", 0, 1, 0, {.label = "Reverse", .help = "Plays the sound backwards.", .choices = kOffOn}),
                 knob(id + "Gate", name + " Gate", 0, 1, 0, {.label = "Gate", .help = "On: the sound stops when the key is released.", .choices = kOffOn}),
                 knob(id + "End", name + " End", 0.01f, 1, 1, {.step = 0.001f, .label = "End", .help = "End of the slice. Drag the right edge in the waveform.", .smooth = false}),
-                knob(id + "Layers", name + " Layers", 0, 4, 0, {.label = "Layers", .help = "Order recordings from soft to loud. Rotate cycles all samples. Velocity uses one per layer. With 2–4 layers, samples rotate within a layer.", .choices = {"Rotate", "Velocity", "2", "3", "4"}})});
+                knob(id + "Layers", name + " Layers", 0, 4, 0, {.label = "Layers", .help = "Order recordings from soft to loud. Rotate cycles all samples. Velocity uses one per layer. With 2–4 layers, samples rotate within a layer.", .choices = {"Rotate", "Velocity", "2", "3", "4"}}),
+                knob(id + "Chance", name + " Chance", 0, 1, 1, {.label = "Chance", .help = "How often a hit of the pattern really sounds.", .smooth = false}),
+                knob(id + "Repeat", name + " Repeat", 1, 8, 1, {.step = 1, .label = "Repeat", .help = "Splits every hit of the pattern into a roll that gets softer.", .smooth = false})});
         }
+        addMotion();
     }
     double getTailLengthSeconds() const override { return 30; }
 };

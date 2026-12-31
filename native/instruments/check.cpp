@@ -108,15 +108,45 @@ void checkEditor(Instrument& synth) {
         check(window->createComponentSnapshot(window->getLocalBounds()).isValid(), "draws at other sizes");
     }
 }
+void setTo(Instrument& synth, const juce::String& id, float value) {
+    auto* p = synth.find(id);
+    if (!p) { check(false, "parameter " + id); return; }
+    p->setValueNotifyingHost(p->convertTo0to1(value));
+}
+float tone(const juce::AudioBuffer<float>& b, int from, int n, double hz) {  // level of one frequency
+    double re = 0, im = 0;
+    for (int i = 0; i < n; ++i) {
+        const double at = 2 * std::numbers::pi * hz * i / rate, x = b.getSample(0, from + i) * (1 - std::cos(2 * std::numbers::pi * i / n));
+        re += x * std::cos(at), im += x * std::sin(at);
+    }
+    return float(2 * std::hypot(re, im) / n);
+}
+void write(const juce::File& file, const std::vector<float>& x) {
+    file.deleteFile();
+    std::unique_ptr<juce::OutputStream> stream(file.createOutputStream());
+    auto writer = juce::WavAudioFormat().createWriterFor(stream, juce::AudioFormatWriterOptions{}.withSampleRate(rate).withNumChannels(1).withBitsPerSample(24));
+    const float* data[]{x.data()};
+    check(writer && writer->writeFromFloatArrays(data, 1, int(x.size())), "write " + file.getFileName());
+}
 std::unique_ptr<Instrument> make() { return std::unique_ptr<Instrument>(static_cast<Instrument*>(createPluginFilter())); }
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash must not swallow the lines before it
     const juce::ScopedJuceInitialiser_GUI gui;
     auto synth = make();
     const bool drums = synth->groups == 16;
     const auto music = drums ? chord({60}, 3.5) : chord({45, 52, 57}, 3);
     std::printf("%s, %d parameters\n", synth->title.toRawUTF8(), int(synth->controls.size()));
+
+    if (argc == 3) {  // <number of a preset> <picture.png>
+        synth->apply(synth->presets().at(size_t(std::atoi(argv[1]))));
+        render(*synth, {{0, juce::MidiMessage::noteOn(1, drums ? 60 : 45, 0.8f)}}, 1.3);
+        const std::unique_ptr<juce::AudioProcessorEditor> window(synth->createEditor());
+        const auto image = window->createComponentSnapshot(window->getLocalBounds(), true, 1.f);
+        juce::MemoryOutputStream png;
+        return juce::PNGImageFormat().writeImageToStream(image, png) && juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]).replaceWithData(png.getData(), png.getDataSize()) ? 0 : 1;
+    }
 
     juce::StringArray ids, names;
     for (auto& c : synth->controls) {
@@ -146,6 +176,184 @@ int main() {
     }
 
     checkEditor(*synth);
+
+    // Modulation: names of the targets are unique, nothing happens without a connection, extremes stay harmless.
+    {
+        std::vector<Control*> movable;
+        juce::StringArray codes;
+        for (auto& c : synth->controls) {
+            check(codes.addIfNotAlreadyThere(juce::String(c.code)), "unique target " + c.parameter->paramID);
+            if (c.movable()) movable.push_back(&c);
+        }
+        check(movable.size() > 8, "dials to move");
+        const Preset still{"Check/Still", {}};
+        synth->apply(still);
+        const auto plain = render(*synth, music, 1.5);
+        synth->apply({"Check/Unused", drawn({{"curve1Length", 1}, {"curve2Mode", 2}, {"mod1Source", 1}, {"mod1Amount", 1}}, 1, {0, 1})});
+        check(difference(plain, render(*synth, music, 1.5)) == 0, "no connection, no change");
+
+        const juce::String target = drums ? "pad1Pitch" : "level";
+        const auto moved = [&](int length, int mode, float smooth) {
+            synth->apply({"Check/Moved", drawn(routed({{"curve1Length", length}, {"curve1Mode", mode}, {"curve1Smooth", smooth}}, {{Motion::curve1, target.toRawUTF8(), -0.8}}), 1, {0, 1})});
+        };
+        moved(3, 0, 0);
+        const auto pulsed = render(*synth, music, 1.5, 480);
+        check(difference(plain, pulsed) > 0.01f, "a curve moves the sound");
+        check(std::abs(synth->find(target)->get() - synth->find(target)->initial) < 1.e-5f, "the dial itself stays");
+        for (int block : {37, 1024}) check(difference(pulsed, render(*synth, music, 1.5, block)) < 1.e-6f, "curves in blocks of " + juce::String(block));
+        moved(3, 0, 1);
+        for (int block : {64, 1024}) {
+            Host a, b;
+            a.seconds = b.seconds = 1.37;
+            const float apart = difference(render(*synth, music, 1, 480, &a), render(*synth, music, 1, block, &b));
+            check(apart < 0.02f, "curves on the song in blocks of " + juce::String(block) + ": " + juce::String(apart));
+        }
+        moved(5, 2, 1);
+        render(*synth, music, 3.5);
+        check(synth->motion.curve[0].shown.load() == 1, "once ends at the end");
+
+        juce::Random dice(7);
+        for (int round = 0; round < 24; ++round) {
+            synth->apply(still);
+            for (int n = 0; n < Motion::slots; ++n) {
+                auto& c = *movable[size_t(dice.nextInt(int(movable.size())))];
+                setTo(*synth, "mod" + juce::String(n + 1) + "Source", float(1 + dice.nextInt(Motion::count - 1)));
+                setTo(*synth, "mod" + juce::String(n + 1) + "Target", float(c.code));
+                setTo(*synth, "mod" + juce::String(n + 1) + "Amount", dice.nextBool() ? 1.f : -1.f);
+            }
+            setTo(*synth, "curve1Length", 1);
+            setTo(*synth, "curve1Smooth", 0);
+            auto events = music;
+            events.push_back({4800, juce::MidiMessage::controllerEvent(1, 1, 127)});
+            events.push_back({9600, juce::MidiMessage::channelPressureChange(1, 127)});
+            check(sane(render(*synth, events, 0.6)), "extreme modulation, round " + juce::String(round));
+        }
+        synth->apply(still);
+        check(difference(plain, render(*synth, music, 1.5)) < 1.e-6f, "back to the plain sound");
+    }
+
+    // By hand: drag a source onto a dial, change its reach, take everything back.
+    {
+        synth->apply(synth->presets().front());
+        const std::unique_ptr<juce::AudioProcessorEditor> window(synth->createEditor());
+        auto& editor = dynamic_cast<Editor&>(*window);
+        Field* dial = nullptr;
+        for (auto* c : window->getChildComponent(0)->getChildren()) if (auto* f = dynamic_cast<Field*>(c); f && f->movable() && !dial) dial = f;
+        check(dial != nullptr, "a dial to drop on");
+        if (dial) {
+            const auto at = dial->localPointToGlobal(dial->getLocalBounds().getCentre());
+            editor.drag(Motion::curve2, at, false);
+            check(window->createComponentSnapshot(window->getLocalBounds()).isValid(), "draws while dragging");
+            editor.drag(Motion::curve2, at, true);
+            check(editor.connections(Motion::curve2) == 1 && int(synth->find("mod1Target")->get()) == dial->target->code, "dropped on the dial");
+            editor.connect(Motion::curve2, *dial);
+            check(editor.connections(Motion::curve2) == 1, "connected only once");
+            for (int s = Motion::curve1; s < Motion::count; ++s) editor.connect(s, *dial);
+            check(editor.slot(6, Editor::source).get() > 0 && editor.slot(7, Editor::source).get() == 0, "seven sources on one dial");
+            editor.disconnect(0);
+            check(editor.connections(Motion::curve2) == 0, "taken off");
+            editor.drag(Motion::wheel, {-5000, -5000}, true);
+            check(editor.connections(Motion::wheel) == 1, "dropped beside the window");
+        }
+        synth->apply(synth->presets().front());
+    }
+
+    if (synth->find("harmony")) {
+        const auto play = [&](int harmony) {
+            synth->apply({"Check/Harmony", {{"harmony", harmony}, {"harmonyMix", 1}, {"depth", 0}, {"cutoff", 6000}, {"spread", 0}, {"textureHits", 0}, {"bend", 0}, {"transposeHits", 0}, {"space", 0}}});
+            const auto sound = render(*synth, chord({57}, 3), 3);
+            return tone(sound, 48000, 65536, 220 * std::exp2(7 / 12.)) / tone(sound, 48000, 65536, 220);
+        };
+        const float alone = play(0), fifth = play(2);
+        check(fifth > 0.3f && fifth > 5 * alone, "grains on the fifth: " + juce::String(alone) + " " + juce::String(fifth));
+    }
+    if (synth->find("freeze")) {
+        const auto play = [&](bool freeze) {
+            synth->apply({"Check/Freeze", {{"hall", 0.6f}, {"space", 0}, {"activity", 0}, {"attack", 0.01f}, {"release", 0.1f}}});
+            render(*synth, chord({45, 57}, 1.5), 1.5);
+            setTo(*synth, "freeze", freeze ? 1.f : 0.f);
+            const auto rest = render(*synth, {{0, juce::MidiMessage::noteOff(1, 45)}, {0, juce::MidiMessage::noteOff(1, 57)}}, 12, 128, nullptr, false);
+            return loud(rest, int(10 * rate), int(rate));
+        };
+        const float held = play(true), gone = play(false);
+        check(held > 0.004f && held > 30 * gone, "the frozen hall stays: " + juce::String(db(held)) + " against " + juce::String(db(gone)));
+        synth->apply({"Check/Thaw", {}});
+    }
+    const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("tapemouth-check", "");
+    check(folder.createDirectory().wasOk(), "a folder for test sounds");
+    if (synth->find("material")) {
+        // A struck body with three known partials, recorded at 300 Hz, played at the note of 200 Hz.
+        std::vector<float> body(size_t(2 * rate));
+        const double partials[3][3] = {{300, 0.4, 3}, {828, 0.3, 5}, {1620, 0.2, 9}};
+        for (size_t i = 4800; i < body.size(); ++i)
+            for (const auto& [hz, level, fall] : partials) {
+                const double t = double(i - 4800) / rate;
+                body[i] += float(level * std::exp(-fall * t) * std::sin(2 * std::numbers::pi * hz * t));
+            }
+        write(folder.getChildFile("body.wav"), body);
+        synth->apply({"Check/Body", {{"frequency", 200}, {"hardness", 1}, {"excitation", 0}, {"beating", 0}, {"strike", 0}, {"space", 0}, {"width", 0}}});
+        const auto before = render(*synth, chord({60}, 1.5), 1.5);
+        synth->replace(0, {folder.getChildFile("body.wav")});
+        check(synth->shownPrepared() != nullptr, "partials measured");
+        const auto after = render(*synth, chord({60}, 1.5), 1.5);
+        for (double ratio : {1., 2.76, 5.4}) {
+            const float hit = tone(after, 2400, 24000, 200 * ratio), beside = tone(after, 2400, 24000, 200 * ratio * 1.12);
+            check(hit > 0.002f && hit > 12 * beside, "recorded partial " + juce::String(ratio) + ": " + juce::String(hit) + " beside " + juce::String(beside));
+        }
+        check(tone(after, 2400, 24000, 552) > 4 * tone(before, 2400, 24000, 552), "the recording changes the body");
+        const float early = tone(after, 2400, 9600, 1080), late = tone(after, 21600, 9600, 1080);
+        check(late < 0.5f * early, "high partials fall as recorded");
+        juce::MemoryBlock saved;
+        synth->getStateInformation(saved);
+        auto copy = make();
+        copy->setStateInformation(saved.getData(), int(saved.getSize()));
+        check(difference(render(*copy, chord({60}, 1), 1), render(*synth, chord({60}, 1), 1)) < 1.e-6f, "the body comes back with the project");
+        write(folder.getChildFile("silence.wav"), std::vector<float>(9600));
+        synth->replace(0, {folder.getChildFile("silence.wav")});
+        check(sane(render(*synth, chord({60}, 0.5), 0.5)), "a silent recording");
+        synth->replace(0, {});
+    }
+    if (drums) {
+        const auto count = [&](double chance, int repeat) {
+            synth->apply({"Check/Chance", {{"run", 1}, {"pad1Hits", 16}, {"pad3Hits", 0}, {"pad7Hits", 0}, {"pad1Chance", chance}, {"pad1Repeat", repeat}}});
+            Host host;
+            const int first = synth->hits[0].load();
+            render(*synth, {}, 7.95, 128, &host);  // four bars
+            return synth->hits[0].load() - first;
+        };
+        check(count(1, 1) == 64, "every hit");
+        check(count(0, 1) == 0, "no hit without a chance");
+        const int some = count(0.5, 1);
+        check(some > 18 && some < 46, "about half of the hits: " + juce::String(some));
+        const int rolled = count(1, 4);
+        check(std::abs(rolled - 256) <= 2, "four strikes per hit: " + juce::String(rolled));
+
+        // A folder without speaking names: kick, hat and snare are told apart by ear.
+        Random random{3};
+        const auto make_ = [&](const char* name, double hz, double noise, double seconds) {
+            std::vector<float> x(size_t(rate * 0.6));
+            float last = 0;
+            for (size_t i = 0; i < x.size(); ++i) {
+                const double t = double(i) / rate, white = random.bipolar();
+                x[i] = float(std::exp(-t / seconds) * ((1 - noise) * std::sin(2 * std::numbers::pi * hz * t) + noise * 0.7 * (white - last)));
+                last = float(white);
+            }
+            write(folder.getChildFile(name), x);
+        };
+        make_("x1.wav", 52, 0, 0.15), make_("x2.wav", 0, 1, 0.012), make_("x3.wav", 0, 1, 0.12), make_("My Snare 5.wav", 200, 0.5, 0.1);
+        folder.getChildFile("broken.wav").replaceWithText("not a sound");
+        std::atomic<bool> stop{false};
+        int heard = 0;
+        const auto kit = Instrument::choose(folder, 5, stop, heard);
+        check(kit[0].getFileName() == "x1.wav" && kit[6].getFileName() == "x2.wav" && kit[10].getFileName() == "x3.wav", "roles by ear: " + kit[0].getFileName() + " " + kit[6].getFileName() + " " + kit[10].getFileName());
+        check(kit[2].getFileName() == "My Snare 5.wav" || kit[4].getFileName() == "My Snare 5.wav", "roles by name");
+        check(heard == 5, "every file heard");
+        const auto told = synth->fill(kit);
+        check(told.contains("4 recordings") && synth->slotName(0).startsWith("x1"), "the kit is loaded: " + told + " " + synth->slotName(0));
+        check(synth->fill({}).startsWith("No drum"), "an empty folder says so");
+        for (int pad = 0; pad < 16; ++pad) synth->replace(pad, {});
+    }
+    folder.deleteRecursively();
 
     if (synth->find("textureMode")) {
         const auto play = [&](const Preset& patch) {

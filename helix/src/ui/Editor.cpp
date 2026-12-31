@@ -5,6 +5,7 @@ juce::AudioProcessorEditor* helix::Processor::createEditor() {
 }
 
 #include "genetics/Factory.h"
+#include <juce_audio_formats/juce_audio_formats.h>
 #include "plugin/Text.h"
 #include "presets/State.h"
 #include <numbers>
@@ -27,11 +28,12 @@ const Rect dna(26,88,780,248), dnaArea(42,130,748,164);
 const Rect mutateBox(842,214,228,40), scopeBox(977,109,93,26), donorBox(842,267,109,34), crossBox(960,267,110,34);
 const Rect amountBar(842,173,228,30), lockBox(655,300,129,24);
 const Rect labBox(496,300,148,24), backBox(933,108,136,36), runBox(768,108,153,36);
+const Rect sampleBox(214,300,121,24);
 const Rect morphBox(344,300,141,24),pad(66,166,611,305),motionBar(758,405,309,28);
 const Rect morphToggle(531,104,144,31),freezeBox(758,466,148,46),morphBack(919,466,148,46);
 Rect sourceBox(int i) { return {758,143.f+i*54.f,309,43}; }
-const Rect labAmount(489,118,144,31),labScope(648,108,110,36), playParent(282,108,126,36);
-const Rect restoreBox(41,493,128,34),historyBox(178,493,154,34),crossLab(942,493,135,34);
+const Rect labAmount(489,118,144,31),labScope(648,108,110,36), playParent(276,108,138,36);
+const Rect restoreBox(41,493,128,34),historyBox(178,493,154,34),crossLab(942,493,135,34), sampleLab(782,493,150,34);
 Rect tile(int index) { return {26.f+270*(index%4),178.f+153*(index/4),258,142}; }
 const Rect keyboard(26,560,884,108);
 constexpr float tabWidth = 1068.f/9;
@@ -77,7 +79,7 @@ Editor::~Editor() {
 }
 void Editor::timerCallback() {
     if (lab.poll()) {
-        if (lab.failed && lab.open) announce("No distinct candidates. Check locks, amount and output level.");
+        if (lab.failed && lab.open) announce(lab.growing ? "The search found nothing. Unlock some genes or try another recording." : "No distinct candidates. Check locks, amount and output level.");
         repaint();
     }
     if (!rotating && isShowing()) angle = std::fmod(angle+.0055f,tau);
@@ -200,7 +202,8 @@ void Editor::drawDNA(juce::Graphics& g) {
         if (current.locks[i]) { g.setColour(amber); g.fillRect(x-3,139.f,6.f,6.f); }
         if (changed[i]) { g.setColour(mint); g.fillEllipse(x-2,286,4,4); }
     }
-    label(g,{48,298,288,28},"Gene "+juce::String(int(selected)+1)+"   /   "+percent(current.values[selected])+"      "+juce::String(int(current.locks.count()))+" locked",14,quiet,juce::Justification::centredLeft);
+    label(g,{48,298,164,28},"Gene "+juce::String(int(selected)+1)+"   /   "+percent(current.values[selected])+"   /   "+juce::String(int(current.locks.count()))+" locked",14,quiet,juce::Justification::centredLeft);
+    button(g,sampleBox,"From sample...");
     button(g,morphBox,synth.morphOn->get() ? "Morph active" : "Morphing Lab",true,synth.morphOn->get());
     button(g,lockBox,current.locks[selected] ? "Unlock gene" : "Lock gene");
     button(g,labBox,"Evolution Lab");
@@ -220,14 +223,16 @@ void Editor::drawLab(juce::Graphics& g) {
     box(g,{26,88,1068,78},panel,line,12);
     label(g,{46,94,219,36},"Evolution Lab",22,text,juce::Justification::centredLeft,true);
     auto parent=gen ? gen->parent.genome : current;
-    label(g,{46,127,231,24},"Parent   /   "+juce::String(parent.seed),14,mint,juce::Justification::centredLeft);
-    button(g,playParent,"Play parent",true,lab.heard==8);
+    const auto* take=gen ? gen->recording.get() : nullptr;
+    label(g,{46,127,227,24},take ? juce::String::fromUTF8(take->name.c_str())+"   /   "+(take->pitched ? juce::MidiMessage::getMidiNoteName(take->note,true,true,4) : juce::String("no pitch"))
+        : "Parent   /   "+juce::String(parent.seed),14,mint,juce::Justification::centredLeft);
+    button(g,playParent,take ? "Play recording" : "Play parent",true,lab.heard==8);
     label(g,{421,107,64,36},percent(amount),16,cyan,juce::Justification::centred,true);
     box(g,{489,131,144,4},line,line,2);
     box(g,{489,131,144*amount,4},cyan,cyan,2);
     g.setColour(text); g.fillEllipse(483+144*amount,127,12,12);
     button(g,labScope,localScope ? families[familyOf(selected)].name : "All genes");
-    button(g,runBox,lab.running() ? "Scoring "+juce::String(lab.progress.load())+"%" : "Generate 8",!lab.running(),!lab.running());
+    button(g,runBox,lab.running() ? (lab.growing ? "Growing " : "Scoring ")+juce::String(lab.progress.load())+"%" : "Generate 8",!lab.running(),!lab.running());
     button(g,backBox,"Back to DNA");
     if (gen) for (int j=0;j<static_cast<int>(gen->size);++j) {
         const auto& child=gen->children[j];
@@ -256,7 +261,7 @@ void Editor::drawLab(juce::Graphics& g) {
                 change=std::max(change,std::abs(child.genome.values[i]-parent.values[i]));
             box(g,{x+15+33*k,y+71,29,3},colours[k].withAlpha(.13f+.87f*unit(change*4)),juce::Colours::transparentBlack,1);
         }
-        label(g,{x+15,y+76,118,22},"Fit  "+percent(child.score),13,quiet,juce::Justification::centredLeft);
+        label(g,{x+15,y+76,118,22},(take ? "Match  " : "Fit  ")+percent(child.score),13,quiet,juce::Justification::centredLeft);
         label(g,{x+115,y+76,126,22},juce::String(juce::Decibels::gainToDecibels(traits.peak),1)+" dB peak",13,quiet,juce::Justification::centredRight);
         button(g,{x+13,y+101,59,30},"Play",true,lab.heard==j);
         button(g,{x+78,y+101,63,30},active ? "Active" : "Use",true,active);
@@ -264,23 +269,25 @@ void Editor::drawLab(juce::Graphics& g) {
         button(g,{x+191,y+101,54,30},isFavourite(favourites,child.genome) ? "Saved" : "Fav",true,isFavourite(favourites,child.genome));
     }
     if (!gen) {
-        label(g,{60,283,1000,46},lab.running() ? "Rendering and comparing candidates" : "No generation available",23,text);
+        label(g,{60,283,1000,46},lab.running() ? lab.growing ? "Searching for the sound of the recording" : "Rendering and comparing candidates" : "No generation available",23,text);
         label(g,{60,329,1000,30},lab.running() ? "The current instrument stays playable." : "Check the selected family, locks and mutation amount.",16,quiet);
     }
     box(g,{26,484,1068,62},panel,line,10);
     button(g,restoreBox,"Restore parent",gen!=nullptr);
     button(g,historyBox,gen ? "History    "+juce::String(lab.shown+1)+" / "+juce::String(int(lab.history.size())) : "History",gen && !lab.running());
     if (gen) {
-        juce::String info=juce::String(profiles[parent.profile])+"    /    "+juce::String(static_cast<int>(gen->size))+" candidates    /    "
+        juce::String info=take ? "Grown from the recording    /    grow on for a closer match" : juce::String(profiles[parent.profile])+"    /    "+juce::String(static_cast<int>(gen->size))+" candidates    /    "
             +percent(gen->strength)+"   "+(gen->family<0 ? "All genes" : families[gen->family].name);
-        label(g,{352,492,565,36},info,15,quiet,juce::Justification::centredLeft);
+        label(g,{352,492,422,36},info,15,quiet,juce::Justification::centredLeft);
     }
     button(g,crossLab,"Cross with B",donor.has_value());
+    button(g,sampleLab,take ? "Grow on..." : "From sample...",!lab.running());
 }
 
 void Editor::listen(const Genome& g,int slot) {
     lab.heard=slot;
-    synth.audition.play(g,auditionNote(g.profile));
+    const auto* gen=lab.generation();
+    synth.audition.play(g,gen && gen->recording ? gen->recording->note : auditionNote(g.profile));
     repaint();
 }
 
@@ -289,7 +296,7 @@ void Editor::labHistory() {
     for (size_t i=0;i<lab.history.size();++i) {
         auto& gen=lab.history[i];
         auto& parent=gen.parent.genome;
-        auto title=juce::String(int(i)+1)+"   "+profiles[parent.profile]+"   /   "+juce::String(parent.seed);
+        auto title=juce::String(int(i)+1)+"   "+(gen.recording ? "Grown from "+juce::String::fromUTF8(gen.recording->name.c_str()) : juce::String(profiles[parent.profile]))+"   /   "+juce::String(parent.seed);
         for (size_t n=0;n<i;++n) {
             const auto& older=lab.history[n];
             for (size_t k=0;k<older.size;++k)
@@ -321,6 +328,56 @@ void Editor::labHistory() {
         });
 }
 
+void Editor::sampleMenu() {
+    const auto* gen=lab.generation();
+    if (!lab.open || !gen || !gen->recording) { chooseSample(); return; }
+    juce::PopupMenu popup;
+    popup.addItem(1,"Grow on towards "+juce::String::fromUTF8(gen->recording->name.c_str()));
+    popup.addItem(2,"Choose another recording...");
+    popup.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withTargetScreenArea({juce::Desktop::getMousePosition().x,juce::Desktop::getMousePosition().y,1,1}),
+        [self=juce::Component::SafePointer<Editor>(this),recording=gen->recording](int id) {
+            if (!self || !id) return;
+            if (id==1) self->grow(recording); else self->chooseSample();
+        });
+}
+void Editor::chooseSample() {
+    chooser=std::make_unique<juce::FileChooser>("Choose a recording of one note or hit",juce::File{},"*.wav;*.aif;*.aiff");
+    chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,
+        [self=juce::Component::SafePointer<Editor>(this)](const juce::FileChooser& dialog) {
+            if (self && dialog.getResult()!=juce::File{}) self->growFrom(dialog.getResult());
+        });
+}
+void Editor::growFrom(const juce::File& file) {
+    if (lab.running()) { announce("Wait for the present search or leave the Lab to stop it"); return; }
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    if (!reader || reader->numChannels<1 || !(reader->sampleRate>=8000)) { announce("Cannot read "+file.getFileName()+". Use WAV or AIFF."); return; }
+    const int size=static_cast<int>(std::min<juce::int64>(reader->lengthInSamples,static_cast<juce::int64>(reader->sampleRate*20)));
+    juce::AudioBuffer<float> sound(static_cast<int>(std::min(2u,reader->numChannels)),std::max(1,size));
+    sound.clear();
+    if (!reader->read(&sound,0,size,0,true,true)) { announce("Cannot read "+file.getFileName()); return; }
+    std::vector<float> mono(static_cast<size_t>(sound.getNumSamples()));
+    for (int c=0;c<sound.getNumChannels();++c)
+        for (int i=0;i<sound.getNumSamples();++i) mono[static_cast<size_t>(i)]+=sound.getSample(c,i)/static_cast<float>(sound.getNumChannels());
+    auto recording=record(mono,reader->sampleRate,file.getFileNameWithoutExtension().substring(0,40).toStdString());
+    if (!recording) { announce(file.getFileName()+" is silent or too short"); return; }
+    grow(recording);
+}
+void Editor::grow(std::shared_ptr<const Recording> recording) {
+    enableMorph(false);
+    morphOpen=false;
+    synth.audition.stop();
+    lab.open=true;
+    lab.grow(synth.snapshot(),std::move(recording));
+    status.clear();
+    repaint();
+}
+bool Editor::isInterestedInFileDrag(const juce::StringArray& files) {
+    return files.size()==1 && juce::File(files[0]).hasFileExtension("wav;aif;aiff");
+}
+void Editor::filesDropped(const juce::StringArray& files,int,int) { growFrom(juce::File(files[0])); }
+
 void Editor::labAction(Point p) {
     auto gen=lab.generation();
     if (backBox.contains(p)) {
@@ -333,6 +390,12 @@ void Editor::labAction(Point p) {
     if (labAmount.contains(p)) { sliding=true; setAmount(p.x); return; }
     if (labScope.contains(p)) { localScope=!localScope; repaint(); return; }
     if (runBox.contains(p)) { generateChildren(); return; }
+    if (sampleLab.contains(p) && !lab.running()) { sampleMenu(); return; }
+    if (playParent.contains(p) && gen && gen->recording) {
+        lab.heard=8;
+        synth.audition.play(gen->recording->samples.data());
+        repaint(); return;
+    }
     if (playParent.contains(p)) { listen(gen ? gen->parent.genome : current,8); return; }
     if (crossLab.contains(p) && donor) { crossMenu(); return; }
     if (!gen) return;
@@ -763,6 +826,7 @@ void Editor::mouseDown(const juce::MouseEvent& e) {
         }
         hint.clear(); repaint(); return;
     }
+    if (sampleBox.contains(p)) { sampleMenu(); return; }
     if (labBox.contains(p)) {
         lab.open=true;
         if (!lab.generation()) generateChildren();
@@ -876,13 +940,14 @@ juce::String Editor::hintAt(Point p) const {
     if (previousBox.contains(p) || nextBox.contains(p)) return "Previous or next finished sound";
     if (seedButton.contains(p) || seedBox.contains(p)) return "Breeds another sound of the same profile. The same seed always gives the same sound.";
     if (syncBox.contains(p)) return "Locks LFO rate and echo time to note values of the host tempo";
-    if (lab.open) return {};
+    if (lab.open) return sampleLab.contains(p) ? "Searches for genomes that sound like a recording. Locked genes stay. You can also drop a file here." : juce::String();
     if (openBox.contains(p) || saveBox.contains(p)) return "Loads or saves this sound as a .helix file";
     if (scopeBox.contains(p)) return "Mutates and crosses all genes, or only the family of the selected gene";
     if (amountBar.contains(p)) return "How far a mutation may move the genes";
     if (mutateBox.contains(p)) return "Changes the sound at random. Locked genes stay. Undo brings it back.";
     if (donorBox.contains(p)) return "Remembers the current sound as second parent";
     if (crossBox.contains(p)) return donor ? "Mixes the genes of the current sound with parent B" : "Store a second parent first";
+    if (sampleBox.contains(p)) return "Finds eight sounds that come close to a recording. You can also drop a WAV or AIFF file here.";
     if (labBox.contains(p)) return "Renders eight different children of this sound to compare";
     if (morphBox.contains(p)) return "Blend two to four sounds and automate the XY pad";
     if (lockBox.contains(p)) return "A locked gene survives mutation and crossing. Shift locks its whole family.";

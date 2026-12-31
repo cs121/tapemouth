@@ -1,5 +1,6 @@
 #pragma once
 #include "Synth.h"
+#include "genetics/Growth.h"
 #include <atomic>
 
 namespace helix {
@@ -8,9 +9,12 @@ class Audition {
     Synth player;
     std::array<std::atomic<float>,total> packet{};
     std::atomic<int> key{-1};
+    std::atomic<const float*> tape{nullptr};  // belongs to the Lab, which keeps it as long as the plug-in lives
     std::atomic<unsigned> version{0};
     unsigned consumed=0;
     Values pending{};
+    const float *pendingTape=nullptr, *taped=nullptr;
+    double tapeStep=.5;
     int pendingNote=-1, note=-1, ageFrames=0, releaseAt=0, endAt=0, fadeLength=1, fadeOut=0;
     float peak=0;
     void receive() noexcept {
@@ -19,10 +23,12 @@ class Audition {
         Values v;
         for (size_t j=0; j<total; ++j) v[j]=packet[j].load();
         int n=key.load();
+        const float* t=tape.load();
         if (version.load()!=seq) return;
         consumed=seq;
         pending=v;
         pendingNote=n;
+        pendingTape=t;
         if (note>=0 && fadeOut==0) fadeOut=fadeLength;
     }
 public:
@@ -30,6 +36,13 @@ public:
         version.fetch_add(1);
         for (size_t j=0; j<total; ++j) packet[j].store(g.values[j]);
         key.store(midiNote);
+        tape.store(nullptr);
+        version.fetch_add(1);
+    }
+    void play(const float* recording) noexcept {
+        version.fetch_add(1);
+        key.store(0);
+        tape.store(recording);
         version.fetch_add(1);
     }
     void tempo(float bpm) noexcept { player.tempo(bpm); }
@@ -43,6 +56,7 @@ public:
     void prepare(double sr) {
         player.prepare(sr,initial().values);
         sr=std::isfinite(sr) ? std::clamp(sr,8000.,384000.) : 48000.;
+        tapeStep=Recording::rate/sr;
         releaseAt=static_cast<int>(sr*1.1);
         endAt=static_cast<int>(sr*1.85);
         fadeLength=static_cast<int>(sr*.005);
@@ -59,14 +73,22 @@ public:
                 note=pendingNote;
                 pendingNote=-1;
                 ageFrames=0;
-                player.set(pending);
-                player.reset();
-                player.midi(0x90,note,103);
+                taped=pendingTape;
+                if (!taped) {
+                    player.set(pending);
+                    player.reset();
+                    player.midi(0x90,note,103);
+                }
             }
-            if (ageFrames==releaseAt) player.midi(0x80,note,0);
+            if (ageFrames==releaseAt && !taped) player.midi(0x80,note,0);
             int n=std::min({64,frames-i,(ageFrames<releaseAt ? releaseAt : endAt)-ageFrames});
             if (fadeOut>0) n=std::min(n,fadeOut);
-            player.render(a,b,n);
+            if (!taped) player.render(a,b,n);
+            else for (int j=0;j<n;++j) {
+                const double at=(ageFrames+j)*tapeStep;
+                const int k=static_cast<int>(at);
+                a[j]=b[j]=k+1<Recording::frames ? std::lerp(taped[k],taped[k+1],static_cast<float>(at-k)) : 0.f;
+            }
             for (int j=0; j<n; ++j,++i,++ageFrames) {
                 float gain=static_cast<float>(std::min({fadeLength,endAt-ageFrames,
                     fadeOut>0 ? fadeOut-j : fadeLength}))/static_cast<float>(fadeLength);

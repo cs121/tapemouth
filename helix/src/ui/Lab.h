@@ -1,5 +1,6 @@
 #pragma once
-#include "genetics/Evolution.h"
+#include "genetics/Growth.h"
+#include <functional>
 #include <thread>
 #include <optional>
 #include <vector>
@@ -16,15 +17,18 @@ public:
     Generation* generation() { return shown<0 ? nullptr : &history[static_cast<size_t>(shown)]; }
     bool running() const { return worker.joinable(); }
     void start(Genome parent,float amount,int family) {
-        if (running()) return;
-        progress.store(0);
-        ready.store(false);
-        heard=-1;
-        worker=std::jthread([this,parent,amount,family,seq=sequence++](std::stop_token stop) {
-            try { staging=evolve(parent,amount,family,seq,stop,&progress); }
-            catch (...) { staging={}; }
-            ready.store(true,std::memory_order_release);
-        });
+        run([this,parent,amount,family,seq=sequence](std::stop_token stop) { return evolve(parent,amount,family,seq,stop,&progress); });
+        growing=false;
+    }
+    // Looks for the sound of a recording, or goes on from the generation that already did.
+    void grow(Genome parent,std::shared_ptr<const Recording> recording) {
+        if (running() || !recording) return;
+        std::vector<Genome> more;
+        if (auto* g=generation(); g && g->recording==recording)
+            for (size_t i=0;i<g->size;++i) more.push_back(g->children[i].genome);
+        takes.push_back(recording);
+        run([this,parent,recording,more,seq=sequence](std::stop_token stop) { return helix::grow(parent,recording,seq,more,stop,&progress); });
+        growing=true;
     }
     bool poll() {
         if (!running() || !ready.load(std::memory_order_acquire)) return false;
@@ -41,8 +45,21 @@ public:
         return true;
     }
     void cancel() { if (running()) worker.request_stop(); }
-    bool failed=false;
+    bool failed=false, growing=false;
 private:
+    void run(std::function<Generation(std::stop_token)> job) {
+        if (running()) return;
+        ++sequence;
+        progress.store(0);
+        ready.store(false);
+        heard=-1;
+        worker=std::jthread([this,job=std::move(job)](std::stop_token stop) {
+            try { staging=job(stop); }
+            catch (...) { staging={}; }
+            ready.store(true,std::memory_order_release);
+        });
+    }
+    std::vector<std::shared_ptr<const Recording>> takes;  // kept to the end, because the audio thread may still play one
     uint32_t sequence=0;
     Generation staging;
     std::atomic<bool> ready{false};

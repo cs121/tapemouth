@@ -7,9 +7,14 @@
 - 40 aufgenommene Instrumente zum Nachladen in der Library: Klaviere, E-Pianos, Orgel, Cembalo, Bässe, Gitarren, Streicher, Bläser und Mallets.
 - Neuer Synthesizer: Wavetables mit eigenem Import, Saiten- und Körpermodell, zweites Filter, zweite Hüllkurve, zwei LFOs, freie Modulation, Mono und Legato mit Glide. Sägezahn, Rechteck und Dreieck klingen auch in hohen Lagen sauber, **Drive** erzeugt weniger Störgeräusche.
 - Fünf eigene VST3-Instrumente sind fest im Programm enthalten: Euclidean Drone, Vault Resonance, Slice Sampler, Material Resonator und HELIX. Sie laufen auch in anderen Hosts.
-- Die fünf Instrumente haben gruppierte Fenster mit Einheiten, Undo und zusammen 76 Presets. Drone, Muster und Echos folgen auf Wunsch dem Songtempo. Der Slice Sampler zerlegt Loops und hat eigene Klangregler je Pad.
+- Die fünf Instrumente haben gruppierte Fenster mit Einheiten, Undo und zusammen 84 Presets. Drone, Muster und Echos folgen auf Wunsch dem Songtempo. Der Slice Sampler zerlegt Loops und hat eigene Klangregler je Pad.
 - Slice Sampler: Ende und Anschlagstärke-Ebenen je Pad. Im Mixer lässt er sich in 16 Pad-Kanäle aufklappen.
 - Vault Resonance: vier Szenen mit **Morph**, **Tension**, eigene Pegel für Pad und Rufe, Häufigkeit, Tiefe und Panorama je Ruf und eine eigene Raumaufnahme.
+- Euclidean Drone, Vault Resonance, Slice Sampler und Material Resonator: zwei gezeichnete Kurven im Songtempo, Anschlagstärke, Tonhöhe, Modulationsrad, Aftertouch und Zufall bewegen jeden stufenlosen Regler. Quelle auf den Regler ziehen genügt.
+- HELIX: **From sample…** sucht zu einer Aufnahme acht Klänge, die ihr nahekommen und sich weiter züchten lassen.
+- Material Resonator: Eine Aufnahme liefert bis zu 24 Teiltöne als Körper.
+- Slice Sampler: **Kit from Folder…** stellt aus einem Ordner ein Kit zusammen, **Chance** und **Repeat** variieren das Muster.
+- Euclidean Drone: **Harmony** verteilt Grains auf Akkordtöne. Vault Resonance: **Freeze** hält den Hall an.
 - HELIX: **Morphing Lab** mischt zwei bis vier Klänge auf einem XY-Feld.
 - Exporte enthalten den vollständigen Ausklang von VST3-Instrumenten. Eingebaute Muster enden mit dem Song.
 - **Vary** in den VST3-Instrumenten ändert den Klang jetzt immer. Bisher blieb er gelegentlich gleich.
@@ -41,6 +46,7 @@
 - Plug-ins laden im Hintergrund. Bisher stand das Fenster dabei still.
 - Eine Änderung, die das Projekt unlesbar machen würde, nimmt das Programm sofort zurück.
 - Die Engine stürzt beim Entfernen eines Plug-ins nicht mehr gelegentlich ab.
+- **Musical Typing** schließt sich mit dem Hauptfenster.
 - Fenster **Edit Instrument…** mit allen Reglern, Tastaturkarte und Wellenform.
 - 176 Synthesizer-Patches in elf Kategorien, alle nach Messung ähnlich laut, ersetzen die alten. Nachgeahmte Naturinstrumente heißen jetzt „Synth …“. Spuren in vorhandenen Projekten behalten ihre Einstellungen, können aber etwas anders klingen.
 - Aufnahmen überstehen es, wenn die Festplatte bis zu zehn Sekunden hängt. Bisher endete die Aufnahme nach rund einer Sekunde.

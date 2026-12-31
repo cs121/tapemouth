@@ -4,7 +4,7 @@ namespace tapemouth {
 
 // ---------------------------------------------------------------------- parameters
 Parameter::Parameter(const juce::String& id, const juce::String& name, float low, float high, float start, Look l)
-    : AudioParameterFloat({id, 1}, name, {low, high, l.step, l.skew}, start), look(std::move(l)),
+    : AudioParameterFloat({id, 1}, name, {low, high, l.step, l.skew}, start, juce::AudioParameterFloatAttributes().withAutomatable(l.automate)), look(std::move(l)),
       label(look.label ? juce::String(look.label) : name), initial(start) {}
 
 int Parameter::getNumSteps() const {
@@ -56,8 +56,35 @@ const float& Instrument::knob(const juce::String& id, const juce::String& name, 
     if (!look.choices.isEmpty()) look.step = 1, look.smooth = false;
     auto* p = new Parameter(id, name, low, high, initial, std::move(look));
     addParameter(p);
-    controls.push_back({p, initial});
+    controls.push_back({.parameter = p, .value = initial, .code = Control::codeOf(id)});
     return controls.back().value;
+}
+
+void Instrument::addMotion() {
+    static const float pi = std::numbers::pi_v<float>;
+    for (int k = 0; k < Motion::curves; ++k) {
+        auto& c = motion.curve[size_t(k)];
+        const auto id = "curve" + juce::String(k + 1), name = "Curve " + juce::String(k + 1);
+        c.length = &knob(id + "Length", name + " Length", 0, 8, k ? 3.f : 5.f, {.label = "Length", .help = "One pass of the curve in note values of the host tempo. Free uses Rate.",
+                         .choices = {"Free", "1/16", "1/8", "1/4", "1/2", "1 bar", "2 bars", "4 bars", "8 bars"}, .automate = false, .motion = true});
+        c.mode = &knob(id + "Mode", name + " Mode", 0, 2, 0, {.label = "Mode", .help = "Loop runs with the song. Restart begins again with every note. Once plays a single time per note, like an envelope.",
+                       .choices = {"Loop", "Restart", "Once"}, .automate = false, .motion = true});
+        c.rate = &knob(id + "Rate", name + " Rate", 0.02f, 20, 1, {.skew = 0.35f, .label = "Rate", .unit = "Hz", .help = "Speed of the curve while Length is Free.", .motion = true});
+        c.smooth = &knob(id + "Smooth", name + " Smooth", 0, 1, 1, {.label = "Smooth", .help = "0 % jumps from step to step, 100 % glides.", .motion = true});
+        for (int i = 0; i < Motion::points; ++i) {
+            const float x = float(i) / Motion::points;
+            c.point[size_t(i)] = &knob(id + "Point" + juce::String(i + 1), name + " Point " + juce::String(i + 1), 0, 1, k ? 1 - x : 0.5f - 0.5f * std::cos(2 * pi * x),
+                                       {.help = "Height of one point of the drawn curve.", .smooth = false, .automate = false, .motion = true});
+        }
+    }
+    for (int n = 0; n < Motion::slots; ++n) {
+        auto& s = motion.slot[size_t(n)];
+        const auto id = "mod" + juce::String(n + 1), name = "Modulation " + juce::String(n + 1);
+        s.source = &knob(id + "Source", name + " Source", 0, Motion::count - 1, 0, {.help = "What moves the dial.",
+                         .choices = {"Off", "Curve 1", "Curve 2", "Velocity", "Key", "Wheel", "Pressure", "Random"}, .automate = false, .motion = true});
+        s.target = &knob(id + "Target", name + " Target", 0, 65535, 0, {.step = 1, .help = "Code of the dial that is moved.", .smooth = false, .automate = false, .motion = true});
+        s.amount = &knob(id + "Amount", name + " Amount", -1, 1, 0, {.help = "How far the dial is moved, as a part of its whole turn.", .motion = true});
+    }
 }
 
 Parameter* Instrument::find(const juce::String& id) const {
@@ -94,22 +121,75 @@ void Instrument::reset() {
     fresh = true;
     serial = 0;
     random = {};
+    motion.random = {};
+    motion.now = motion.aim = {};
+    for (auto& c : motion.curve) c.phase = 0;
 }
 
 void Instrument::tick(bool snap) {
     for (auto& c : controls) {
         const float target = c.parameter->get();
-        const float gap = target - c.value;
-        if (snap || !c.parameter->look.smooth || std::abs(gap) < 1.e-4f * (c.parameter->range.end - c.parameter->range.start)) c.value = target;
-        else c.value += smoothing * gap;
+        const float gap = target - c.base;
+        if (snap || !c.parameter->look.smooth || std::abs(gap) < 1.e-4f * (c.parameter->range.end - c.parameter->range.start)) c.base = target;
+        else c.base += smoothing * gap;
+        c.value = c.base;
     }
     bend += smoothing * (bendTarget - bend);
     wheel += smoothing * (wheelTarget - wheel);
     if (std::abs(bendTarget - bend) < 1.e-5f) bend = bendTarget;
+    move(snap);
     control();
 }
 
+void Instrument::move(bool snap) {
+    auto& m = motion;
+    if (!m.slot[0].source) return;
+    bool used = false;
+    for (auto& s : m.slot) used |= *s.source > 0 && *s.amount != 0;
+    m.aim[Motion::wheel] = wheelTarget;
+    for (int k = 0; k < Motion::curves; ++k) {
+        auto& c = m.curve[size_t(k)];
+        const int length = int(*c.length), mode = int(*c.mode);
+        static constexpr double beats[] = {0, 0.25, 0.5, 1, 2};
+        const double turn = length < 5 ? beats[length] : transport.bar * double(1 << (length - 5));
+        if (length && mode == Motion::loop && transport.playing) {
+            const double x = transport.ppq / turn;
+            c.phase = x - std::floor(x);
+        } else if (!snap) {
+            c.phase += kTick / double(rate) * (length ? (transport.bpm > 0 ? transport.bpm : 120.) / (60 * turn) : double(*c.rate));
+            c.phase = mode == Motion::once ? std::min(1., c.phase) : c.phase - std::floor(c.phase);
+        }
+        c.shown.store(float(c.phase), std::memory_order_relaxed);
+        if (!used) continue;
+        std::array<float, Motion::points> p;
+        for (size_t i = 0; i < p.size(); ++i) p[i] = *c.point[i];
+        m.aim[size_t(Motion::curve1 + k)] = Motion::Curve::at(c.phase, *c.smooth, mode != Motion::once, p);
+    }
+    const float lag = snap ? 1.f : 1 - std::exp(-float(kTick) / (0.003f * rate));  // corners must not click
+    for (size_t i = 0; i < m.now.size(); ++i) m.now[i] += lag * (m.aim[i] - m.now[i]);
+    for (auto& s : m.slot) {
+        if (const int code = int(*s.target); code != s.code) {
+            s.code = code;
+            s.control = nullptr;
+            for (auto& c : controls) if (c.code == code && c.movable()) s.control = &c;
+        }
+        const float moved = s.control ? *s.amount * m.now[size_t(*s.source)] : 0;
+        s.shown.store(moved, std::memory_order_relaxed);
+        if (moved != 0) s.control->offset += moved;
+    }
+    for (auto& s : m.slot) if (s.control && s.control->offset != 0) {
+        auto& c = *s.control;
+        const auto& range = c.parameter->range;
+        c.value = range.convertFrom0to1(std::clamp(range.convertTo0to1(std::clamp(c.base, range.start, range.end)) + c.offset, 0.f, 1.f));
+        c.offset = 0;
+    }
+}
+
 void Instrument::on(int key, float velocity) {
+    motion.aim[Motion::velocity] = velocity;
+    motion.aim[Motion::key] = std::clamp(float(key - 60) / 36, -1.f, 1.f);
+    motion.aim[Motion::chance] = motion.random.bipolar();
+    for (auto& c : motion.curve) if (c.mode && int(*c.mode) != Motion::loop) c.phase = 0;
     if (fresh && active() == 0) tick(true);  // nothing sounds: start with the exact settings
     fresh = false;
     down.set(size_t(key));
@@ -198,9 +278,10 @@ void Instrument::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuffer&
         }
     };
     for (const auto event : midi) {
-        if (event.numBytes != 3 || event.samplePosition >= audio.getNumSamples()) continue;
+        const bool pressed = event.numBytes == 2 && (event.data[0] & 0xf0) == 0xd0;
+        if ((event.numBytes != 3 && !pressed) || event.samplePosition >= audio.getNumSamples()) continue;
         until(std::max(offset, event.samplePosition));
-        const int a = event.data[1] & 127, b = event.data[2] & 127;
+        const int a = event.data[1] & 127, b = pressed ? 0 : event.data[2] & 127;
         switch (event.data[0] & 0xf0) {
             case 0x90: if (b) on(a, float(b) / 127); else off(a); break;
             case 0x80: off(a); break;
@@ -211,10 +292,11 @@ void Instrument::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuffer&
                     if (!pedal) for (int key = 0; key < 128; ++key) if (pedalled.test(size_t(key))) note(key, 0);
                     if (!pedal) pedalled.reset();
                 }
-                if (a == 121) wheelTarget = 0, bendTarget = 1;
+                if (a == 121) wheelTarget = 0, bendTarget = 1, motion.aim[Motion::pressure] = 0;
                 if (a == 123) allOff();
                 if (a == 120) { const auto last = out; reset(); cut.add(last); }
                 break;
+            case 0xd0: motion.aim[Motion::pressure] = float(a) / 127; break;
             case 0xe0: bendTarget = ratio(float(a + 128 * b - 8192) / 4096); break;
         }
     }
@@ -260,7 +342,7 @@ void Instrument::publish(const Bank& bank) {
     ++bankRevision;
 }
 
-SamplePtr Instrument::load(const juce::File& file, juce::String& problem) const {
+SamplePtr Instrument::load(const juce::File& file, juce::String& problem) {
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
@@ -363,6 +445,108 @@ juce::String Instrument::slice(const juce::File& file) {
     publish(bank);
     updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
     return juce::String(int(marks.size())) + (even ? " equal slices" : " slices at the onsets") + " on pads 1-" + juce::String(int(marks.size()));
+}
+
+// ---------------------------------------------------------------------- kits
+namespace {
+enum Role { kick, rim, snare, clap, tom, closed, open, perc, crash, ride, roles, unusable = -1 };
+constexpr Role kRoles[16] = {kick, rim, snare, clap, snare, tom, closed, tom, closed, tom, open, perc, tom, crash, perc, ride};
+
+// The name tells most of it. Otherwise length and spectrum decide.
+Role roleOf(const juce::File& file) {
+    const auto name = file.getFileNameWithoutExtension().toLowerCase();
+    if (name.contains("loop") || name.contains("bpm")) return unusable;
+    const std::pair<const char*, Role> words[] = {
+        {"kick", kick}, {"bassdrum", kick}, {"bass drum", kick}, {"rim", rim}, {"sidestick", rim}, {"snare", snare}, {"clap", clap}, {"snap", clap},
+        {"openhat", open}, {"open hat", open}, {"open_hat", open}, {"hat open", open}, {"hihat open", open}, {"ohh", open}, {"hat_open", open}, {"hihat_open", open},
+        {"hat", closed}, {"chh", closed}, {"hh", closed}, {"tom", tom}, {"crash", crash}, {"cymbal", crash}, {"splash", crash}, {"china", crash}, {"ride", ride},
+        {"perc", perc}, {"conga", perc}, {"bongo", perc}, {"cowbell", perc}, {"shaker", perc}, {"tamb", perc}, {"clave", perc}, {"wood", perc}, {"block", perc}};
+    for (const auto& [word, role] : words) if (name.contains(word)) return role;
+    const auto first = name.retainCharacters("abcdefghijklmnopqrstuvwxyz").substring(0, 2);
+    if (first == "bd") return kick;
+    if (first == "sd") return snare;
+    if (first == "oh") return open;
+
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    if (!reader || reader->sampleRate < 8000 || reader->numChannels < 1) return unusable;
+    const auto hz = float(reader->sampleRate);
+    const int size = int(std::min<juce::int64>(reader->lengthInSamples, juce::int64(1.5f * hz)));
+    if (size < 64) return unusable;
+    juce::AudioBuffer<float> sound(1, size);
+    if (!reader->read(&sound, 0, size, 0, true, false)) return unusable;
+    const auto* x = sound.getReadPointer(0);
+    const float peak = sound.getMagnitude(0, size), slow = 1 - std::exp(-tau * 150 / hz), fast = 1 - std::exp(-tau * std::min(0.4f, 5000 / hz));
+    if (peak < 1.e-4f) return unusable;
+    float low = 0, lower = 0, high = 0;
+    double all = 0, deep = 0, bright = 0;
+    int last = 0, crossings = 0;
+    for (int i = 0; i < size; ++i) {
+        low += slow * (x[i] - low);
+        lower += slow * (low - lower);
+        high += fast * (x[i] - high);
+        all += x[i] * x[i];
+        deep += lower * lower;
+        bright += (x[i] - high) * (x[i] - high);
+        if (std::abs(x[i]) > 0.03f * peak) last = i;
+        if (i && (x[i] > 0) != (x[i - 1] > 0)) ++crossings;
+    }
+    const float seconds = float(last) / hz, bass = float(deep / all), air = float(bright / all), rate = float(crossings) * hz / float(2 * size);
+    if (bass > 0.3f) return seconds < 1.2f ? kick : unusable;
+    if (air > 0.35f) return seconds < 0.16f ? closed : seconds < 0.7f ? open : crash;
+    if (seconds < 0.06f) return rim;
+    if (rate < 500) return tom;
+    return rate > 1800 ? snare : perc;
+}
+}
+
+std::array<juce::File, 16> Instrument::choose(const juce::File& folder, uint32_t seed, const std::atomic<bool>& stop, int& found) {
+    std::vector<juce::File> files;
+    for (const auto& entry : juce::RangedDirectoryIterator(folder, true, "*.wav;*.aif;*.aiff;*.flac", juce::File::findFiles, juce::File::FollowSymlinks::no)) {
+        if (stop || files.size() >= 20000) break;
+        if (entry.getFileSize() < 4 * 1024 * 1024) files.push_back(entry.getFile());  // longer ones are loops
+    }
+    std::sort(files.begin(), files.end());  // the order of a disk is not the same everywhere
+    Random random{seed | 1};
+    for (size_t i = files.size(); i > 1; --i) std::swap(files[i - 1], files[std::min(i - 1, size_t(random.unit() * float(i)))]);
+    std::array<std::vector<juce::File>, roles> byRole;
+    std::array<int, roles> wanted{};
+    for (auto role : kRoles) ++wanted[size_t(role)];
+    found = 0;
+    for (size_t i = 0; i < files.size() && i < 1500 && !stop; ++i) {
+        bool complete = true;
+        for (size_t r = 0; r < roles; ++r) complete &= int(byRole[r].size()) >= wanted[r];
+        if (complete) break;
+        ++found;
+        if (const auto role = roleOf(files[i]); role != unusable) byRole[size_t(role)].push_back(files[i]);
+    }
+    std::array<juce::File, 16> kit;
+    for (size_t pad = 0; pad < 16; ++pad) {
+        auto& list = byRole[size_t(kRoles[pad])];
+        if (list.empty()) continue;
+        kit[pad] = list.back();
+        list.pop_back();
+    }
+    return kit;
+}
+
+juce::String Instrument::fill(const std::array<juce::File, 16>& kit) {
+    Bank bank;
+    int count = 0;
+    for (size_t pad = 0; pad < kit.size() && int(pad) < groups; ++pad) {
+        if (kit[pad] == juce::File{}) continue;
+        juce::String problem;
+        auto s = load(kit[pad], problem);
+        if (!s || bank.bytes() + s->bytes() > maxBytes) continue;
+        bank.slots[pad * size_t(variants)] = std::move(s);
+        ++count;
+    }
+    if (!count) return "No drum sounds found in this folder.";
+    const juce::ScopedLock lock(edits);
+    publish(bank);
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+    return "New kit with " + juce::String(count) + " recordings. Open the button again for another one.";
 }
 
 SamplePtr Instrument::shown(int group) {

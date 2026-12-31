@@ -1,6 +1,7 @@
 #pragma once
 #include "Genome.h"
 #include <atomic>
+#include <memory>
 #include <stop_token>
 
 namespace helix {
@@ -15,6 +16,7 @@ struct Candidate {
     float score=0, distance=0;
     int rating=0;
 };
+struct Recording;
 struct Generation {
     Candidate parent;
     std::array<Candidate,8> children{};
@@ -22,6 +24,7 @@ struct Generation {
     float strength=0;
     int family=-1;
     uint32_t sequence=0;
+    std::shared_ptr<const Recording> recording;  // what the children were grown from
 };
 constexpr int auditionNote(int profile) { return profile==12 ? 40 : profile==14 ? 48 : 60; }
 Traits analyse(const float* left, const float* right, int frames, float sampleRate, float pitchHz);

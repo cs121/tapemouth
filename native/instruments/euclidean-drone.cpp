@@ -100,6 +100,9 @@ class EuclideanDrone final : public Instrument {
     const float& pan = knob("pan", "Pan spread", 0, 1, 0.3f, {.label = "Width", .help = "Random stereo position per grain."});
     const float& shape = knob("shape", "Window", 0, 1, 0, {.help = "Soft fades grains in and out smoothly, Triangle is a little sharper.", .choices = {"Soft", "Triangle"}});
 
+    const float& harmony = knob("harmony", "Harmony", 0, 5, 0, {.help = "Grains also sound on other notes of this chord or scale.", .choices = {"Off", "Oct", "5th", "Major", "Minor", "Penta"}});
+    const float& harmonyMix = knob("harmonyMix", "Harmony amount", 0, 1, 0.5f, {.label = "Amount", .help = "How many grains leave the played note for the harmony."});
+
     const float& cutoff = knob("cutoff", "Cutoff", 20, 20000, 800, {.step = 1, .skew = 0.3f, .unit = "Hz", .help = "Low-pass filter between two hits of the Filter lane."});
     const float& resonance = knob("resonance", "Resonance", 0, 1, 0.15f, {.help = "Emphasis at the cutoff frequency.", .legacy = 0});
     const float& attack = knob("attack", "Attack", 0.005f, 5, 0.08f, {.step = 0.005f, .skew = 0.45f, .unit = "s", .help = "Fade-in of a note.", .smooth = false});
@@ -198,7 +201,13 @@ class EuclideanDrone final : public Instrument {
         const int turn = transpose.index(v.phase);
         const double step = v.phase * transpose.count;
         const float shift = turn >= 0 && step - int(step) < 0.45 ? *intervals[turn % 4] : 0;
-        g.speed = ratio(float(v.key - 45) + shift + spread * v.random.bipolar()) * float(s.rate) / rate;
+        float other = 0;
+        if (harmony > 0 && v.random.unit() < harmonyMix) {
+            static constexpr std::array<std::array<signed char, 8>, 5> notes{{{-12, 12, -12, 12, -12, 12, 24, 12}, {-12, -5, 7, 12, 19, 7, 12, -5},
+                {-12, -8, -5, 4, 7, 12, 16, 19}, {-12, -9, -5, 3, 7, 12, 15, 19}, {-12, -8, -5, -3, 2, 4, 7, 9}}};
+            other = notes[size_t(harmony) - 1][size_t(v.random.unit() * 8) & 7];
+        }
+        g.speed = ratio(float(v.key - 45) + shift + other + spread * v.random.bipolar()) * float(s.rate) / rate;
         double at = v.phase + position + (spray + 1.96f * amount) * v.random.bipolar() * float(s.rate) / float(length);
         at -= std::floor(at);
         // Recordings rarely loop cleanly: keep the grain inside, if the part is long enough for it.
@@ -251,7 +260,7 @@ class EuclideanDrone final : public Instrument {
     Design design() const override {
         return {1000, 700, {
             {"Source", {16, 64, 476, 210}, kCyan, {"source", "position", "pitch", "reverse"}, 4},
-            {"Grains", {504, 64, 480, 210}, kViolet, {"grainSize", "density", "spray", "spread", "pan", "shape"}, 6},
+            {"Grains", {504, 64, 480, 210}, kViolet, {"grainSize", "density", "spray", "spread", "pan", "shape", "harmony", "harmonyMix"}, 8},
             {"Tone", {16, 286, 476, 116}, kBlue, {"cutoff", "resonance", "attack", "release", "space", "level"}, 6},
             {"Cycle", {504, 286, 240, 116}, kMint, {"sync", "bars", "cycle"}, 3},
             {"Filter", {16, 414, 968, 44}, kBlue, {}}, {"Texture", {16, 462, 968, 44}, kViolet, {}},
@@ -275,6 +284,12 @@ class EuclideanDrone final : public Instrument {
             {"Ambient/Glass Garden", {{"source", 3}, {"cutoff", 2600}, {"depth", 1.8f}, {"grainSize", 260}, {"density", 18}, {"interval1", 12}, {"interval2", 7}, {"interval3", 19}, {"interval4", 24}, {"transposeSteps", 11}, {"transposeHits", 5}, {"space", 0.62f}, {"release", 1.8f}, {"texture", 0.4f}}},
             {"Ambient/Distant Choir", {{"source", 2}, {"cutoff", 1200}, {"depth", 1.4f}, {"attack", 0.9f}, {"release", 2.2f}, {"spread", 0.12f}, {"space", 0.7f}, {"textureHits", 1}, {"texture", 0.5f}, {"bend", 0.4f}, {"interval1", 7}, {"interval2", 12}, {"interval3", -5}, {"interval4", 5}}},
             {"Ambient/Weather Front", {{"source", 4}, {"cutoff", 600}, {"depth", 3}, {"filterSteps", 13}, {"filterHits", 5}, {"resonance", 0.55f}, {"attack", 1.2f}, {"release", 2.5f}, {"transposeHits", 0}, {"bend", 4}, {"pan", 0.8f}, {"space", 0.5f}}},
+            {"Ambient/Fifth Halo", routed({{"source", 1}, {"harmony", 2}, {"harmonyMix", 0.6f}, {"cutoff", 900}, {"depth", 1.2f}, {"attack", 0.9f}, {"release", 2.6f}, {"transposeHits", 0}, {"space", 0.6f}, {"pan", 0.7f}, {"curve1Length", 8}, {"curve2Length", 7}},
+                {{Motion::curve1, "position", 0.3}, {Motion::curve2, "cutoff", 0.16}, {Motion::wheel, "cutoff", 0.3}})},
+            {"Ambient/Minor Swarm", routed({{"source", 3}, {"harmony", 4}, {"harmonyMix", 0.8f}, {"cutoff", 1900}, {"depth", 1}, {"grainSize", 180}, {"density", 24}, {"spray", 0.8f}, {"transposeHits", 0}, {"space", 0.55f}, {"attack", 0.5f}, {"release", 2}, {"curve1Length", 7}},
+                {{Motion::curve1, "harmonyMix", -0.6}, {Motion::velocity, "cutoff", 0.15}})},
+            {"Rhythmic/Drawn Gate", drawn(routed({{"harmony", 1}, {"harmonyMix", 0.3f}, {"cutoff", 500}, {"depth", 0.6f}, {"attack", 0.02f}, {"release", 0.4f}, {"level", 0.1f}, {"grainSize", 160}, {"density", 40}, {"textureHits", 0}, {"bend", 0}, {"transposeHits", 0}, {"space", 0.25f}, {"curve1Smooth", 0.12f}},
+                {{Motion::curve1, "level", 0.65}, {Motion::curve1, "cutoff", 0.3}}), 1, {1, 0.1, 0.55, 0.1, 0.8, 0.1, 1, 0.3})},
             {"Rhythmic/Eight Three Pulse", {{"bars", 2}, {"cutoff", 240}, {"depth", 4.6f}, {"filterSteps", 8}, {"filterHits", 3}, {"resonance", 0.4f}, {"grainSize", 120}, {"density", 40}, {"textureHits", 0}, {"bend", 0}, {"transposeSteps", 16}, {"transposeHits", 5}, {"space", 0.18f}, {"attack", 0.01f}, {"release", 0.3f}}},
             {"Rhythmic/String Machine", {{"source", 1}, {"bars", 2}, {"cutoff", 320}, {"depth", 4}, {"filterSteps", 16}, {"filterHits", 9}, {"resonance", 0.3f}, {"grainSize", 180}, {"density", 32}, {"textureHits", 0}, {"bend", 0}, {"transposeHits", 0}, {"space", 0.22f}, {"attack", 0.01f}}},
             {"Rhythmic/Polymeter Bells", {{"source", 3}, {"bars", 3}, {"cutoff", 700}, {"depth", 4}, {"filterSteps", 13}, {"filterHits", 5}, {"grainSize", 90}, {"density", 46}, {"transposeSteps", 11}, {"transposeHits", 7}, {"interval1", 12}, {"interval2", 7}, {"interval3", 24}, {"interval4", 15}, {"textureSteps", 9}, {"textureHits", 2}, {"bend", 0}, {"space", 0.4f}}},
@@ -287,7 +302,7 @@ class EuclideanDrone final : public Instrument {
         };
     }
 public:
-    EuclideanDrone() : Instrument(JucePlugin_Name, 1, 1) { namePreset("Magical Ambience"); }
+    EuclideanDrone() : Instrument(JucePlugin_Name, 1, 1) { namePreset("Magical Ambience"); addMotion(); }
     double getTailLengthSeconds() const override { return 12; }
 };
 

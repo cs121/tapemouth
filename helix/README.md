@@ -15,6 +15,14 @@ Eigenständiges Stereo-Instrument für Windows x64. VST3 und Standalone teilen s
 7. „Evolution Lab“ erzeugt acht Nachkommen. „Play“ spielt einen vor, „Use“ übernimmt ihn, „B“ merkt ihn zum Kreuzen vor, „Fav“ legt ihn zu den Favoriten.
 8. „Sync“ richtet das Echo nach dem Songtempo. Projekte aus früheren Ständen öffnen ohne Sync.
 
+## Klang aus einer Aufnahme
+
+„From sample…“ unter der Helix öffnet eine WAV- oder AIFF-Datei. Sie lässt sich auch ins Fenster ziehen. Am besten eignet sich ein einzelner Ton oder Schlag, ausgewertet werden die ersten 1,4 Sekunden. HELIX erkennt die Tonhöhe und sucht einige Sekunden lang im Hintergrund nach Genomen, die ähnlich klingen. Das Instrument bleibt dabei spielbar, „Back to DNA“ bricht ab.
+
+Danach zeigt das Evolution Lab bis zu acht Ergebnisse. „Play recording“ spielt zum Vergleich die Aufnahme, „Match“ nennt die gemessene Ähnlichkeit von Klangfarbe und Lautstärkeverlauf. „Use“ übernimmt einen Klang, „Grow on…“ sucht von den gezeigten Ergebnissen aus weiter. Gesperrte Gene behalten ihren Wert. Die Aufnahme selbst wird nicht im Projekt gespeichert.
+
+HELIX bildet die Aufnahme mit seinen eigenen Oszillatoren nach und spielt sie nicht ab. Sprache, Akkorde und ganze Loops trifft die Suche deshalb nur grob.
+
 ## Morphing Lab
 
 „Morphing Lab“ unter der Helix öffnet das XY-Feld. Beim ersten Öffnen ist A der aktive Klang. B übernimmt eine vorhandene Vergleichskopie. Ohne Vergleichskopie schlägt HELIX ein zweites Profil vor. Erst mit dem Ziehen im Feld oder „Morph on“ wird die Mischung hörbar.

@@ -65,6 +65,7 @@ class VaultResonance final : public Instrument {
     const float& morph = knob("morph", "Scene morph", 0, 1, 0, {.label = "Morph", .help = "Blends the current atmosphere into the selected scene."});
     const float& width = knob("width", "Call spread", 0, 1, 0.4f, {.label = "Spread", .help = "Spreads individual events across the stereo field and in depth.", .legacy = 0});
     const float& irMix = knob("irMix", "Room response", 0, 1, 0.28f, {.label = "IR mix", .help = "Mix of the imported impulse response, up to 8 seconds."});
+    const float& freeze = knob("freeze", "Freeze hall", 0, 1, 0, {.label = "Freeze", .help = "Holds what is in the hall for as long as it is on. New notes play over it.", .choices = kOffOn});
     struct EventSettings { const float &weight, &depth, &azimuth; };
     std::deque<EventSettings> events;
 
@@ -199,7 +200,8 @@ class VaultResonance final : public Instrument {
         echoTarget = std::clamp(float(60 * double(kBeats[size_t(division)]) / tempo) * rate, 32.f, 1.98f * rate);
         if (echo == 0) echo = echoTarget;
         brightness = blend(harmonics, target.light);
-        vault.setParameters({0.55f + 0.42f * hall, 0.35f, 0.42f * hall, 0.5f * (1 - 0.35f * hall), 1, 0});
+        const float held = freeze > 0 ? std::max(0.5f, float(hall)) : float(hall);
+        vault.setParameters({0.55f + 0.42f * held, 0.35f, 0.42f * held, 0.5f * (1 - 0.35f * held), 1, float(freeze)});
         shownPhase.store(calls[(nextCall + 7) % 8].source ? calls[(nextCall + 7) % 8].age / calls[(nextCall + 7) % 8].duration : -1.f, std::memory_order_relaxed);
     }
     void startCall(int key) {
@@ -351,7 +353,7 @@ class VaultResonance final : public Instrument {
             l[i] = std::tanh(signal.left);
             r[i] = std::tanh(signal.right);
         }
-        if (hall > 0) vault.processStereo(l, r, frames);
+        if (hall > 0 || freeze > 0) vault.processStereo(l, r, frames);
         if (auto* roomIR = static_cast<Room*>(preparedBank())) {
             float response[2 * kTick];
             for (int i = 0; i < frames; ++i) response[2 * i] = l[i], response[2 * i + 1] = r[i];
@@ -367,7 +369,7 @@ class VaultResonance final : public Instrument {
         return {1000, 778, {
             {"Pad", {16, 64, 480, 124}, kCyan, {"octave", "movement", "overtone", "texture", "harmonics"}, 5},
             {"Envelope", {508, 64, 476, 208}, kMint, {"attack", "hold", "decay", "sustain", "release"}, 5},
-            {"Space", {16, 200, 480, 208}, kBlue, {"hall", "space", "shimmer", "level", "sync", "division", "bpm", "irMix"}, 4},
+            {"Space", {16, 200, 480, 208}, kBlue, {"hall", "freeze", "shimmer", "irMix", "level", "space", "sync", "division", "bpm"}, 5},
             {"Calls", {508, 284, 476, 262}, kAmber, {"activity", "probability", "gap", "length", "distance", "root", "detune"}, 7},
             {"Call grains", {16, 420, 236, 126}, kViolet, {"granular", "grainSize", "density", "spray"}, 4},
             {"Call motion", {260, 420, 236, 126}, kViolet, {"lfo", "filter", "position", "pan"}, 4},
@@ -416,6 +418,8 @@ class VaultResonance final : public Instrument {
             {"Pads/Cathedral Light", {{"octave", 1}, {"shimmer", 0.6f}, {"harmonics", 0.3f}, {"attack", 1.1f}, {"release", 3.2f}, {"space", 0.8f}, {"hall", 0.7f}, {"activity", 0.15f}}},
             {"Pads/Organ Crypt", {{"attack", 0.03f}, {"hold", 0}, {"sustain", 1}, {"release", 0.35f}, {"harmonics", 0.85f}, {"overtone", 0.7f}, {"movement", 0.2f}, {"activity", 0}, {"hall", 0.55f}, {"space", 0.2f}}},
             {"Pads/Shimmer Veil", {{"shimmer", 1}, {"attack", 1.8f}, {"release", 4}, {"harmonics", 0.1f}, {"movement", 0.8f}, {"space", 1}, {"hall", 0.6f}, {"activity", 0}}},
+            {"Pads/Moving Walls", routed({{"scene", 3}, {"morph", 0.2f}, {"shimmer", 0.2f}, {"hall", 0.55f}, {"attack", 0.6f}, {"release", 2.6f}, {"curve1Length", 8}, {"curve2Length", 4}},
+                {{Motion::curve1, "morph", 0.65}, {Motion::curve1, "tension", 0.2}, {Motion::curve2, "harmonics", 0.25}, {Motion::wheel, "shimmer", 0.6}})},
             {"Keys/Struck Bell Vault", {{"attack", 0.005f}, {"hold", 0}, {"decay", 1.8f}, {"sustain", 0}, {"release", 1.6f}, {"overtone", 1}, {"texture", 1}, {"harmonics", 0.4f}, {"movement", 0.2f}, {"activity", 0}, {"hall", 0.5f}}},
             {"Keys/Dub Stabs", {{"attack", 0.005f}, {"hold", 0.05f}, {"decay", 0.3f}, {"sustain", 0}, {"release", 0.3f}, {"harmonics", 0.9f}, {"space", 1}, {"division", 2}, {"hall", 0.2f}, {"activity", 0}}},
             {"Keys/Low Drone", {{"octave", -1}, {"attack", 0.9f}, {"sustain", 1}, {"release", 2.8f}, {"harmonics", 0.6f}, {"movement", 0.7f}, {"activity", 0.1f}}},
@@ -438,6 +442,7 @@ public:
             });
         }
         namePreset("Open Vault");
+        addMotion();
     }
     double getTailLengthSeconds() const override { return 24; }
 };

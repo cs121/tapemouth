@@ -3,7 +3,7 @@
 #include <optional>
 
 namespace helix {
-class Editor final : public juce::AudioProcessorEditor, private juce::Timer {
+class Editor final : public juce::AudioProcessorEditor, public juce::FileDragAndDropTarget, private juce::Timer {
 public:
     explicit Editor(Processor&);
     ~Editor() override;
@@ -17,6 +17,9 @@ public:
     bool keyPressed(const juce::KeyPress&) override;
     bool keyStateChanged(bool) override;
     void focusLost(FocusChangeType) override;
+    bool isInterestedInFileDrag(const juce::StringArray&) override;
+    void filesDropped(const juce::StringArray&,int,int) override;
+    void growFrom(const juce::File&);
 private:
     using Point = juce::Point<float>;
     using Rect = juce::Rectangle<float>;
@@ -33,6 +36,9 @@ private:
     void labAction(Point);
     void generateChildren();
     void labHistory();
+    void sampleMenu();
+    void chooseSample();
+    void grow(std::shared_ptr<const Recording>);
     void listen(const Genome&,int);
     void chooseFile(bool save);
     void crossMenu();

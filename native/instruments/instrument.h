@@ -90,6 +90,8 @@ struct Look {
     juce::StringArray choices = {};
     juce::String (*text)(float) = nullptr;
     bool smooth = true;
+    bool automate = true;  // false: kept with the sound, but not offered to the host
+    bool motion = false;   // belongs to the modulation, not to the sound itself
 };
 
 class Parameter final : public juce::AudioParameterFloat {
@@ -113,7 +115,46 @@ private:
 
 struct Control {
     Parameter* parameter;
-    float value;
+    float value;             // what the instrument plays
+    float base = value;      // the setting itself, smoothed
+    float offset = 0;        // sum of the modulation, in turns of the dial
+    int code = 0;            // names it as a target
+    bool movable() const { return !parameter->look.motion && !parameter->stepped() && (parameter->look.smooth || parameter->paramID == "level"); }
+    static int codeOf(const juce::String& id) {  // short and stable, so that new parameters never shift old projects
+        uint32_t hash = 2166136261u;
+        for (auto c : id) hash = (hash ^ uint32_t(c)) * 16777619u;
+        return std::max(1, int((hash >> 16) ^ (hash & 0xffff)));
+    }
+};
+
+// Drawn curves and played values that move the dials. All of it is stored in parameters: presets, undo and projects know it.
+struct Motion {
+    enum Source { none, curve1, curve2, velocity, key, wheel, pressure, chance, count };
+    enum Mode { loop, restart, once };
+    static constexpr int curves = 2, points = 16, slots = 8;
+    struct Curve {
+        const float *length = nullptr, *rate = nullptr, *smooth = nullptr, *mode = nullptr;
+        std::array<const float*, points> point{};
+        double phase = 0;
+        std::atomic<float> shown{0};
+        static float at(double phase, float smooth, bool wrap, const std::array<float, points>& p) {
+            const double x = std::clamp(phase, 0., 1.) * points;
+            const int i = std::min(int(x), points - 1), next = i + 1 < points ? i + 1 : wrap ? 0 : i;
+            const float t = float(x - i), from = 1 - smooth;
+            if (t <= from) return p[size_t(i)];
+            return p[size_t(i)] + (p[size_t(next)] - p[size_t(i)]) * (t - from) / std::max(1.e-4f, smooth);
+        }
+    };
+    struct Slot {
+        const float *source = nullptr, *target = nullptr, *amount = nullptr;
+        int code = 0;
+        Control* control = nullptr;
+        std::atomic<float> shown{0};
+    };
+    std::array<Curve, curves> curve;
+    std::array<Slot, slots> slot;
+    std::array<float, count> now{}, aim{};
+    Random random;
 };
 
 struct Transport {
@@ -125,6 +166,25 @@ struct Preset {
     const char* name;  // "Group/Name"
     std::vector<std::pair<juce::String, double>> values;  // everything else keeps its default
 };
+
+// For presets: what moves which dial, and a drawn curve.
+using Values = std::vector<std::pair<juce::String, double>>;
+struct Route { Motion::Source source; const char* target; double amount; };
+inline Values routed(Values values, std::initializer_list<Route> routes) {
+    int n = 0;
+    for (const auto& r : routes) {
+        const auto id = "mod" + juce::String(++n);
+        values.emplace_back(id + "Source", r.source);
+        values.emplace_back(id + "Target", Control::codeOf(r.target));
+        values.emplace_back(id + "Amount", r.amount);
+    }
+    return values;
+}
+inline Values drawn(Values values, int curve, std::initializer_list<double> points) {  // repeated up to 16
+    for (int i = 0; i < Motion::points; ++i)
+        values.emplace_back("curve" + juce::String(curve) + "Point" + juce::String(i + 1), points.begin()[size_t(i) % points.size()]);
+    return values;
+}
 
 struct Group {
     const char* title;
@@ -185,6 +245,10 @@ public:
     juce::String slice(const juce::File& file);
     juce::String describe(int group);
     SamplePtr shown(int group);
+    std::shared_ptr<Bank::Prepared> shownPrepared() { const juce::ScopedLock lock(edits); return current.prepared; }
+    // Finds one fitting recording per pad. Any thread, may take seconds.
+    static std::array<juce::File, 16> choose(const juce::File& folder, uint32_t seed, const std::atomic<bool>& stop, int& found);
+    juce::String fill(const std::array<juce::File, 16>&);
     juce::String slotName(int slot) {
         const juce::ScopedLock lock(edits);
         const auto& s = current.slots.at(size_t(slot));
@@ -200,10 +264,13 @@ public:
     const juce::String title;
     const int groups, variants;
     std::deque<Control> controls;
+    juce::String kitFolder;  // for the window, until the plug-in is closed
     std::atomic<float> meter{0}, shownPhase{-1}, zoom{1};
     std::atomic<int> sounding{0};
     std::array<std::atomic<int>, 16> hits{};
+    Motion motion;
 protected:
+    void addMotion();  // last in the constructor: the host lists these parameters at the end
     virtual std::shared_ptr<Bank::Prepared> prepareBank(const Bank&) { return {}; }
     Bank::Prepared* preparedBank() const { return banks[size_t(reading)].prepared.get(); }
     virtual void prepare() {}
@@ -235,12 +302,13 @@ protected:
     Random random;
 private:
     void tick(bool snap);
+    void move(bool snap);
     void on(int key, float velocity);
     void off(int key);
     void allOff();
     void readTransport();
     void publish(const Bank& bank);
-    SamplePtr load(const juce::File& file, juce::String& problem) const;
+    static SamplePtr load(const juce::File& file, juce::String& problem);
     const float& level;
     float loudness = 0, bendTarget = 1, wheelTarget = 0, smoothing = 1, falling = 1;
     unsigned clock = 0;

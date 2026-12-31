@@ -1,5 +1,6 @@
 #pragma once
 #include "instrument.h"
+#include <thread>
 
 namespace tapemouth {
 
@@ -8,6 +9,11 @@ constexpr uint32_t kBack = 0xff0a1015, kPanel = 0xff101a21, kField = 0xff0c141a,
                    kCyan = 0xff60e3da, kAmber = 0xffffc274, kMint = 0xff90e3a8, kViolet = 0xffb3a5ee, kBlue = 0xff80baf1;
 
 class Editor;
+
+// Name and colour of everything that can move a dial.
+struct SourceLook { const char* name; uint32_t colour; };
+constexpr std::array<SourceLook, Motion::count> kSources{{{"Off", kQuiet}, {"Curve 1", kMint}, {"Curve 2", kViolet}, {"Velocity", kAmber},
+    {"Key", kBlue}, {"Wheel", kCyan}, {"Pressure", 0xffff9d8a}, {"Random", 0xffd9e07a}}};
 
 // A drawing that follows the sound.
 class Display : public juce::Component {
@@ -46,23 +52,42 @@ public:
     void paint(juce::Graphics&) override;
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDoubleClick(const juce::MouseEvent&) override;
+    void aim(bool on) { if (aimed != on) aimed = on, repaint(); }
+    bool movable() const { return target && target->movable(); }
     const juce::String id;
     Parameter* parameter = nullptr;
+    Control* target = nullptr;
 private:
     void set(float value);
     void type();
+    void menuAt();
     struct Dial final : juce::Slider {
         juce::Colour colour;
-        bool centred = false;
+        bool centred = false, moved = false;
+        float amount = 0, now = 0;  // reach and present place of the modulation, in turns of the dial
+        juce::Colour source;
         std::function<void()> secondary;
         void paint(juce::Graphics&) override;
         void mouseDown(const juce::MouseEvent& e) override {
             if (e.mods.isPopupMenu()) { if (secondary) secondary(); } else Slider::mouseDown(e);
         }
     };
+    // The small dot beside a dial that is moved. Drag it to change how far.
+    struct Grip final : juce::Component {
+        Field& field;
+        int slot = -1;
+        float from = 0;
+        explicit Grip(Field& f) : field(f) { setMouseCursor(juce::MouseCursor::UpDownResizeCursor); }
+        void paint(juce::Graphics&) override;
+        void mouseDown(const juce::MouseEvent&) override;
+        void mouseDrag(const juce::MouseEvent&) override;
+        void mouseUp(const juce::MouseEvent&) override;
+    };
     Editor& editor;
     const juce::Colour colour;
     Dial dial;
+    Grip grip{*this};
+    bool aimed = false;
     juce::TextButton toggle;
     juce::ComboBox menu;
     std::unique_ptr<juce::TextEditor> entry;
@@ -95,6 +120,12 @@ public:
     void remember();
     void tell(const juce::String&);
     void edit(Parameter&, float value);  // one complete gesture
+    void connect(int source, Field&);
+    void disconnect(int slot);
+    void drag(int source, juce::Point<int> onScreen, bool drop);  // a source on its way to a dial
+    enum Part { source, reach, aim };
+    Parameter& slot(int n, Part what) const { return *slots[size_t(n)][size_t(what)]; }
+    int connections(int source) const;
     Instrument& synth;
     int pad = 0;
 private:
@@ -102,6 +133,7 @@ private:
         Editor& editor;
         explicit Canvas(Editor& e) : editor(e) {}
         void paint(juce::Graphics&) override;
+        void paintOverChildren(juce::Graphics&) override;
     };
     using Values = std::vector<float>;
     void timerCallback() override;
@@ -112,13 +144,18 @@ private:
     void step(int by);
     void vary();
     void browse(bool slices, int group = -1);
+    void kitMenu();
+    void findKit(const juce::File& folder);
     int fileGroup() const { return synth.groups == 16 ? pad : 0; }
     void presetFile(bool save);
     juce::SharedResourcePointer<Style> style;
     const Design design;
+    std::array<std::array<Parameter*, 3>, Motion::slots> slots{};
+    static constexpr int kMotion = 118;  // the modulation below every instrument
+    int tall() const { return design.height + kMotion; }
     const std::vector<Preset> factory;
     Canvas canvas;
-    juce::TextButton previous{"<"}, name, next{">"}, varied{"Vary"}, undoButton{"Undo"}, redoButton{"Redo"}, load{"Load..."}, clear{"Clear"}, slicer{"Slice Loop..."};
+    juce::TextButton previous{"<"}, name, next{">"}, varied{"Vary"}, undoButton{"Undo"}, redoButton{"Redo"}, load{"Load..."}, clear{"Clear"}, slicer{"Slice Loop..."}, kits{"Kit from Folder..."};
     std::deque<Field> fields;
     std::vector<std::unique_ptr<Display>> drawings;
     std::vector<std::pair<juce::Rectangle<int>, uint32_t>> strips;
@@ -126,6 +163,17 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     juce::String status, hint;
     int statusTicks = 0;
+    int carried = 0;  // the source that is being dragged
+    juce::Point<int> carriedTo;
+    // Listens through a folder without holding up the window. The thread ends before what it writes to.
+    struct Search {
+        std::array<juce::File, 16> kit;
+        int heard = 0;
+        std::atomic<bool> stop{false}, ready{false};
+        std::thread worker;
+        ~Search() { stop = true; if (worker.joinable()) worker.join(); }
+    };
+    std::unique_ptr<Search> search;
     float shownMeter = 0;
     int shownVoices = 0;
 };

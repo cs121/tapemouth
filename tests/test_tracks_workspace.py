@@ -506,6 +506,13 @@ def test_replaced_channel_strips_never_become_windows(desk):
     assert visible == [desk.window]
 
 
+def test_musical_typing_closes_with_the_window(desk):
+    desk.view.toggle_typing()
+    assert desk.view.typing.isVisible()
+    desk.window.close()
+    assert not desk.view.typing.isVisible()
+
+
 def test_key_commands_can_be_reassigned(desk):
     table = desk.window.commands
     assert not [name for name in table.commands for key in table.keys(name).split(" | ")

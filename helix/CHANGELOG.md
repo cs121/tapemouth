@@ -2,6 +2,7 @@
 
 ## 0.1.0 · Entwicklungsstand
 
+- „From sample…“ sucht zu einer Aufnahme bis zu acht ähnlich klingende Genome, auch per Ziehen einer Datei ins Fenster.
 - Morphing Lab für zwei bis vier Quellen mit XY-Automation, Bewegung im Songtempo, Freeze und Export eines einzelnen Genoms. Bestehende Projekte starten ohne Morphing.
 - Geringerer Aufwand bei gehaltenen Stimmen, aktiven Grains und synchronisierten Zeitwerten. Nachkommen werden vor dem Vorhören außerhalb des Audiothreads verglichen.
 

@@ -1505,7 +1505,7 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
     def close_audio(self):
         self.live_render.cancel()
         self.close_plugins()
-        for window in (self.meters, self.tuner):
+        for window in (self.meters, self.tuner, self.typing):
             if window is not None:
                 window.close()
         self.close_midi()

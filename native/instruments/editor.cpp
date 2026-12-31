@@ -54,6 +54,10 @@ public:
             g.setColour(Colour(kCyan).withAlpha(at >= start && at <= end ? 0.8f : 0.18f));
             g.fillRect(float(2 * i), middle - h, 1.3f, 2 * h);
         }
+        if (!seen) {
+            write(g, getLocalBounds().withTrimmedBottom(getHeight() / 2 + 6), "Drop a struck sound here.", 13, Colour(kText), Justification::centredBottom, true);
+            write(g, getLocalBounds().withTrimmedTop(getHeight() / 2 - 4).withHeight(20), "Its partials become the body.", 13, Colour(kQuiet), Justification::centred);
+        }
         g.setColour(Colour(kText));
         for (const float at : {startId.isEmpty() ? -1.f : start, endId.isEmpty() ? -1.f : end})
             if (at >= 0) {
@@ -330,6 +334,179 @@ public:
     void mouseDrag(const juce::MouseEvent& e) override { play(at(e.position), 0.8f); }
     void mouseUp(const juce::MouseEvent&) override { play(-1, 0); }
 };
+// Two curves to draw and the other sources. Drag a name onto a dial to connect it.
+class Motions final : public Display {
+    struct Chip final : juce::Component {
+        Editor& editor;
+        const int source;
+        int count = 0;
+        Chip(Editor& e, int s) : editor(e), source(s) { setMouseCursor(juce::MouseCursor::DraggingHandCursor); setTitle(kSources[size_t(s)].name); }
+        void paint(juce::Graphics& g) override {
+            const Colour c(kSources[size_t(source)].colour);
+            const auto box = getLocalBounds().toFloat().reduced(0.5f);
+            g.setColour(c.withAlpha(isMouseOverOrDragging() ? 0.34f : count ? 0.22f : 0.1f));
+            g.fillRoundedRectangle(box, 6);
+            g.setColour(c.withAlpha(count ? 0.95f : 0.45f));
+            g.drawRoundedRectangle(box, 6, 1);
+            write(g, getLocalBounds().reduced(8, 0), kSources[size_t(source)].name, 13, Colour(kText), count ? Justification::centredLeft : Justification::centred, true);
+            if (count) write(g, getLocalBounds().reduced(8, 0), juce::String(count), 13, c, Justification::centredRight, true);
+        }
+        void mouseEnter(const juce::MouseEvent&) override { repaint(); }
+        void mouseExit(const juce::MouseEvent&) override { repaint(); }
+        void mouseDrag(const juce::MouseEvent& e) override { editor.drag(source, e.getScreenPosition(), false); }
+        void mouseUp(const juce::MouseEvent& e) override { if (e.mouseWasDraggedSinceMouseDown()) editor.drag(source, e.getScreenPosition(), true); }
+    };
+    struct Drawing final : juce::Component {
+        Editor& editor;
+        const int index;
+        std::array<Parameter*, Motion::points> points{};
+        Parameter *smooth, *mode;
+        std::array<float, Motion::points + 2> known{};
+        float at = -1;
+        int last = -1;
+        Drawing(Editor& e, int k) : editor(e), index(k) {
+            const auto id = "curve" + juce::String(k + 1);
+            for (int i = 0; i < Motion::points; ++i) points[size_t(i)] = e.synth.find(id + "Point" + juce::String(i + 1));
+            smooth = e.synth.find(id + "Smooth"), mode = e.synth.find(id + "Mode");
+            setTitle("Curve " + juce::String(k + 1));
+        }
+        void refresh() {
+            std::array<float, Motion::points + 2> next;
+            for (size_t i = 0; i < points.size(); ++i) next[i] = points[i]->get();
+            next[Motion::points] = smooth->get(), next[Motion::points + 1] = mode->get();
+            const float now = editor.synth.sounding.load() > 0 ? editor.synth.motion.curve[size_t(index)].shown.load() : -1.f;
+            if (next == known && now == at) return;
+            known = next, at = now;
+            repaint();
+        }
+        float height(float x) const {
+            std::array<float, Motion::points> p;
+            std::copy_n(known.begin(), p.size(), p.begin());
+            return Motion::Curve::at(x, known[Motion::points], int(known[Motion::points + 1]) != Motion::once, p);
+        }
+        void paint(juce::Graphics& g) override {
+            const auto all = getLocalBounds().toFloat();
+            g.setColour(Colour(kField));
+            g.fillRoundedRectangle(all, 6);
+            g.setColour(Colour(kLine));
+            for (int i = 4; i < 16; i += 4) g.drawVerticalLine(juce::roundToInt(all.getWidth() * float(i) / 16), 2, all.getBottom() - 2);
+            g.drawRoundedRectangle(all.reduced(0.5f), 6, 1);
+            const auto area = all.reduced(2, 6);
+            juce::Path path;
+            for (int i = 0; i <= int(area.getWidth()); ++i) {
+                const float x = area.getX() + float(i), y = area.getBottom() - area.getHeight() * height(float(i) / area.getWidth());
+                if (i == 0) path.startNewSubPath(x, y); else path.lineTo(x, y);
+            }
+            const Colour c(kSources[size_t(Motion::curve1 + index)].colour);
+            g.setColour(c);
+            g.strokePath(path, juce::PathStrokeType(2));
+            path.lineTo(area.getRight(), all.getBottom() - 2);
+            path.lineTo(area.getX(), all.getBottom() - 2);
+            path.closeSubPath();
+            g.setColour(c.withAlpha(0.14f));
+            g.fillPath(path);
+            if (at < 0) return;
+            g.setColour(Colour(kText));
+            g.fillEllipse(area.getX() + area.getWidth() * at - 3.5f, area.getBottom() - area.getHeight() * height(at) - 3.5f, 7, 7);
+        }
+        void put(int i, float v) {
+            points[size_t(i)]->setValueNotifyingHost(std::clamp(v, 0.f, 1.f));
+        }
+        void shape(int kind) {
+            editor.remember();
+            auto& random = juce::Random::getSystemRandom();
+            for (int i = 0; i < Motion::points; ++i) {
+                const float x = float(i) / Motion::points, turn = tau * x;
+                const float values[] = {0.5f - 0.5f * std::cos(turn), 1 - std::abs(2 * x - 1), x * 16 / 15, 1 - x * 16 / 15, i < 8 ? 1.f : 0.f, i % 2 ? 0.f : 1.f,
+                                        std::min(1.f, 1.6f * std::sqrt(x)), std::exp(-5 * x), random.nextFloat()};
+                put(i, values[kind]);
+            }
+            const bool steps = kind == 4 || kind == 5;
+            smooth->setValueNotifyingHost(steps ? 0.f : 1.f);
+        }
+        void mouseDown(const juce::MouseEvent& e) override {
+            last = -1;
+            if (e.mods.isPopupMenu()) {
+                juce::PopupMenu menu;
+                int id = 0;
+                for (const char* name : {"Sine", "Triangle", "Rise", "Fall", "Square", "Steps", "Duck", "Pluck", "Random"}) menu.addItem(++id, name);
+                menu.setLookAndFeel(&getLookAndFeel());
+                menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this), [self = juce::Component::SafePointer<Drawing>(this)](int chosen) {
+                    if (self && chosen) self->shape(chosen - 1);
+                });
+                return;
+            }
+            editor.remember();
+            mouseDrag(e);
+        }
+        void mouseDrag(const juce::MouseEvent& e) override {
+            if (e.mods.isPopupMenu()) return;
+            const int i = std::clamp(int(e.position.x / float(getWidth()) * Motion::points), 0, Motion::points - 1);
+            const float v = 1 - (e.position.y - 6) / float(getHeight() - 12);
+            const float before = last < 0 ? v : points[size_t(last)]->get();
+            const int first = last < 0 ? i : last, way = i < first ? -1 : 1;
+            for (int k = first; k != i; k += way) if (k != last) put(k, before + (v - before) * float(k - first) / float(i - first));
+            put(i, v);
+            last = i;
+        }
+    };
+    std::deque<Chip> chips;
+    std::deque<Drawing> curves;
+    std::deque<Field> dials;
+public:
+    explicit Motions(Editor& e) : Display(e) {
+        for (int k = 0; k < Motion::curves; ++k) {
+            addAndMakeVisible(curves.emplace_back(e, k));
+            const auto id = "curve" + juce::String(k + 1);
+            for (const char* what : {"Length", "Mode", "Rate", "Smooth"}) addAndMakeVisible(dials.emplace_back(e, id + what, kSources[size_t(Motion::curve1 + k)].colour));
+        }
+        for (int s = Motion::curve1; s < Motion::count; ++s) addAndMakeVisible(chips.emplace_back(e, s));
+    }
+    void resized() override {
+        const int side = 196, wide = (getWidth() - side - 16) / 2;
+        for (int k = 0; k < Motion::curves; ++k) {
+            Rectangle<int> area(k * (wide + 8), 0, wide, getHeight());
+            area.reduce(8, 6);
+            auto right = area.removeFromRight(174);
+            auto menus = right.removeFromLeft(72);
+            chips[size_t(k)].setBounds(menus.removeFromTop(26));
+            menus.removeFromTop(8);
+            const auto dial = [&](int i) -> Field& { return dials[size_t(4 * k + i)]; };
+            dial(0).setBounds(menus.removeFromTop(26));
+            menus.removeFromTop(8);
+            dial(1).setBounds(menus.removeFromTop(26));
+            right.removeFromTop(6);
+            dial(2).setBounds(right.removeFromLeft(51).withHeight(84));
+            dial(3).setBounds(right.withHeight(84));
+            curves[size_t(k)].setBounds(area.withTrimmedRight(8));
+        }
+        const int left = getWidth() - side + 8, w = (side - 22) / 2;
+        for (int i = 0; i < 5; ++i) chips[size_t(2 + i)].setBounds(left + i % 2 * (w + 6), 6 + i / 2 * 34, w, 26);
+    }
+    void refresh() override {
+        help = "Drag a name onto a dial to move it. The dot beside the dial sets how far, a right-click removes it.";
+        for (auto& c : curves) {
+            c.refresh();
+            if (c.isMouseOver()) help = "Draw the curve with the mouse. Right-click for ready-made shapes.";
+        }
+        for (auto& d : dials) {
+            d.refresh();
+            if (d.isMouseOver(true)) help = d.parameter->getName(100) + ":  " + d.parameter->look.help;
+        }
+        for (int k = 0; k < Motion::curves; ++k) dials[size_t(4 * k + 2)].setAlpha(dials[size_t(4 * k)].parameter->get() > 0 ? 0.35f : 1.f);
+        for (auto& c : chips) if (const int n = editor.connections(c.source); n != c.count) c.count = n, c.repaint();
+    }
+    void paint(juce::Graphics& g) override {
+        const int side = 196, wide = (getWidth() - side - 16) / 2;
+        for (const auto& area : {Rectangle<int>(0, 0, wide, getHeight()), Rectangle<int>(wide + 8, 0, wide, getHeight()), Rectangle<int>(getWidth() - side, 0, side, getHeight())}) {
+            g.setColour(Colour(kPanel));
+            g.fillRoundedRectangle(area.toFloat(), 9);
+            g.setColour(Colour(kLine));
+            g.drawRoundedRectangle(area.toFloat().reduced(0.5f), 9, 1);
+        }
+        write(g, {getWidth() - side + 8 + (side - 22) / 2 + 6, 74, (side - 22) / 2, 26}, "drag to a dial", 12, Colour(kQuiet));
+    }
+};
 } // namespace
 
 // ---------------------------------------------------------------------- look
@@ -383,16 +560,19 @@ Field::Field(Editor& e, juce::String name, uint32_t c) : id(std::move(name)), ed
         else set(float(dial.getValue()));
         refresh();
     };
-    dial.secondary = [this] { type(); };
+    dial.secondary = [this] { menuAt(); };
     dial.textFromValueFunction = [this](double v) { return parameter ? parameter->text(float(v)) : juce::String(v); };
     toggle.onClick = [this] { set(parameter->get() > 0.5f ? 0.f : 1.f); };
     menu.onChange = [this] { set(parameter->range.start + float(menu.getSelectedItemIndex())); };
+    addChildComponent(grip);
     bind(e.pad);
 }
 
 void Field::bind(int) {
     parameter = editor.find(id);
     jassert(parameter);
+    target = nullptr;
+    for (auto& c : editor.synth.controls) if (c.parameter == parameter) target = &c;
     entry.reset();
     const auto& p = *parameter;
     dial.setNormalisableRange({double(p.range.start), double(p.range.end), double(p.range.interval), double(p.range.skew)});
@@ -411,6 +591,24 @@ void Field::bind(int) {
 void Field::refresh() {
     const float v = parameter->get();
     if (!dial.isMouseButtonDown()) dial.setValue(v, juce::dontSendNotification);
+    if (movable()) {
+        int slot = -1;
+        float amount = 0, now = 0;
+        for (int n = 0; n < Motion::slots; ++n) {
+            const int source = int(editor.slot(n, Editor::source).get());
+            if (!source || int(editor.slot(n, Editor::aim).get()) != target->code) continue;
+            slot = n;
+            amount += editor.slot(n, Editor::reach).get();
+            now += editor.synth.motion.slot[size_t(n)].shown.load();
+        }
+        const auto colour_ = slot < 0 ? Colour() : Colour(kSources[size_t(editor.slot(slot, Editor::source).get())].colour);
+        if (dial.moved != (slot >= 0) || dial.amount != amount || dial.now != now || dial.source != colour_) {
+            dial.moved = slot >= 0, dial.amount = amount, dial.now = now, dial.source = colour_;
+            dial.repaint();
+        }
+        if (grip.slot != slot) grip.slot = slot, grip.repaint();
+        grip.setVisible(slot >= 0);
+    } else grip.setVisible(false);
     const auto now = parameter->text(v);
     if (now == shown) return;
     shown = now;
@@ -424,10 +622,13 @@ void Field::set(float v) { editor.edit(*parameter, v); refresh(); }
 
 void Field::resized() {
     const auto all = getLocalBounds();
+    if (getHeight() < 40 && parameter->isChoice()) { menu.setBounds(all); return; }  // explains itself
     if (getWidth() > 2 * getHeight()) {  // one line: dial, then label above value
         dial.setBounds(all.withWidth(getHeight()).reduced(4));
+        grip.setBounds(getHeight() - 11, 2, 13, 13);
         return;
     }
+    grip.setBounds(std::max(0, getWidth() / 2 - 40), 17, 13, 13);
     dial.setBounds(all.withTrimmedTop(18).withTrimmedBottom(18));
     const int w = std::min(getWidth() - 6, 92);
     toggle.setBounds(all.withSizeKeepingCentre(std::min(w, 52), 26));
@@ -435,6 +636,13 @@ void Field::resized() {
 }
 
 void Field::paint(juce::Graphics& g) {
+    if (getHeight() < 40 && parameter->isChoice()) return;
+    if (aimed) {
+        g.setColour(Colour(kText).withAlpha(0.12f));
+        g.fillRoundedRectangle(getLocalBounds().toFloat(), 8);
+        g.setColour(Colour(kText).withAlpha(0.6f));
+        g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(0.7f), 8, 1.4f);
+    }
     if (getWidth() > 2 * getHeight()) {
         const auto side = getLocalBounds().withTrimmedLeft(getHeight() + 2);
         write(g, side.withTrimmedBottom(getHeight() / 2).translated(0, 3), parameter->label, 12, Colour(kQuiet), Justification::centredLeft);
@@ -445,7 +653,49 @@ void Field::paint(juce::Graphics& g) {
     if (!parameter->isChoice()) write(g, getLocalBounds().removeFromBottom(18), shown, 13, colour);
 }
 
-void Field::mouseDown(const juce::MouseEvent& e) { if (e.mods.isPopupMenu() && !parameter->isChoice()) type(); }
+void Field::mouseDown(const juce::MouseEvent& e) { if (e.mods.isPopupMenu() && !parameter->isChoice()) menuAt(); }
+void Field::menuAt() {
+    if (!movable()) { type(); return; }
+    juce::PopupMenu menu_, sources;
+    menu_.addItem(1, "Type a value...");
+    for (int s = Motion::curve1; s < Motion::count; ++s) sources.addItem(10 + s, kSources[size_t(s)].name);
+    menu_.addSubMenu("Move with", sources);
+    for (int n = 0; n < Motion::slots; ++n)
+        if (const int source = int(editor.slot(n, Editor::source).get()); source && int(editor.slot(n, Editor::aim).get()) == target->code)
+            menu_.addItem(100 + n, "Remove " + juce::String(kSources[size_t(source)].name) + "   " + editor.slot(n, Editor::reach).text(editor.slot(n, Editor::reach).get()));
+    menu_.setLookAndFeel(&getLookAndFeel());
+    menu_.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this), [self = juce::Component::SafePointer<Field>(this)](int id) {
+        if (!self || !id) return;
+        if (id == 1) self->type();
+        else if (id >= 100) self->editor.disconnect(id - 100);
+        else self->editor.connect(id - 10, *self);
+    });
+}
+void Field::Grip::paint(juce::Graphics& g) {
+    const auto box = getLocalBounds().toFloat().reduced(1.5f);
+    g.setColour(Colour(kBack));
+    g.fillEllipse(box);
+    if (slot < 0) return;
+    g.setColour(Colour(kSources[size_t(field.editor.slot(slot, Editor::source).get())].colour));
+    g.fillEllipse(box.reduced(isMouseOverOrDragging() ? 0.5f : 1.8f));
+}
+void Field::Grip::mouseDown(const juce::MouseEvent& e) {
+    if (slot < 0) return;
+    if (e.mods.isPopupMenu()) { field.menuAt(); return; }
+    field.editor.remember();
+    auto& p = field.editor.slot(slot, Editor::reach);
+    from = p.get();
+    p.beginChangeGesture();
+}
+void Field::Grip::mouseDrag(const juce::MouseEvent& e) {
+    if (slot < 0 || e.mods.isPopupMenu()) return;
+    auto& p = field.editor.slot(slot, Editor::reach);
+    p.setValueNotifyingHost(p.convertTo0to1(std::clamp(from - float(e.getDistanceFromDragStartY()) / 120, -1.f, 1.f)));
+    field.editor.tell(juce::String(kSources[size_t(field.editor.slot(slot, Editor::source).get())].name) + " moves " + field.parameter->label + " by " + p.text(p.get()));
+}
+void Field::Grip::mouseUp(const juce::MouseEvent& e) {
+    if (slot >= 0 && !e.mods.isPopupMenu()) field.editor.slot(slot, Editor::reach).endChangeGesture();
+}
 void Field::mouseDoubleClick(const juce::MouseEvent&) { if (!parameter->isChoice()) type(); }
 
 void Field::type() {
@@ -471,7 +721,7 @@ void Field::type() {
 }
 
 void Field::Dial::paint(juce::Graphics& g) {
-    const float side = float(std::min(getWidth(), getHeight())), radius = side / 2 - 3;
+    const float side = float(std::min(getWidth(), getHeight())), radius = side / 2 - (moved ? 6.f : 3.f);
     const auto middle = getLocalBounds().toFloat().getCentre();
     constexpr float sweep = 2.45f;
     const float at = float(valueToProportionOfLength(getValue())), angle = (2 * at - 1) * sweep;
@@ -484,6 +734,17 @@ void Field::Dial::paint(juce::Graphics& g) {
     };
     arc(-sweep, sweep, Colour(kLine));
     arc(zero, angle, colour);
+    if (moved) {
+        const auto turn = [](float v) { return (2 * std::clamp(v, 0.f, 1.f) - 1) * sweep; };
+        juce::Path reach;
+        const float a = turn(at), b = turn(at + amount), outer = radius + 4;
+        reach.addCentredArc(middle.x, middle.y, outer, outer, 0, std::min(a, b), std::max(a, b), true);
+        g.setColour(source.withAlpha(0.75f));
+        g.strokePath(reach, juce::PathStrokeType(2.f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        const float here = turn(at + now);
+        g.setColour(Colour(kText));
+        g.fillEllipse(middle.x + outer * std::sin(here) - 2.6f, middle.y - outer * std::cos(here) - 2.6f, 5.2f, 5.2f);
+    }
     const float r = radius - 5;
     g.setGradientFill({Colour(0xff273843).brighter(isMouseOverOrDragging() ? 0.15f : 0.f), middle.x, middle.y - r, Colour(0xff10171e), middle.x, middle.y + r, false});
     g.fillEllipse(middle.x - r, middle.y - r, 2 * r, 2 * r);
@@ -495,11 +756,17 @@ void Field::Dial::paint(juce::Graphics& g) {
 
 // ---------------------------------------------------------------------- window
 Editor::Editor(Instrument& processor) : AudioProcessorEditor(processor), synth(processor), design(processor.design()), factory(processor.presets()), canvas(*this) {
-    const float zoom = synth.zoom.load();  // resized() below stores a new one
+    float zoom = synth.zoom.load();  // resized() below stores a new one
+    if (const auto* screen = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())  // the first window fits a small screen
+        zoom = std::min(zoom, std::max(0.6f, float(screen->userArea.getHeight() - 90) / float(tall())));
     setLookAndFeel(&*style);
     setOpaque(true);
     setWantsKeyboardFocus(true);
     addAndMakeVisible(canvas);
+    for (int n = 0; n < Motion::slots; ++n) {
+        const auto id = "mod" + juce::String(n + 1);
+        slots[size_t(n)] = {synth.find(id + "Source"), synth.find(id + "Amount"), synth.find(id + "Target")};
+    }
     int x = 268;
     const auto put = [&](juce::TextButton& b, int w, std::function<void()> action, const char* help) {
         canvas.addAndMakeVisible(b);
@@ -523,10 +790,11 @@ Editor::Editor(Instrument& processor) : AudioProcessorEditor(processor), synth(p
     }
     synth.displays(*this);
     if (!design.keyboard.isEmpty()) show(std::make_unique<Keyboard>(*this), design.keyboard);
+    show(std::make_unique<Motions>(*this), {16, design.height - 24, design.width - 32, kMotion - 6});
     setResizable(true, true);
-    if (auto* limits = getConstrainer()) limits->setFixedAspectRatio(double(design.width) / design.height);
-    setResizeLimits(design.width * 6 / 10, design.height * 6 / 10, design.width * 2, design.height * 2);
-    setSize(juce::roundToInt(float(design.width) * zoom), juce::roundToInt(float(design.height) * zoom));
+    if (auto* limits = getConstrainer()) limits->setFixedAspectRatio(double(design.width) / tall());
+    setResizeLimits(design.width * 6 / 10, tall() * 6 / 10, design.width * 2, tall() * 2);
+    setSize(juce::roundToInt(float(design.width) * zoom), juce::roundToInt(float(tall()) * zoom));
     timerCallback();
     startTimerHz(30);
 }
@@ -535,7 +803,7 @@ Editor::~Editor() { stopTimer(); setLookAndFeel(nullptr); }
 void Editor::resized() {
     const float zoom = float(getWidth()) / float(design.width);
     synth.zoom.store(zoom);
-    canvas.setBounds(0, 0, design.width, design.height);
+    canvas.setBounds(0, 0, design.width, tall());
     canvas.setTransform(juce::AffineTransform::scale(zoom));
 }
 
@@ -562,7 +830,8 @@ void Editor::wave(Rectangle<int> area, int group, juce::String start, juce::Stri
         b.onClick = std::move(action);
         x += w + 6;
     };
-    if (below) put(slicer, 118, [this] { browse(true); }, "Cuts a loop at its onsets and spreads the pieces over the pads");
+    if (below) put(slicer, 112, [this] { browse(true); }, "Cuts a loop at its onsets and spreads the pieces over the pads");
+    if (below) put(kits, 140, [this] { kitMenu(); }, "Listens through a folder and puts a fitting drum on every pad");
     put(load, 72, [this] { browse(false); }, "Loads WAV, AIFF or FLAC files, up to 30 seconds each");
     put(clear, 58, [this] { setFiles(fileGroup(), {}); }, "Returns to the built-in sound");
 }
@@ -640,7 +909,25 @@ void Editor::Canvas::paint(juce::Graphics& g) {
     write(g, {18, getHeight() - 26, getWidth() - 60, 20}, message ? e.status : e.hint, 13, Colour(message ? kAmber : kQuiet), Justification::centredLeft);
 }
 
+void Editor::Canvas::paintOverChildren(juce::Graphics& g) {
+    if (!editor.carried) return;
+    const auto& look = kSources[size_t(editor.carried)];
+    const auto at = editor.carriedTo;
+    const Rectangle<int> tag(at.x - 40, at.y - 32, 80, 24);
+    g.setColour(Colour(kBack).withAlpha(0.9f));
+    g.fillRoundedRectangle(tag.toFloat(), 6);
+    g.setColour(Colour(look.colour));
+    g.drawRoundedRectangle(tag.toFloat(), 6, 1.5f);
+    write(g, tag, look.name, 13, Colour(kText), Justification::centred, true);
+}
+
 void Editor::timerCallback() {
+    if (search && search->ready) {
+        search->worker.join();
+        const auto kit = search->kit;
+        search.reset();
+        tell(synth.fill(kit));
+    }
     for (auto& f : fields) f.refresh();
     for (auto& d : drawings) d->refresh();
     auto preset = synth.presetName();
@@ -654,7 +941,7 @@ void Editor::timerCallback() {
         shownMeter = peak, shownVoices = voices;
         canvas.repaint(canvas.getWidth() - 150, 8, 150, 44);
     }
-    juce::String now = "Double-click a dial to reset it, right-click to type a value.";
+    juce::String now = "Double-click a dial to reset it. Right-click to type a value or to move it with a curve.";
     if (canvas.isMouseOver(true))
         for (auto* c = canvas.getComponentAt(canvas.getMouseXYRelative()); c && c != &canvas; c = c->getParentComponent()) {
             if (auto* f = dynamic_cast<Field*>(c)) { now = f->parameter->getName(100) + ":  " + f->parameter->look.help; break; }
@@ -683,10 +970,41 @@ void Editor::setFiles(int group, const juce::Array<juce::File>& files) {
 void Editor::filesDropped(const juce::StringArray& paths, int x, int y) {
     juce::Array<juce::File> files;
     for (const auto& path : paths) files.add(juce::File(path));
+    if (synth.groups == 16 && files.size() == 1 && files[0].isDirectory()) { findKit(files[0]); return; }
     if (synth.groups > 1)
         for (auto& d : drawings) if (auto* grid = dynamic_cast<Pads*>(d.get()))
             if (const int target = grid->at(grid->getLocalPoint(this, juce::Point<int>(x, y))); target >= 0) choose(target);
     setFiles(fileGroup(), files);
+}
+void Editor::kitMenu() {
+    if (search) return;
+    const auto last = juce::File(synth.kitFolder);
+    const auto ask = [](Editor& e) {
+        e.chooser = std::make_unique<juce::FileChooser>("Choose a folder with drum sounds", juce::File(e.synth.kitFolder));
+        e.chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                               [self = juce::Component::SafePointer<Editor>(&e)](const juce::FileChooser& dialog) {
+            if (self && dialog.getResult().isDirectory()) self->findKit(dialog.getResult());
+        });
+    };
+    if (synth.kitFolder.isEmpty() || !last.isDirectory()) { ask(*this); return; }
+    juce::PopupMenu menu;
+    menu.addItem(1, "Another kit from " + last.getFileName());
+    menu.addItem(2, "Choose another folder...");
+    menu.setLookAndFeel(&*style);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(kits), [self = juce::Component::SafePointer<Editor>(this), ask, last](int id) {
+        if (!self || !id) return;
+        if (id == 1) self->findKit(last); else ask(*self);
+    });
+}
+void Editor::findKit(const juce::File& folder) {
+    if (search) return;
+    synth.kitFolder = folder.getFullPathName();
+    search = std::make_unique<Search>();
+    search->worker = std::thread([&s = *search, folder, seed = uint32_t(juce::Random::getSystemRandom().nextInt())] {
+        try { s.kit = Instrument::choose(folder, seed, s.stop, s.heard); } catch (...) {}
+        s.ready.store(true);
+    });
+    tell("Listening through " + folder.getFileName() + " ...");
 }
 void Editor::browse(bool slices, int group) {
     if (group < 0) group = fileGroup();
@@ -718,6 +1036,54 @@ void Editor::edit(Parameter& p, float value) {
     p.setValueNotifyingHost(p.convertTo0to1(value));
     p.endChangeGesture();
 }
+int Editor::connections(int source) const {
+    int n = 0;
+    for (int i = 0; i < Motion::slots; ++i) n += int(slot(i, Part::source).get()) == source && slot(i, aim).get() > 0;
+    return n;
+}
+void Editor::connect(int source, Field& field) {
+    if (!field.movable()) { tell(field.parameter->getName(100) + " cannot be moved"); return; }
+    int free = -1;
+    for (int n = Motion::slots; --n >= 0;) {
+        const int now = int(slot(n, Part::source).get());
+        if (now == source && int(slot(n, aim).get()) == field.target->code) { tell(juce::String(kSources[size_t(source)].name) + " already moves this dial"); return; }
+        if (now == 0) free = n;
+    }
+    if (free < 0) { tell("All " + juce::String(Motion::slots) + " connections are in use. Remove one first."); return; }
+    remember();
+    const float at = field.parameter->convertTo0to1(field.parameter->get()), amount = at > 0.7f ? -0.3f : 0.3f;  // towards the free side
+    const std::pair<Part, float> parts[] = {{reach, amount}, {aim, float(field.target->code)}, {Part::source, float(source)}};
+    for (const auto& [what, value] : parts) {
+        auto& p = slot(free, what);
+        p.beginChangeGesture();
+        p.setValueNotifyingHost(p.convertTo0to1(value));
+        p.endChangeGesture();
+    }
+    field.refresh();
+    tell(juce::String(kSources[size_t(source)].name) + " moves " + field.parameter->label + ". Drag the dot beside the dial to set how far.");
+}
+void Editor::disconnect(int n) {
+    remember();
+    for (const auto what : {Part::source, aim, reach}) {
+        auto& p = slot(n, what);
+        p.beginChangeGesture();
+        p.setValueNotifyingHost(p.convertTo0to1(0));
+        p.endChangeGesture();
+    }
+}
+void Editor::drag(int source, juce::Point<int> onScreen, bool drop) {
+    const auto at = canvas.getLocalPoint(nullptr, onScreen);
+    Field* under = nullptr;
+    for (auto& f : fields) {
+        const bool here = f.getBounds().contains(at) && f.movable();
+        f.aim(here && !drop);
+        if (here) under = &f;
+    }
+    carried = drop ? 0 : source;
+    carriedTo = at;
+    canvas.repaint();
+    if (drop && under) connect(source, *under);
+}
 void Editor::restore(const Values& wanted) {
     for (size_t i = 0; i < wanted.size(); ++i) {
         auto& p = *synth.controls[i].parameter;
@@ -743,7 +1109,7 @@ void Editor::vary() {
         for (auto& c : synth.controls) {
             auto& p = *c.parameter;
             const auto& id = p.paramID;
-            if (p.stepped() || !p.look.smooth || id == "level" || id == "frequency" || id == "bpm" || id.endsWithIgnoreCase("pitch")) continue;
+            if (p.stepped() || p.look.motion || !p.look.smooth || id == "level" || id == "frequency" || id == "bpm" || id.endsWithIgnoreCase("pitch")) continue;
             if (id.startsWith("pad") && (p.get() == p.initial || random.nextFloat() < 0.5f)) continue;
             const float before = p.get();
             const float v = std::clamp(p.convertTo0to1(before) + 0.16f * (2 * random.nextFloat() - 1), 0.f, 1.f);

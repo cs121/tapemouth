@@ -155,7 +155,7 @@ def test_slice_velocity_layers_boundaries_and_separate_stereo_buses(tmp_path):
     stereo = render_mix(model, ws.samples, settings)
     assert stereo[100, 0] > 0.01 and stereo[12100, 0] < -0.01
     assert abs(stereo[3600, 0]) < 0.0001  # only the first quarter of the sample is used
-    assert stereo[24100, 0] == 0 and stereo[24100, 1] > 0.01
+    assert abs(stereo[24100, 0]) < 1e-6 and stereo[24100, 1] > 0.01  # pan may be one rounding step off
     track.drum_mix = {"Pad 1": DrumChannel(mute=True)}
     assert len(track.drum_channels) == 16
     split = render_mix(Arrangement.model_validate_json(model.model_dump_json()), ws.samples, settings)
@@ -182,6 +182,54 @@ def test_slice_pattern_follows_the_song(tmp_path, bpm):
         start = round(k * beat)
         assert level[start:start + 1200].max() > 0.1
         assert k == 0 or level[start - 1200:start - 20].max() < 0.02
+
+
+def target(name):
+    """The number under which a connection finds its dial: Control::codeOf in native/instruments/instrument.h."""
+    code = 2166136261
+    for letter in name.encode():
+        code = (code ^ letter) * 16777619 & 0xffffffff
+    return max(1, (code >> 16) ^ (code & 0xffff))
+
+
+@pytest.mark.parametrize("bpm", [90, 150])
+def test_drawn_curves_follow_the_song(tmp_path, bpm):
+    workstation = Workstation(tmp_path)
+    spec = sound_instrument(workstation, "vault-resonance")
+    controls = dict(attack=0.005, hold=0, sustain=1, movement=0, activity=0, texture=0, hall=0, space=0, level=0,
+                    mod1Source=1, mod1Target=target("level"), mod1Amount=0.8, curve1Length=3, curve1Smooth=0)
+    controls |= {f"curve1Point{i + 1}": float(i < 8) for i in range(16)}  # open for the first half of every beat
+    spec.state = instrument_state(spec.name, controls, [])
+    model = song(spec, 57)
+    model.bpm = bpm
+    model.tracks[0].clips[0].notes[0].start = 0
+    model.tracks[0].clips[0].notes[0].length = 4
+    level = np.abs(render_mix(model, workstation.samples, ExportSettings())).max(axis=1)
+    beat = RATE * 60 / bpm
+    for k in range(4):
+        open_, closed = (level[round((k + a) * beat):round((k + b) * beat)].max() for a, b in ((0.15, 0.45), (0.65, 0.95)))
+        assert open_ > 0.01 and closed < 0.02 * open_
+
+
+def test_material_takes_its_body_from_a_recording(tmp_path):
+    workstation = Workstation(tmp_path)
+    spec = sound_instrument(workstation, "material-resonator")
+    seconds = np.arange(RATE) / RATE
+    struck = sum(level * np.exp(-4 * seconds) * np.sin(2 * np.pi * hz * seconds) for hz, level in ((300, 0.4), (828, 0.3)))
+    controls = dict(frequency=200, hardness=1, excitation=0, beating=0, strike=0, space=0)
+    spec.state = instrument_state(spec.name, controls, [(0, "Struck", (struck[:, None].astype(np.float32), RATE))])
+    rack = PluginRack(workstation.samples, shared())
+    try:
+        loaded = rack.load(spec, 0, RATE, True)
+        assert loaded.latency == 0
+        hidden = {control["name"] for control in loaded.controls if not control["automatable"]}
+        assert {"Curve 1 Point 1", "Modulation 1 Target", "Modulation 1 Source"} <= hidden and "Modulation 1 Amount" not in hidden
+    finally:
+        rack.close()
+    audio = render_mix(song(spec, 60), workstation.samples, ExportSettings())[RATE // 4:, 0][:RATE // 2]
+    spectrum = np.abs(np.fft.rfft(audio * np.hanning(len(audio))))
+    loudest = {round(hz / 8) * 8 for hz in np.argsort(spectrum)[-2:] * RATE / len(audio)}
+    assert loudest <= {200, 552} and spectrum[round(552 * len(audio) / RATE)] > 20 * spectrum[round(420 * len(audio) / RATE)]
 
 
 def test_drone_and_vault_import_the_source_audio(tmp_path):

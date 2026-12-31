@@ -204,6 +204,116 @@ void evolution() {
     std::cout << "15 profiles x 8 candidates, reproducibility, locks, silence and cancellation OK\n";
 }
 
+std::vector<float> played(const Genome& g,int note,double sr,int frames) {
+    Synth synth;
+    synth.prepare(sr,g.values);
+    synth.reset();
+    synth.midi(0x90,note,103);
+    std::vector<float> l(static_cast<size_t>(frames)),r(l);
+    for (int at=0;at<frames;at+=256) synth.render(l.data()+at,r.data()+at,std::min(256,frames-at));
+    for (size_t i=0;i<l.size();++i) l[i]=.5f*(l[i]+r[i]);
+    return l;
+}
+
+void growth() {
+    // Pitch, tuning and trimming of a plain tone at three rates.
+    for (double sr:{22050.,44100.,96000.}) for (int note:{33,57,81}) {
+        std::vector<float> tone(static_cast<size_t>(sr*1.2));
+        const double hz=440*std::exp2((note+.3-69)/12);
+        for (size_t i=static_cast<size_t>(sr*.2);i<tone.size();++i)
+            for (int k=1;k<4;++k) tone[i]+=static_cast<float>(.2/k*std::sin(6.283185307179586*hz*k*static_cast<double>(i)/sr));
+        const auto r=record(tone,sr,"Tone");
+        CHECK(r && r->pitched && r->note==note);
+        CHECK(std::abs(r->length-Recording::rate)<900 && std::abs(r->samples[300])<=.51f);
+        int crossings=0;  // now in tune with the note
+        for (int i=1200;i<21600;++i) crossings+=r->samples[size_t(i)]>=0 && r->samples[size_t(i-1)]<0;
+        CHECK(std::abs(crossings/(20400./Recording::rate)-440*std::exp2((note-69)/12.))<3);
+    }
+    CHECK(!record({},48000,"") && !record(std::vector<float>(48000),48000,""));
+    CHECK(!record(std::vector<float>(48000,std::nanf("")),48000,"") && !record(std::vector<float>(200,.5f),48000,""));
+    Random noise{5};
+    std::vector<float> hiss(24000);
+    for (auto& x:hiss) x=noise.bipolar();
+    CHECK(!record(hiss,48000,"")->pitched);
+
+    // The recording of a sound that is not among the finished ones.
+    auto hidden=mutate(factory().at(12).genome,99,.5f);
+    const auto recording=record(played(hidden,57,48000,66000),48000,"Hidden");
+    CHECK(recording);
+    auto source=generate(2,7103);
+    source.locks[echo]=true;
+    const auto first=grow(source,recording,0,{},{},nullptr,1);
+    std::atomic<int> progress{0};
+    const auto one=grow(source,recording,0,{},{},&progress,900), two=grow(source,recording,0,{},{},nullptr,900);
+    CHECK(first.size==8 && one.size==8 && progress==100);
+    CHECK(one.children[0].score>first.children[0].score+.05f && one.children[0].score>.62f);
+    for (size_t i=0;i<one.size;++i) {
+        const auto& c=one.children[i];
+        CHECK(c.genome==two.children[i].genome && c.score==two.children[i].score);
+        CHECK(c.genome.values[echo]==source.values[echo] && c.genome.locks==source.locks);
+        CHECK(c.traits.peak>.05f && c.traits.peak<.96f);
+        for (size_t k=0;k<i;++k) CHECK(!(c.genome.values==one.children[k].genome.values));
+    }
+    std::vector<Genome> more;
+    for (const auto& c:one.children) more.push_back(c.genome);
+    const auto on=grow(source,recording,1,more,{},nullptr,900);
+    CHECK(on.children[0].score>=one.children[0].score-.01f);
+    const Listener ear(*recording);
+    CHECK(ear.match(recording->samples.data(),recording->samples.data())>.999f);
+    std::stop_source cancel;
+    cancel.request_stop();
+    CHECK(grow(source,recording,0,{},cancel.get_token()).size==0);
+    source.locks.set();
+    CHECK(grow(source,recording).size==0 && grow(source,nullptr).size==0);
+    std::cout << "Growth from a recording: pitch, tuning, match " << first.children[0].score << " -> " << one.children[0].score << " -> " << on.children[0].score << ", locks and cancellation OK\n";
+}
+
+void growInteraction(Processor& p,juce::AudioProcessorEditor& ui) {
+    p.prepareToPlay(48000,512);
+    auto* target=dynamic_cast<juce::FileDragAndDropTarget*>(&ui);
+    CHECK(target && target->isInterestedInFileDrag({"a.wav"}) && !target->isInterestedInFileDrag({"a.txt"}));
+    const juce::TemporaryFile temp("Plucked Wire.wav");
+    {
+        const auto sound=played(mutate(factory().at(20).genome,7,.4f),52,44100,60000);
+        std::unique_ptr<juce::OutputStream> stream(temp.getFile().createOutputStream());
+        CHECK(stream);
+        auto writer=juce::WavAudioFormat().createWriterFor(stream,juce::AudioFormatWriterOptions{}.withSampleRate(44100).withNumChannels(1).withBitsPerSample(24));
+        const float* data[]{sound.data()};
+        CHECK(writer && writer->writeFromFloatArrays(data,1,static_cast<int>(sound.size())));
+    }
+    const auto before=p.snapshot();
+    target->filesDropped({temp.getFile().getFullPathName()},0,0);
+    CHECK(p.lab.running() && p.lab.growing && p.lab.open);
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(240);
+    while (p.lab.running()) {
+        CHECK(std::chrono::steady_clock::now()<deadline);
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        juce::Timer::callPendingTimersSynchronously();
+    }
+    CHECK(p.lab.generation() && p.lab.generation()->recording && p.lab.generation()->size==8 && p.snapshot()==before);
+    auto mouse=juce::Desktop::getInstance().getMainMouseSource();
+    const auto click=[&](juce::Point<float> pt) {
+        pt*=static_cast<float>(ui.getWidth())/1120;
+        auto now=juce::Time::getCurrentTime();
+        juce::MouseEvent e(mouse,pt,juce::ModifierKeys::leftButtonModifier,1,0,0,0,0,&ui,&ui,now,pt,now,1,false);
+        ui.mouseDown(e);
+        ui.mouseUp(e);
+    };
+    juce::AudioBuffer<float> audio(2,512);
+    juce::MidiBuffer midi;
+    const auto listen=[&] { float most=0; for (int i=0;i<160;++i) { p.processBlock(audio,midi); most=std::max(most,audio.getMagnitude(0,512)); } return most; };
+    click({345,126});  // the recording itself
+    CHECK(listen()>.05f);
+    CHECK(listen()<.001f);  // once, not in a loop
+    click({65,292});  // the best match
+    CHECK(listen()>.02f);
+    click({135,292});
+    CHECK(!(p.snapshot()==before));
+    click({91,508});
+    CHECK(p.snapshot()==before);
+    std::cout << "Recording dropped, grown, heard and adopted OK\n";
+}
+
 void labInteraction(Processor& p,juce::AudioProcessorEditor& ui) {
     p.prepareToPlay(48000,512);
     auto mouse=juce::Desktop::getInstance().getMainMouseSource();
@@ -603,15 +713,18 @@ int main(int argc, char** argv) try {
         save(file);
         labInteraction(p,*editor);
         save(file.getSiblingFile(file.getFileNameWithoutExtension()+"-Lab.png"));
+        growInteraction(p,*editor);
+        save(file.getSiblingFile(file.getFileNameWithoutExtension()+"-Grown.png"));
         editor->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
         morphEditor(p,*editor,false);
         save(file.getSiblingFile(file.getFileNameWithoutExtension()+"-Morph.png"));
     } else {
         CHECK(op.empty());
-        genetics(); engine(); plugin(); sessions(); tempoSync(); morphTest(); editorInteraction(); evolution();
+        genetics(); engine(); plugin(); sessions(); tempoSync(); morphTest(); editorInteraction(); evolution(); growth();
         Processor processor;
         std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());
         labInteraction(processor,*editor);
+        growInteraction(processor,*editor);
         editor->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
         morphEditor(processor,*editor,true);
         std::cout << "Genetics, migration, state, DSP, polyphony, MIDI, block invariance and editor OK\n";
