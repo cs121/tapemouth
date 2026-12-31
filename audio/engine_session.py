@@ -163,7 +163,7 @@ class EngineSession:
         with TemporaryDirectory() as folder:
             path = Path(folder) / "mix.f32"
             self.process.ask(RENDER, Message().key(self.key).text(path)
-                             .whole(self.mix.latency, self.mix.frames, solo), OFFLINE_TIMEOUT)
+                             .whole(self.mix.latency, self.mix.frames, solo, self.mix.transport_end), OFFLINE_TIMEOUT)
             return np.fromfile(path, "<f4").reshape(-1, 2)
 
     def close(self):

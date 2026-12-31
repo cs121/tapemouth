@@ -73,7 +73,9 @@ struct Sample {
 using SamplePtr = std::shared_ptr<const Sample>;
 
 struct Bank {
+    struct Prepared { virtual ~Prepared() = default; };
     std::array<SamplePtr, 128> slots;
+    std::shared_ptr<Prepared> prepared;
     int bytes() const;
     bool same(const Bank& other) const;
 };
@@ -146,7 +148,7 @@ struct VoiceBase {
 
 class Instrument : public juce::AudioProcessor {
 public:
-    explicit Instrument(juce::String name, int groups = 0, int variants = 0);
+    explicit Instrument(juce::String name, int groups = 0, int variants = 0, int padOutputs = 0);
     const juce::String getName() const override { return title; }
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
@@ -156,6 +158,8 @@ public:
     const juce::String getProgramName(int) override { return "Default"; }
     void changeProgramName(int, const juce::String&) override {}
     bool isBusesLayoutSupported(const BusesLayout& layout) const override {
+        for (int i = 1; i < layout.outputBuses.size(); ++i)
+            if (!layout.outputBuses[i].isDisabled() && layout.outputBuses[i] != juce::AudioChannelSet::stereo()) return false;
         return layout.getMainInputChannelSet().isDisabled()
             && layout.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
     }
@@ -175,11 +179,18 @@ public:
     virtual void displays(class Editor&) {}
     virtual std::vector<Preset> presets() const { return {}; }
     virtual SamplePtr builtin(int /*group*/) const { return {}; }
+    virtual int capacity(int /*group*/) const { return variants; }
     Parameter* find(const juce::String& id) const;
     juce::String replace(int group, const juce::Array<juce::File>& files);
     juce::String slice(const juce::File& file);
     juce::String describe(int group);
     SamplePtr shown(int group);
+    juce::String slotName(int slot) {
+        const juce::ScopedLock lock(edits);
+        const auto& s = current.slots.at(size_t(slot));
+        return s ? s->name : juce::String{};
+    }
+    std::atomic<unsigned> bankRevision{0};
     void apply(const Preset&);
     juce::String presetName();
     void namePreset(const juce::String&);
@@ -193,7 +204,12 @@ public:
     std::atomic<int> sounding{0};
     std::array<std::atomic<int>, 16> hits{};
 protected:
+    virtual std::shared_ptr<Bank::Prepared> prepareBank(const Bank&) { return {}; }
+    Bank::Prepared* preparedBank() const { return banks[size_t(reading)].prepared.get(); }
     virtual void prepare() {}
+    virtual void beginBlock(juce::AudioBuffer<float>&) {}
+    virtual void retire(const VoiceBase& voice) { stolen.add(voice.last); }
+    int blockOffset = 0;
     virtual void control() {}  // every kTick samples, after the smoothed values moved
     virtual void silence() = 0;
     virtual int active() const = 0;
@@ -207,7 +223,7 @@ protected:
         auto* best = &voices[0];
         for (auto& v : voices)
             if (rank(v) < rank(*best) || (rank(v) == rank(*best) && v.order < best->order)) best = &v;
-        if (best->key >= 0) stolen.add(best->last);
+        if (best->key >= 0) retire(*best);
         *best = {};
         best->order = ++serial;
         return *best;

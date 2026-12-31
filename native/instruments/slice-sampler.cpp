@@ -98,7 +98,7 @@ class SliceSampler final : public Instrument {
     const float& bars = knob("bars", "Bars", 1, 4, 1, {.step = 1, .help = "Length of the pattern in bars.", .smooth = false});
     const float& swing = knob("swing", "Swing", 0, 1, 0, {.help = "Delays every second step."});
     struct PadControls {
-        const float &level, &pan, &pitch, &start, &decay, &tone, &choke, &reverse, &gate;
+        const float &level, &pan, &pitch, &start, &decay, &tone, &choke, &reverse, &gate, &end, &layers;
     };
     std::deque<Rhythm> rhythms;
     std::deque<PadControls> settings;
@@ -106,6 +106,7 @@ class SliceSampler final : public Instrument {
     std::array<Pad, 16> pads{};
     struct Voice : VoiceBase {
         const Sample* source = nullptr;
+        int first = 0, lastFrame = 0;
         double position = 0;
         float gain = 0, fade = 1, fading = 0, speed = 0, envelope = 1, fall = 1, alpha = 1, pan = 0;
         Stereo low, lower;
@@ -115,10 +116,30 @@ class SliceSampler final : public Instrument {
     float gate = 0;
     bool running = false;
 
-    void prepare() override { kits(); }
+    struct Output { float *left = nullptr, *right = nullptr; Declick fade; };
+    std::array<Output, 16> outputs;
+    void prepare() override {
+        kits();
+        for (auto& bus : outputs) bus.fade.fall = stolen.fall;
+    }
+    void beginBlock(juce::AudioBuffer<float>& audio) override {
+        int c = 2;
+        for (int i = 0; i < 16; ++i) {
+            auto& out = outputs[size_t(i)];
+            out.left = out.right = nullptr;
+            if (getChannelCountOfBus(false, i + 1) != 2) continue;
+            if (c + 1 < audio.getNumChannels()) {
+                out.left = audio.getWritePointer(c);
+                out.right = audio.getWritePointer(c + 1);
+            }
+            c += 2;
+        }
+    }
+    void retire(const VoiceBase& v) override { outputs[size_t(v.key)].fade.add(v.last); }
     void silence() override {
         voices = {};
         pads = {};
+        for (auto& bus : outputs) bus.fade.rest = {};
         gate = 0;
         running = false;
         shownPhase = -1;
@@ -139,14 +160,24 @@ class SliceSampler final : public Instrument {
                 if (v.key >= 0 && settings[size_t(v.key)].choke == p.choke) v.fading = 1 / (0.004f * rate), v.off = true;
         auto& v = take(voices);
         auto& index = pads[size_t(pad)].variant;
-        if (!sample(pad * 8 + index)) index = 0;
-        v.source = sample(8 * pad + index);
-        index = (index + 1) % 8;
+        int count = 0;
+        while (count < 8 && sample(pad * 8 + count)) ++count;
+        if (count > 0) {
+            const int layers = p.layers ? std::min(count, int(p.layers) == 1 ? count : int(p.layers)) : 1;
+            const int layer = std::clamp(int(velocity * float(layers)), 0, layers - 1);
+            const int first = layer * count / layers, next = (layer + 1) * count / layers;
+            v.source = sample(8 * pad + first + index % (next - first));
+            index = (index + 1) % 840;  // common multiple of every possible variant count
+        }
         if (!v.source) v.source = kits()[size_t(kit)][size_t(pad)].get();
         v.key = pad;
         v.envelope = velocity;
-        const float first = p.start * float(v.source->size() - 1);
-        v.position = p.reverse ? double(v.source->size() - 1) - first : first;
+        const int size = v.source->size();
+        const int start = std::clamp(int(p.start * float(size)), 0, size - 2);
+        const int end = std::clamp(int(p.end * float(size)), start + 2, size);
+        v.first = p.reverse ? size - end : start;
+        v.lastFrame = p.reverse ? size - start : end;
+        v.position = p.reverse ? v.lastFrame - 1 : v.first;
         shape(v);
         hits[size_t(pad)].fetch_add(1, std::memory_order_relaxed);
     }
@@ -195,7 +226,7 @@ class SliceSampler final : public Instrument {
         const double tempo = sync && transport.bpm > 0 ? transport.bpm : double(bpm);
         const double advance = tempo / (60 * (sync ? transport.bar : 4) * bars * rate);
         for (int i = 0; i < frames; ++i) {
-            if (running || gate > 0) {
+            if ((running && run && transport.playing) || gate > 0) {
                 for (size_t j = 0; j < 16; ++j) {
                     const auto& rhythm = rhythms[j];
                     if (int(rhythm.hits) == 0) continue;
@@ -209,10 +240,10 @@ class SliceSampler final : public Instrument {
                     for (auto& pad : pads) pad.step = -1;
                 }
             }
-            auto sum = stolen.next();
+            std::array<Stereo, 16> mix{};
             for (auto& v : voices) {
                 if (v.key < 0) continue;
-                auto x = v.source->read(v.position, 0, v.source->size(), false);
+                auto x = v.source->read(v.position, v.first, v.lastFrame, false);
                 if (v.alpha < 1) {
                     v.low.left += v.alpha * (x.left - v.low.left);
                     v.low.right += v.alpha * (x.right - v.low.right);
@@ -222,14 +253,24 @@ class SliceSampler final : public Instrument {
                 }
                 v.last = {};
                 v.last.add(x, v.gain * v.envelope * v.fade, v.pan);
-                sum.add(v.last, 1);
+                mix[size_t(v.key)].add(v.last, 1);
                 v.envelope *= v.fall;
                 v.fade -= v.fading;
                 v.position += v.speed;
-                if (v.position >= v.source->size() || v.position < 0 || v.fade <= 0 || v.envelope < 1.e-5f) {
-                    if (v.fade > 0) stolen.add(v.last);  // a cut recording must not click
+                if (v.position >= v.lastFrame || v.position < v.first || v.fade <= 0 || v.envelope < 1.e-5f) {
+                    if (v.fade > 0) retire(v);
                     v.key = -1;
                 }
+            }
+            Stereo sum;
+            for (size_t j = 0; j < mix.size(); ++j) {
+                auto& out = outputs[j];
+                mix[j].add(out.fade.next(), 1);
+                if (out.left) {
+                    out.left[blockOffset + i] = mix[j].left;
+                    out.right[blockOffset + i] = mix[j].right;
+                }
+                sum.add(mix[j], 1);
             }
             l[i] = sum.left;
             r[i] = sum.right;
@@ -238,14 +279,14 @@ class SliceSampler final : public Instrument {
 
     Design design() const override {
         return {1000, 660, {
-            {"Selected pad", {508, 64, 476, 344}, kCyan, {"pad#Level", "pad#Pan", "pad#Pitch", "pad#Tone", "pad#Decay", "pad#Start", "pad#Choke", "pad#Reverse", "pad#Gate"}, 5},
+            {"Selected pad", {508, 64, 476, 344}, kCyan, {"pad#Level", "pad#Pan", "pad#Pitch", "pad#Tone", "pad#Decay", "pad#Layers", "pad#Start", "pad#End", "pad#Choke", "pad#Reverse", "pad#Gate"}, 6},
             {"Pattern of this pad", {508, 420, 476, 184}, kMint, {"pad#Steps", "pad#Hits", "pad#Rotate"}, 3},
             {"Kit and playback", {16, 480, 480, 124}, kBlue, {"kit", "pitch", "level", "run", "sync", "bpm", "bars", "swing"}, 8},
         }, {}};
     }
     void displays(Editor& e) override {
         e.pads({16, 64, 480, 404});
-        e.wave({524, 90, 444, 84}, -1, "pad#Start", {});
+        e.wave({524, 90, 444, 84}, -1, "pad#Start", "pad#End");
         e.lane({524, 450, 444, 52}, "pad#", {}, kMint);
     }
     SamplePtr builtin(int pad) const override { return kits()[size_t(find("kit")->get())][size_t(pad)]; }
@@ -279,7 +320,7 @@ class SliceSampler final : public Instrument {
         };
     }
 public:
-    SliceSampler() : Instrument(JucePlugin_Name, 16, 8) {
+    SliceSampler() : Instrument(JucePlugin_Name, 16, 8, 16) {
         namePreset("Straight Studio");
         for (int i = 0; i < 16; ++i) {
             const auto id = "pad" + juce::String(i + 1), name = "Pad " + juce::String(i + 1);
@@ -295,7 +336,9 @@ public:
                 knob(id + "Choke", name + " Choke", 0, 4, i == 6 || i == 8 || i == 10 ? 1.f : 0.f,
                      {.label = "Choke", .help = "Pads of the same group cut each other off, like open and closed hi-hats.", .legacy = 0, .choices = {"Off", "1", "2", "3", "4"}}),
                 knob(id + "Reverse", name + " Reverse", 0, 1, 0, {.label = "Reverse", .help = "Plays the sound backwards.", .choices = kOffOn}),
-                knob(id + "Gate", name + " Gate", 0, 1, 0, {.label = "Gate", .help = "On: the sound stops when the key is released.", .choices = kOffOn})});
+                knob(id + "Gate", name + " Gate", 0, 1, 0, {.label = "Gate", .help = "On: the sound stops when the key is released.", .choices = kOffOn}),
+                knob(id + "End", name + " End", 0.01f, 1, 1, {.step = 0.001f, .label = "End", .help = "End of the slice. Drag the right edge in the waveform.", .smooth = false}),
+                knob(id + "Layers", name + " Layers", 0, 4, 0, {.label = "Layers", .help = "Order recordings from soft to loud. Rotate cycles all samples. Velocity uses one per layer. With 2–4 layers, samples rotate within a layer.", .choices = {"Rotate", "Velocity", "2", "3", "4"}})});
         }
     }
     double getTailLengthSeconds() const override { return 30; }

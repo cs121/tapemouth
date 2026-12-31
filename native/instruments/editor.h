@@ -82,6 +82,7 @@ public:
     // For the layout of an instrument
     void show(std::unique_ptr<Display>, juce::Rectangle<int>);
     void wave(juce::Rectangle<int>, int group, juce::String start, juce::String end);  // group -1: the chosen pad
+    void samplePicker(juce::Rectangle<int>, int group, const juce::String& label, const juce::String& hint);
     void lane(juce::Rectangle<int>, juce::String rhythm, juce::String depth, uint32_t colour);  // with dials if it has a depth or a title
     void envelope(juce::Rectangle<int>, std::array<juce::String, 5>);
     void cloud(juce::Rectangle<int>);
@@ -110,7 +111,8 @@ private:
     void presetMenu();
     void step(int by);
     void vary();
-    void browse(bool slices);
+    void browse(bool slices, int group = -1);
+    int fileGroup() const { return synth.groups == 16 ? pad : 0; }
     void presetFile(bool save);
     juce::SharedResourcePointer<Style> style;
     const Design design;

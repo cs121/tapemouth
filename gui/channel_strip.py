@@ -357,7 +357,7 @@ class ChannelStrip(QFrame):
             name, color, icon, gain, pan = "Stereo Out", palette_color(8), "output", model.master_db, 0
         self.show_position(gain, pan)
         self.icon.setPixmap(pixmap(icon, size=22, ratio=self.devicePixelRatioF()))
-        drums = self.kind == "track" and model.tracks[self.key].is_drums
+        drums = self.kind == "track" and bool(model.tracks[self.key].mixer_groups)
         self.name.show_name(name, color, model.tracks[self.key].drums_open if drums else None)
         if self.property("selected") != selected:
             self.setProperty("selected", selected)

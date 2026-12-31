@@ -147,6 +147,36 @@ int main() {
 
     checkEditor(*synth);
 
+    if (synth->find("textureMode")) {
+        const auto play = [&](const Preset& patch) {
+            synth->apply(patch);
+            return render(*synth, chord({45}, 1.8), 2, 64);
+        };
+        const auto partial = play({"Test/Partial", {{"overtone", 0.5}, {"texture", 0}, {"activity", 0}}});
+        const auto legacy = play({"Test/Legacy", {{"overtone", 0}, {"texture", 0.95}, {"textureMode", 0}, {"activity", 0}}});
+        const auto cloud = play({"Test/Cloud", {{"overtone", 0}, {"texture", 0.95}, {"activity", 0}}});
+        check(difference(partial, legacy) < 1.e-6f, "classic texture recalls the original partial");
+        check(difference(partial, cloud) > 0.002f, "cloud and overtone are independent");
+        const auto muted = play({"Test/Mute", {{"padLevel", 0}, {"texture", 0}, {"callLevel", 0}}});
+        check(muted.getMagnitude(0, muted.getNumSamples()) == 0, "all layers muted");
+        const auto dust = play({"Test/Dust", {{"padLevel", 0}, {"texture", 1}, {"callLevel", 0}}});
+        check(loudest(dust) > 0.002f, "texture plays alone");
+        const Preset calls{"Test/Calls", {{"padLevel", 0}, {"texture", 0}, {"probability", 1}, {"width", 0},
+            {"call1Pan", -1}, {"hall", 0}, {"granular", 1}, {"seed", 217}}};
+        const auto left = play(calls);
+        check(loudest(left) > 0.002f && left.getRMSLevel(1, 0, left.getNumSamples()) == 0, "individual call panning");
+        check(difference(left, play(calls)) < 1.e-6f, "seeded call repeats");
+        auto changed = calls;
+        changed.values.back().second = 218;
+        check(difference(left, play(changed)) > 0.001f, "changing seed changes the calls");
+        changed.values.emplace_back("call1Weight", 0);
+        check(loudest(play(changed)) == 0, "zero weight excludes the call");
+        const auto relaxed = play({"Test/Calm", {{"scene", 0}, {"morph", 1}}});
+        const auto swarm = play({"Test/Swarm", {{"scene", 2}, {"morph", 1}}});
+        check(difference(relaxed, swarm) > 0.01f, "scene morph changes the sound");
+        check(difference(play({"Test/Low", {}}), play({"Test/High", {{"tension", 1}}})) > 0.01f, "tension works");
+    }
+
     // The block size of the host must not change the sound.
     synth = make();
     const auto whole = render(*synth, music, 4, 480);

@@ -96,7 +96,9 @@ struct PluginNode : Node, NoteSink, juce::AudioPlayHead {
         midi.ensureSize(4096);
     }
     void run(float* x, int n, const float*) override {
-        juce::AudioBuffer<float> part(buffer.getArrayOfWritePointers(), buffer.getNumChannels(), n);
+        auto& part = buffer;
+        // The non-owning AudioBuffer constructor allocates a pointer table above 31 channels.
+        part.setSize(buffer.getNumChannels(), n, false, false, true);
         part.clear();
         for (int c = 0; c < 2; ++c) {
             float* y = part.getWritePointer(c);
@@ -114,6 +116,13 @@ struct PluginNode : Node, NoteSink, juce::AudioPlayHead {
         for (int c = 0; c < 2; ++c) {
             const float* y = part.getReadPointer(c ? right : 0);
             for (int i = 0; i < n; ++i) x[2 * i + c] = std::isfinite(y[i]) ? y[i] : 0.f;
+        }
+    }
+    void readPad(int bus, float* x, int n) const override {
+        if (bus < 1 || bus * 2 + 1 >= buffer.getNumChannels() || n > buffer.getNumSamples()) return;
+        for (int c = 0; c < 2; ++c) {
+            const auto* src = buffer.getReadPointer(bus * 2 + c);
+            for (int i = 0; i < n; ++i) x[2 * i + c] = std::isfinite(src[i]) ? src[i] : 0.f;
         }
     }
     void note(int offset, int pitch, double velocity) override {
@@ -378,6 +387,20 @@ struct Instance {
         const auto tracks = in.count(64), buses = in.count(64);
         if (tracks > kMaxTracks || !buses || buses > kMaxBuses) throw std::runtime_error("Too many channels");
         for (size_t i = 0; i < tracks; ++i) g->tracks.push_back(read_channel(in, *g, tracks, buses));
+        for (size_t i = 0; i < tracks; ++i) {
+            auto& channel = g->tracks[i];
+            if (channel.source != 2 || channel.feeds.size() != 16) continue;
+            const auto* node = dynamic_cast<const PluginNode*>(channel.plugin);
+            if (!node || node->plugin->getTotalNumOutputChannels() != 34) continue;  // older stereo-only builds
+            channel.split = true;
+            g->split_instruments.push_back(int(i));
+            int bus = 1;
+            for (const auto& feed : channel.feeds) {
+                auto& strip = g->tracks[size_t(feed.track)];
+                strip.pad_source = channel.plugin;
+                strip.pad_bus = bus++;
+            }
+        }
         for (size_t i = 0; i < buses; ++i) g->buses.push_back(read_channel(in, *g, tracks, buses));
         std::set<int> seen;
         for (auto row : in.list<int64_t>()) {

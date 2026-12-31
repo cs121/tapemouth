@@ -263,7 +263,7 @@ def add_played_notes(events, instrument, notes, control, hosted, rate, samples):
             style = switches[pitch]
             continue
         loudness = (velocity / 127) ** 1.4
-        tail = max(1, round(instrument.release * rate * 1.2))
+        tail = 0 if hosted else max(1, round(instrument.release * rate * 1.2))
         length = gate + tail
         if sampler:
             whole, after, factor = data.ring(pitch, instrument.one_shot, rate)
@@ -373,6 +373,7 @@ class EngineMix:
     responses: dict
     drums: dict = field(default_factory=dict)  # (row, group): index of its channel
     tables: dict = field(default_factory=dict)  # key: file of the wavetable
+    transport_end: int = -1  # stop tempo-driven instruments before rendering the tail
 
     def events(self):
         return {track.events.key: track.events for track in self.tracks if track.events}
@@ -411,7 +412,7 @@ def playable(track):
     instrument = track.instrument
     if instrument is not None and track.kind == "instrument":
         if track.plugin_instrument is not None and track.plugin_instrument.enabled:
-            return "plug-in", instrument.release
+            return "plug-in"
         if instrument.kind == "synth":
             return "synth", instrument.release, instrument.mode
         if instrument.kind == "sampler":
@@ -433,7 +434,7 @@ class Compiler:
         found = {number: draft for (index, number), draft in drafts.items() if index == row}
         played = playable(track)
         known = self.known.get(row)
-        apart = bool(track.drum_channels)
+        apart = bool(track.drum_channels) and not track.is_slice_plugin  # the plug-in takes a single MIDI stream
         known = known if known is not None and known[5] == apart else None
         if keep and known is not None and known[3] is clock:
             return known[4]
@@ -539,13 +540,16 @@ class Compiler:
             channel.routes.append([len(buses), output.latency - channel.total, 1.0])
         buses.append(output)
 
-        frames = max(1, max(ends, default=0)) + round(settings.tail_seconds * rate) if ends else 0
+        hosted = any(channel.source == INSTRUMENT_PLUGIN for channel in channels)
+        transport_end = round(arrangement.duration * rate) if hosted and ends else -1
+        frames = max(1, transport_end, max(ends, default=0)) + round(settings.tail_seconds * rate) if ends else 0
         responses = {}
         for channel in [*channels, *buses]:
             for effect in channel.effects:
                 responses.update((identity(*key), key) for key in effect.used_responses())
         places = {(row, group): number for row, strips in drums.items() for group, number in strips.items()}
-        return EngineMix(rate, frames, clock, channels, buses, order, names, output.total, (controls, master), responses, places, tables)
+        return EngineMix(rate, frames, clock, channels, buses, order, names, output.total, (controls, master), responses,
+                         places, tables, transport_end)
 
     def sample_map(self, instrument, keep):
         """The recordings of a sampler. A knob must not wait until those of a new patch are unpacked."""

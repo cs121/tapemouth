@@ -245,6 +245,7 @@ struct Convolver {
     std::vector<float> history[2], input[2], re, im, sum[2], out, tail, large_sum[2];
     const Ir *ir = nullptr, *old = nullptr, *next = nullptr, *large_ir = nullptr, *large_old = nullptr;
     int fill = 0, small_at = 0, large_at = 0, stage = 0;
+    int valid_small = 0, valid_large = 0;
 
     explicit Convolver(double rate) {
         small.resize(kSmall, kSmallParts);
@@ -261,6 +262,14 @@ struct Convolver {
     // Several convolutions that begin at different places of their cycle do not all have their long block at once.
     // Only for a new one: the sound is the same, because nothing but silence came before.
     void stagger(int number) { fill = number % 2 * (kSmall / 2), stage = number * 5 % kStages; }
+
+    // Drop old partitions without clearing megabytes of spectra in the callback.
+    void reset() {
+        fill = small_at = large_at = stage = valid_small = valid_large = 0;
+        ir = old = large_ir = large_old = nullptr;
+        for (auto* buffer : {&history[0], &history[1], &input[0], &input[1], &large_sum[0], &large_sum[1], &out, &tail})
+            std::fill(buffer->begin(), buffer->end(), 0.f);
+    }
 
     void run(float* data, int frames) {
         if (!ir) ir = large_ir = next;
@@ -299,7 +308,7 @@ private:
 
     void convolve(const Ir* response, float* total) {
         std::fill_n(total, 4 * (kSmall + 1), 0.f);
-        for (int part = 0; part < response->small.count; ++part)
+        for (int part = 0; part < std::min(valid_small, response->small.count); ++part)
             multiply(small.at((small_at - part + kSmallParts) % kSmallParts), response->small.at(part), total, kSmall + 1);
     }
 
@@ -309,6 +318,7 @@ private:
         old = next != ir ? ir : nullptr;
         ir = next;
         small_at = (small_at + 1) % kSmallParts;
+        valid_small = std::min(valid_small + 1, kSmallParts);
         std::copy(history[0].begin(), history[0].end(), re.begin());
         std::copy(history[1].begin(), history[1].end(), im.begin());
         split(small_fft(), re.data(), im.data(), small.at(small_at));
@@ -332,7 +342,7 @@ private:
     }
 
     void accumulate(const Ir* response, float* total) {
-        const int parts = std::min(response->large.count, large.count);
+        const int parts = std::min(response->large.count, valid_large);
         for (int part = parts * stage / kStages; part < parts * (stage + 1) / kStages; ++part)
             multiply(large.at((large_at - part + large.count) % large.count), response->large.at(part), total, kLarge + 1);
     }
@@ -350,6 +360,7 @@ private:
             }
         }
         large_at = (large_at + 1) % large.count;
+        valid_large = std::min(valid_large + 1, large.count);
         std::copy(input[0].begin(), input[0].end(), re.begin());
         std::copy(input[1].begin(), input[1].end(), im.begin());
         split(large_fft(), re.data(), im.data(), large.at(large_at));

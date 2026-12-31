@@ -27,6 +27,7 @@ struct NoteSink {  // a plug-in instrument
     virtual void note(int offset, int pitch, double velocity) = 0;  // velocity 0 ends the note
     virtual void wheel(int offset, double bend, double depth) = 0;
     virtual void silence() = 0;
+    virtual void readPad(int, float*, int) const {}
     virtual void clock(double /*bpm*/, double /*beat*/, const Meter&, double /*seconds*/, bool /*rolling*/) {}  // before each run
 };
 
@@ -155,6 +156,7 @@ struct Engine {
     Fifo<Command, 1024> commands;
     struct { int64_t position, preroll, first, last; bool loop, playing; } cursor;
     int64_t ghost = -1;       // where the timeline was before a jump
+    int64_t transport_end = -1;  // offline only; keep processing note-offs, effects and latency compensation
     bool jumped = true;
     uint64_t calls = 0;
     int64_t processed = 0;
@@ -362,9 +364,18 @@ private:
         if (before) n = static_cast<int>(std::min<int64_t>(n, cursor.preroll));
         else if (rolling && cursor.loop && cursor.last > cursor.first) n = static_cast<int>(std::min<int64_t>(n, cursor.last - cursor.position));
         const int64_t position = cursor.position;
+        if (transport_end > position && rolling)
+            n = static_cast<int>(std::min<int64_t>(n, transport_end - position));
         for (size_t b = 0; b < g.buses.size(); ++b) std::fill_n(mixes[b].data(), 2 * n, 0.f);
 
         // Channels of a stage may run side by side. They are always added up in the same order.
+        // Render a multi-output instrument exactly once before the individual strips read its buses.
+        if (!g.split_instruments.empty()) each(g.split_instruments, [&](int row) {
+            const auto& t = g.tracks[size_t(row)];
+            if (t.events && rolling) start_notes(t, position, n);
+            float main[2 * kQuantum]{};
+            plugin_notes(t, position, n, rolling, main);
+        });
         for (const auto& stage : g.track_stages)
             each(stage, [&](int row) {
                 const Channel& t = g.tracks[static_cast<size_t>(row)];
@@ -464,6 +475,10 @@ private:
     }
 
     bool source(const Channel& t, const Channel* old, int64_t position, int n, bool rolling, float* out) {
+        if (t.pad_source) {
+            if (auto* source = dynamic_cast<const NoteSink*>(t.pad_source)) source->readPad(t.pad_bus, out, n);
+            return true;
+        }
         bool heard = false;
         if (ghost >= 0 && old) heard |= recordings(*old, ghost, n, -1, ghost, out);
         if (rolling) {
@@ -475,6 +490,7 @@ private:
                 heard |= recordings(t, position, n, jumped ? 1 : 0, position, out);
             }
         }
+        if (t.split) return heard;
         if (t.source && t.events && rolling) start_notes(t, position, n);
         if (t.source == 2) return plugin_notes(t, position, n, rolling, out) || heard;
         Strip& s = *t.strip;
@@ -625,7 +641,7 @@ private:
                                             [](double value, const Tempo& entry) { return value < entry.seconds; }) - 1;
         const auto meter = std::upper_bound(current->meters.begin() + 1, current->meters.end(), beat,
                                             [](double value, const Meter& entry) { return value < entry.beat; }) - 1;
-        sink->clock(tempo->bpm, beat, *meter, seconds, rolling);
+        sink->clock(tempo->bpm, beat, *meter, seconds, rolling && (transport_end < 0 || position < transport_end));
         float sound[2 * kQuantum]{};
         t.plugin->run(sound, n, nullptr);
         for (int i = 0; i < 2 * n; ++i) out[i] += static_cast<float>(sound[i] * t.synth.gain);

@@ -415,6 +415,7 @@ struct Host : juce::AudioIODeviceCallback {
         const auto path = in.text();
         const int64_t skip = in.whole(), frames = in.whole();
         const int solo = in.integer();
+        const int64_t transport_end = in.left ? in.whole() : -1;
         if (!target->engine || skip < 0 || frames < 0) throw std::runtime_error("Nothing to render");
         if (solo >= static_cast<int>(target->latest->tracks.size())) throw std::runtime_error("Unknown track");
         juce::FileOutputStream file(juce::File(juce::String::fromUTF8(path.c_str())));
@@ -422,15 +423,47 @@ struct Host : juce::AudioIODeviceCallback {
         file.setPosition(0), file.truncate();
         Engine& engine = *target->engine;
         engine.solo = solo;
+        engine.transport_end = transport_end;
+        // Ask after restoring the patch. A quiet gap can be followed by another echo,
+        // so inspect the entire declared tail, clipping only excess silence at the end.
+        int64_t limit = frames;
+        if (transport_end >= 0 && transport_end <= frames) {
+            const auto seconds = [](const Node* node) {
+                const auto* hosted = dynamic_cast<const PluginNode*>(node);
+                if (!hosted) return 0.0;
+                const double tail = hosted->plugin->getTailLengthSeconds();
+                return tail > 0 ? std::min(60.0, tail) : 0.0;
+            };
+            for (const auto& track : target->latest->tracks) {
+                if (!track.plugin) continue;
+                double tail = seconds(track.plugin);
+                for (const auto& effect : track.effects) tail += seconds(effect.node);
+                int64_t end = transport_end;
+                if (track.events)
+                    for (const auto& e : track.events->list) end = std::max(end, e.start + e.gate);
+                limit = std::max(limit, std::min(frames, end) + static_cast<int64_t>(std::ceil(engine.rate * std::min(60.0, tail))));
+            }
+        }
         Pool helpers(helper_count(7), true, [] {});
         engine.pool = &helpers;
         std::vector<float> block(2 * 1024);
-        for (int64_t done = -skip; done < frames;) {
-            const int64_t n = done < 0 ? std::min<int64_t>(1024, -done) : std::min<int64_t>(1024, frames - done);
+        int64_t keep = frames;
+        for (int64_t done = -skip; done < limit;) {
+            const int64_t n = done < 0 ? std::min<int64_t>(1024, -done) : std::min<int64_t>(1024, limit - done);
             engine.process(block.data(), n);
             if (done >= 0 && !file.write(block.data(), static_cast<size_t>(2 * n) * sizeof(float))) throw std::runtime_error("The disk is full");
+            if (done + n > frames) {
+                for (int64_t i = n - 1; i >= 0 && done + i >= frames; --i) {
+                    if (std::max(std::abs(block[2 * i]), std::abs(block[2 * i + 1])) > 1.e-5f) {
+                        keep = std::min(limit, done + i + 1 + engine.rate / 20);
+                        break;
+                    }
+                }
+            }
             done += n;
         }
+        if (keep < limit && (!file.setPosition(keep * 8) || file.truncate().failed()))
+            throw std::runtime_error("Cannot trim the rendered audio");
         file.flush();
     }
 

@@ -564,7 +564,41 @@ void Editor::wave(Rectangle<int> area, int group, juce::String start, juce::Stri
     };
     if (below) put(slicer, 118, [this] { browse(true); }, "Cuts a loop at its onsets and spreads the pieces over the pads");
     put(load, 72, [this] { browse(false); }, "Loads WAV, AIFF or FLAC files, up to 30 seconds each");
-    put(clear, 58, [this] { setFiles(synth.groups > 1 ? pad : 0, {}); }, "Returns to the built-in sound");
+    put(clear, 58, [this] { setFiles(fileGroup(), {}); }, "Returns to the built-in sound");
+}
+void Editor::samplePicker(Rectangle<int> area, int group, const juce::String& label, const juce::String& hint) {
+    struct Picker final : Display, juce::FileDragAndDropTarget {
+        int group;
+        juce::TextButton open, remove{"Clear"};
+        juce::String name;
+        Picker(Editor& e, int g, const juce::String& title, const juce::String& info)
+            : Display(e), group(g), open(title) {
+            help = info;
+            open.setHelpText(info);
+            open.onClick = [this] { editor.browse(false, group); };
+            remove.onClick = [this] { editor.setFiles(group, {}); };
+            addAndMakeVisible(open);
+            addAndMakeVisible(remove);
+        }
+        bool isInterestedInFileDrag(const juce::StringArray& files) override { return files.size() == 1; }
+        void filesDropped(const juce::StringArray& paths, int, int) override {
+            editor.setFiles(group, {juce::File(paths[0])});
+        }
+        void resized() override {
+            auto row = getLocalBounds().removeFromTop(26);
+            remove.setBounds(row.removeFromRight(54));
+            open.setBounds(row.withTrimmedRight(4));
+        }
+        void paint(juce::Graphics& g) override {
+            write(g, getLocalBounds().withTrimmedTop(28), name, 12, Colour(kQuiet), Justification::centred);
+        }
+        void refresh() override {
+            const auto s = editor.synth.shown(group);
+            const auto text = s ? s->name : juce::String("None");
+            if (name != text) { name = text; repaint(); }
+        }
+    };
+    show(std::make_unique<Picker>(*this, group, label, hint), area);
 }
 void Editor::lane(Rectangle<int> area, juce::String rhythm, juce::String depth, uint32_t colour) {
     if (rhythm.contains("#")) { show(std::make_unique<Lane>(*this, rhythm, colour), area); return; }
@@ -652,16 +686,17 @@ void Editor::filesDropped(const juce::StringArray& paths, int x, int y) {
     if (synth.groups > 1)
         for (auto& d : drawings) if (auto* grid = dynamic_cast<Pads*>(d.get()))
             if (const int target = grid->at(grid->getLocalPoint(this, juce::Point<int>(x, y))); target >= 0) choose(target);
-    setFiles(synth.groups > 1 ? pad : 0, files);
+    setFiles(fileGroup(), files);
 }
-void Editor::browse(bool slices) {
+void Editor::browse(bool slices, int group) {
+    if (group < 0) group = fileGroup();
     using F = juce::FileBrowserComponent;
     chooser = std::make_unique<juce::FileChooser>(slices ? "Choose a loop to slice" : "Choose recordings", juce::File{}, "*.wav;*.aif;*.aiff;*.flac");
-    chooser->launchAsync(F::openMode | F::canSelectFiles | (!slices && synth.variants > 1 ? F::canSelectMultipleItems : 0),
-                         [self = juce::Component::SafePointer<Editor>(this), slices](const auto& dialog) {
+    chooser->launchAsync(F::openMode | F::canSelectFiles | (!slices && synth.capacity(group) > 1 ? F::canSelectMultipleItems : 0),
+                         [self = juce::Component::SafePointer<Editor>(this), slices, group](const auto& dialog) {
         if (!self || dialog.getResults().isEmpty()) return;
         if (slices) self->tell(self->synth.slice(dialog.getResult()));
-        else self->setFiles(self->synth.groups > 1 ? self->pad : 0, dialog.getResults());
+        else self->setFiles(group, dialog.getResults());
     });
 }
 

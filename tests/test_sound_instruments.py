@@ -12,7 +12,7 @@ from audio.engine_session import render_mix
 from audio.generators.registry import GENERATORS
 from audio.plugin_catalog import PluginCatalog, instrument_folder
 from audio.sound_instruments import INSTRUMENTS, instrument_state, sound_instrument
-from models.arrangement import Arrangement, MidiClip
+from models.arrangement import Arrangement, DrumChannel, MidiClip
 from models.preset import ExportSettings
 from models.slice_kit import SliceKit
 from services.generation import Workstation
@@ -69,6 +69,56 @@ def test_helix_plays_and_keeps_its_state(tmp_path):
     np.testing.assert_array_equal(audio, recalled)
 
 
+@pytest.mark.parametrize("key", ["euclidean-drone", "vault-resonance", "helix"])
+def test_export_preserves_the_plugin_tail_independently_of_the_internal_synth(tmp_path, key):
+    ws = Workstation(tmp_path)
+    model = song(sound_instrument(ws, key))
+    model.tracks[0].clips[0].beats = 2
+    settings = ExportSettings(sample_rate=48000, tail_seconds=0)
+    audio = render_mix(model, ws.samples, settings)
+    assert len(audio) > 64800
+    assert np.abs(audio[60000:64800]).max() > 0.001
+    assert np.abs(audio[-480:]).max() < 0.0001
+    model.tracks[0].instrument.release = 1.5
+    np.testing.assert_array_equal(audio, render_mix(model, ws.samples, settings))
+
+
+def test_slice_auto_play_stops_at_region_end_even_with_export_tail(tmp_path):
+    ws = Workstation(tmp_path)
+    spec = sound_instrument(ws, "slice-sampler")
+    pads = {f"pad{i}Hits": 0 for i in range(1, 17)}
+    pads.update(pad1Hits=4, pad1Steps=16, pad1Decay=0.15, kit=0, sync=1, run=1, level=0.8)
+    spec.state = instrument_state(spec.name, pads, [])
+    model = song(spec, 100)
+    model.tracks[0].clips[0].beats = 2
+    audio = render_mix(model, ws.samples, ExportSettings(sample_rate=48000, tail_seconds=2))
+    assert len(audio) == 144000
+    for at in (0, 24000):
+        assert np.abs(audio[at:at + 1200]).max() > 0.1
+    assert np.abs(audio[48000:]).max() < 0.0001
+
+
+def test_vault_embedded_room_ir_has_no_extra_latency_and_survives_reload(tmp_path):
+    ws = Workstation(tmp_path)
+    spec = sound_instrument(ws, "vault-resonance")
+    ir = np.zeros((12001, 2), dtype=np.float32)
+    ir[0, 0] = ir[12000, 1] = 0.5
+    controls = dict(textureMode=1, irMix=1, movement=0, activity=0, hall=0, space=0, attack=0.005)
+    spec.state = instrument_state(spec.name, controls, [(16, "Two taps", (ir, 48000))])
+    rack = PluginRack(ws.samples, shared())
+    try:
+        loaded = rack.load(spec, 0, 48000, True)
+        assert loaded.latency == 0
+        spec.state = loaded.read_state()
+    finally:
+        rack.close()
+    model = song(spec, 45)
+    audio = render_mix(model, ws.samples, ExportSettings(sample_rate=48000, tail_seconds=0))
+    assert np.abs(audio[12000:12100, 0]).max() > 0.001
+    assert np.abs(audio[:24000, 1]).max() < 1e-6
+    np.testing.assert_allclose(audio[12000:48000, 0], audio[24000:60000, 1], atol=2e-6)
+
+
 def test_slice_transfer_preserves_pattern_variants_and_audio_after_reload(tmp_path):
     workstation = Workstation(tmp_path / "session")
     kit = SliceKit(bpm=120)
@@ -90,6 +140,30 @@ def test_slice_transfer_preserves_pattern_variants_and_audio_after_reload(tmp_pa
     assert audio[RATE // 4 + 30, 0] > 0.05
     assert audio[RATE * 5 // 4 + 30, 0] < -0.05
     assert not audio[RATE // 2:RATE].any()
+
+
+def test_slice_velocity_layers_boundaries_and_separate_stereo_buses(tmp_path):
+    ws = Workstation(tmp_path)
+    spec = sound_instrument(ws, "slice-sampler")
+    samples = [(i, f"Sample {i}", (np.full((4800, 1), value), 48000))
+               for i, value in ((0, 0.6), (1, -0.5), (120, 0.3))]
+    spec.state = instrument_state(spec.name, dict(pad1Layers=1, pad1End=0.25, pad16Pan=1, run=0), samples)
+    model = song(spec, 36)
+    track = model.tracks[0]
+    track.clips[0].notes = [note(36, 0, 0.1, 45), note(36, 0.5, 0.1, 110), note(51, 1, 0.1, 110)]
+    settings = ExportSettings(sample_rate=48000, tail_seconds=0)
+    stereo = render_mix(model, ws.samples, settings)
+    assert stereo[100, 0] > 0.01 and stereo[12100, 0] < -0.01
+    assert abs(stereo[3600, 0]) < 0.0001  # only the first quarter of the sample is used
+    assert stereo[24100, 0] == 0 and stereo[24100, 1] > 0.01
+    track.drum_mix = {"Pad 1": DrumChannel(mute=True)}
+    assert len(track.drum_channels) == 16
+    split = render_mix(Arrangement.model_validate_json(model.model_dump_json()), ws.samples, settings)
+    assert not split[:24000].any()
+    np.testing.assert_allclose(split[24000:], stereo[24000:], atol=1e-6)
+    track.drum_mix = {"Pad 1": DrumChannel(solo=True)}
+    first = render_mix(model, ws.samples, settings)
+    np.testing.assert_allclose(first + split, stereo, atol=1e-6)
 
 
 @pytest.mark.parametrize("bpm", [90, 150])

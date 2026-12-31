@@ -99,6 +99,9 @@ struct Channel {
     const SampleMap* samples = nullptr;
     Strings* strings = nullptr;
     Node* plugin = nullptr;
+    Node* pad_source = nullptr;
+    int pad_bus = 0;
+    bool split = false;
     std::vector<Effect> effects;
     std::vector<Route> routes;
     std::vector<Feed> feeds;
@@ -123,6 +126,7 @@ struct Graph {
     std::vector<Meter> meters;
     std::vector<Channel> tracks, buses;  // the last bus is the stereo output
     std::vector<int> order;
+    std::vector<int> split_instruments;
     std::vector<std::vector<int>> track_stages, bus_stages;  // channels of one stage do not need each other
     double master = 1;
     std::vector<std::shared_ptr<void>> keep;

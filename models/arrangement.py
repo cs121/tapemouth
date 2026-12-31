@@ -411,7 +411,9 @@ class AudioTrack(Model):
     mix_group: int = Field(0, ge=0, le=8, description="Tracks of one group share fader moves, mute and solo")
     vca: int = Field(0, ge=0, le=MAX_VCAS, description="Number of the VCA fader that offsets the level")
     reverb_send: float = Field(0, ge=0, le=1)
-    drum_mix: dict[Literal["Kick", "Snare", "Hi-Hat", "Toms", "Cymbals", "Percussion"], DrumChannel] = Field(
+    drum_mix: dict[Literal["Kick", "Snare", "Hi-Hat", "Toms", "Cymbals", "Percussion",
+                           "Pad 1", "Pad 2", "Pad 3", "Pad 4", "Pad 5", "Pad 6", "Pad 7", "Pad 8",
+                           "Pad 9", "Pad 10", "Pad 11", "Pad 12", "Pad 13", "Pad 14", "Pad 15", "Pad 16"], DrumChannel] = Field(
         default_factory=dict, description="Empty while the kit is mixed as a whole")
     drums_open: bool = Field(False, description="Show the strips of the drums in the mixer")
 
@@ -421,11 +423,22 @@ class AudioTrack(Model):
             self.plugin_instrument is not None and self.plugin_instrument.enabled)
 
     @property
+    def is_slice_plugin(self):
+        plugin = self.plugin_instrument
+        return self.kind == "instrument" and plugin is not None and plugin.enabled and plugin.name == "Slice Sampler"
+
+    @property
+    def mixer_groups(self):
+        if self.is_slice_plugin:
+            return tuple(f"Pad {n}" for n in range(1, 17))
+        return self.instrument.drum_groups if self.is_drums else ()
+
+    @property
     def drum_channels(self):
         """{group: channel} of every drum the kit has, or nothing while it is mixed as a whole."""
-        if not self.drum_mix or not self.is_drums:
+        if not self.drum_mix:
             return {}
-        return {group: self.drum_mix.get(group) or DrumChannel() for group in self.instrument.drum_groups}
+        return {group: self.drum_mix.get(group) or DrumChannel() for group in self.mixer_groups}
 
     @property
     def every_effect(self):

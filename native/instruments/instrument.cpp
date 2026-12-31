@@ -42,8 +42,13 @@ juce::String noteName(float midi) {
     return names[note % 12] + juce::String(note / 12 - 1) + (cents ? (cents > 0 ? " +" : " ") + juce::String(cents) + " ct" : juce::String());
 }
 
-Instrument::Instrument(juce::String name, int g, int v)
-    : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+Instrument::Instrument(juce::String name, int g, int v, int padOutputs)
+    : AudioProcessor([padOutputs] {
+          auto buses = BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true);
+          for (int i = 1; i <= padOutputs; ++i)
+              buses.addBus(false, "Pad " + juce::String(i), juce::AudioChannelSet::stereo(), false);
+          return buses;
+      }()),
       title(std::move(name)), groups(g), variants(v),
       level(knob("level", "Level", 0, 1, 0.8f, {.help = "Loudness of the instrument.", .smooth = false})) {}
 
@@ -69,6 +74,10 @@ void Instrument::prepareToPlay(double sampleRate, int) {
     clock = 0;
     tick(true);  // reverbs take over their targets without a ramp when they are prepared
     prepare();
+    {
+        const juce::ScopedLock lock(edits);
+        if (current.prepared) publish(current);  // rebuild rate-dependent data before playback
+    }
     reset();
     tick(true);
     loudness = level;
@@ -148,6 +157,7 @@ void Instrument::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuffer&
         reading = pending.exchange(reading) & ~dirty;
     }
     readTransport();
+    beginBlock(audio);
     if (touched.exchange(false))
         for (int key = 0; key < 128; ++key) {
             const float velocity = touch[size_t(key)].exchange(0);
@@ -163,6 +173,7 @@ void Instrument::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuffer&
         while (offset < end) {
             if (clock % kTick == 0) tick(false);
             const int n = std::min(end - offset, kTick - int(clock % kTick));
+            blockOffset = offset;
             render(left + offset, right + offset, n);
             const float target = level;
             for (int i = offset; i < offset + n; ++i) {
@@ -175,6 +186,10 @@ void Instrument::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuffer&
                 out = {limit(left[i] * loudness + rest.left), limit(right[i] * loudness + rest.right)};
                 left[i] = out.left;
                 right[i] = out.right;
+                for (int c = 2; c < audio.getNumChannels(); ++c) {
+                    auto& x = audio.getWritePointer(c)[i];
+                    x = limit(x * loudness);
+                }
                 peak = std::max({peak * falling, std::abs(out.left), std::abs(out.right)});
             }
             offset += n;
@@ -239,8 +254,10 @@ bool Bank::same(const Bank& other) const {
 
 void Instrument::publish(const Bank& bank) {
     current = bank;
+    current.prepared = prepareBank(current);
     banks[size_t(writing)] = current;
     writing = pending.exchange(writing | dirty) & ~dirty;
+    ++bankRevision;
 }
 
 SamplePtr Instrument::load(const juce::File& file, juce::String& problem) const {
@@ -270,7 +287,8 @@ SamplePtr Instrument::load(const juce::File& file, juce::String& problem) const 
 }
 
 juce::String Instrument::replace(int group, const juce::Array<juce::File>& files) {
-    if (files.size() > variants) return "Choose at most " + juce::String(variants) + " files.";
+    if (group < 0 || group >= groups) return "Invalid sample slot.";
+    if (files.size() > capacity(group)) return "Choose at most " + juce::String(capacity(group)) + " files.";
     const juce::ScopedLock lock(edits);
     Bank bank = current;
     int slot = group * variants;
@@ -431,7 +449,8 @@ void Instrument::setStateInformation(const void* data, int bytes) {
         if (in.getNumBytesRemaining() < 4) return;
         const int index = in.readInt();
         if (index == -1) break;
-        if (index < 0 || index >= groups * variants || bank.slots[size_t(index)]) return;
+        if (index < 0 || index >= groups * variants || index % variants >= capacity(index / variants)
+            || bank.slots[size_t(index)]) return;
         auto s = std::make_shared<Sample>();
         s->name = in.readString().substring(0, 100);
         s->rate = in.readInt();

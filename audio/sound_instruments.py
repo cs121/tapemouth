@@ -90,7 +90,7 @@ def sound_instrument(workstation, key, *, sound=None, kit=None, bpm=120):
         params = sound.vault_parameters
         controls = {k: getattr(params, k) for k in ("attack", "hold", "decay", "sustain", "release", "movement",
                     "overtone", "texture", "activity", "distance", "space", "bpm", "shimmer")}
-        controls.update(root=params.note, length=params.call_length, detune=params.call_detune,
+        controls.update(textureMode=1, width=0.4, root=params.note, length=params.call_length, detune=params.call_detune,
                         probability=params.call_probability, gap=params.call_min_gap, granular=params.granular_calls,
                         grainSize=params.grain_size * 1000, density=params.grain_density, spray=params.grain_spray,
                         lfo=params.call_lfo_rate, filter=params.call_filter_lfo, position=params.call_grain_lfo,
