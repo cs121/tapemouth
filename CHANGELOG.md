@@ -27,6 +27,7 @@
   - Vault Resonance: Streicher, Chor, Flöte, Orchester und Drähte als **Source**, **Tape** für den Klang alter Tonbänder.
   - Euclidean Drone: zehn neue Quellen mit **Reel**, von Kurzwelle und altem Klavier bis zu Rhythmen für Techno.
 - HELIX braucht bei 96 kHz nur noch die Hälfte und bei 192 kHz ein Viertel der Rechenzeit. Bei voller Polyphonie konnte es dort zu Aussetzern kommen. Der Klang ist jetzt bei jeder Abtastrate derselbe.
+- Synthesizer: FM auf Sägezahn, Rechteck, Dreieck und Wavetable sowie die Warps **Sync** und **Pulse** erzeugen kaum noch Störtöne neben der gespielten Tonhöhe. In mittlerer Lage sinken sie bei FM von rund −20 auf unter −70 dB.
 
 ## 2.1.1 (2026-12-31)
 

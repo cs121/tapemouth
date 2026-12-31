@@ -116,6 +116,43 @@ struct Drive {
     }
 };
 
+// Halves the rate of a stereo sum with two short allpass chains. Flat to 22 kHz at 48 kHz, 100 dB below that beyond 26 kHz.
+struct Halver {
+    static constexpr int kSize = 8;
+    double in[2][kSize]{}, out[2][kSize]{};
+
+    struct Design {  // elliptic half-band filter, see Valenzuela and Constantinides 1983
+        double c[kSize];
+        Design() {
+            constexpr int order = 2 * kSize + 1;
+            const double slope = std::tan((1 - 2 * 0.04) * kPi / 4), k = slope * slope, root = std::pow(1 - k * k, 0.25);
+            const double e = 0.5 * (1 - root) / (1 + root), e4 = e * e * e * e, q = e * (1 + e4 * (2 + e4 * (15 + 150 * e4)));
+            for (int n = 0; n < kSize; ++n) {
+                double above = 0, below = 0.5, sign = 1;
+                for (int i = 0; i < 8; ++i, sign = -sign) {
+                    above += sign * std::pow(q, i * (i + 1)) * std::sin((2 * i + 1) * (n + 1) * kPi / order);
+                    below -= sign * std::pow(q, (i + 1) * (i + 1)) * std::cos(2 * (i + 1) * (n + 1) * kPi / order);
+                }
+                const double w = above * std::pow(q, 0.25) / below, x = std::sqrt((1 - w * w * k) * (1 - w * w / k)) / (1 + w * w);
+                c[n] = (1 - x) / (1 + x);
+            }
+        }
+    };
+    static inline const Design kDesign;
+
+    void begin(int side, double x) { std::fill_n(in[side], kSize, x), std::fill_n(out[side], kSize, x); }
+
+    double tick(int side, double first, double second) {
+        double path[2] = {second, first};
+        for (int n = 0; n < kSize; ++n) {
+            double& s = path[n & 1];
+            const double y = in[side][n] + kDesign.c[n] * (s - out[side][n]);
+            in[side][n] = s, out[side][n] = s = y;
+        }
+        return 0.5 * (path[0] + path[1]);
+    }
+};
+
 struct Noise {
     uint32_t state = 0x9e3779b9;
     double next() {

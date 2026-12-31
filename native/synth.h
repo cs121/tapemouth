@@ -88,6 +88,8 @@ struct Voice {
     bool primed = false;
     StringLine strings[2];
     Body bodies[2];
+    Halver halver;
+    bool doubled[2]{};  // FM and hard warps make overtones without end, so these oscillators run at twice the rate
     const Zone* zone = nullptr;
     Reader32 reader;
     bool granular = false;
@@ -329,6 +331,8 @@ private:
         double index = depth > 0 ? depth * level * std::exp(-seconds / s.fm_decay) / (2 * kPi) : 0;
         if (s.fm_decay >= 8) index = depth > 0 ? depth * level / (2 * kPi) : 0;
         const double first2 = std::exp2((s.osc2_pitch + s.detune / 100) / 12);
+        float dense[4 * kSegment]{};
+        const bool halving = doubled[0] || doubled[1];
         for (int o = 0; o < 2; ++o) {
             if (!used[o]) continue;
             const double turn = o ? track2 : track, above = o ? second : 1, shape = std::clamp(shapes[o] + now[kShape1 + o], 0.0, 1.0);
@@ -363,25 +367,42 @@ private:
                 continue;
             }
             if (osc[o] == kWavetable && !c.tables[o]) continue;
-            const double fastest = base * above * speed * std::max(1.0, faster);
-            const int band = osc[o] == kWavetable ? Wavetable::level(fastest * std::max(ratio[o][0], ratio[o][voices - 1]) * warp_slope(warps[o], amount)) : 0;
+            const bool bent = o == 0 && index > 0, rich = osc[o] == kWavetable || osc[o] == kSaw || osc[o] == kSquare || osc[o] == kTriangle;
+            if ((bent && rich) || (osc[o] == kWavetable && warps[o] >= kWarpSync && (amount > 0 || amount_step > 0))) doubled[o] = true;
+            const int times = doubled[o] ? 2 : 1;
+            float* to = doubled[o] ? dense : out;
+            const double part = 1.0 / times, slope = warp_slope(warps[o], amount) * (bent ? 1 + 2 * kPi * index * s.fm_ratio : 1);
+            const double fastest = base * above * speed * std::max(1.0, faster) * part;
+            const int band = osc[o] == kWavetable ? Wavetable::level(fastest * std::max(ratio[o][0], ratio[o][voices - 1]) * slope) : 0;
             for (int v = 0; v < voices; ++v) {
                 const double r = ratio[o][v], seat = voices > 1 ? start[v] * (o ? 0.7 : 1) : 0;
                 double cycles = turn, fast = base * above * speed, strength = o ? 0 : index;
                 for (int i = 0; i < n; ++i) {
-                    double at = cycles * r + seat;
-                    if (strength > 0) at += strength * sine(cycles * r * s.fm_ratio);
-                    at -= whole(at);
-                    const double moved = fast * r;
-                    double y = osc[o] == kWavetable
-                        ? wavetable(*c.tables[o], band, shape + shape_step * i, at, moved, warps[o], amount + amount_step * i)
-                        : wave(osc[o], at, moved, shape + shape_step * i, noise);
-                    y *= level_of(i);
-                    out[2 * i] += static_cast<float>(y * left[v]), out[2 * i + 1] += static_cast<float>(y * right[v]);
+                    for (int k = 0; k < times; ++k) {
+                        const double place = cycles + k * part * fast;
+                        double at = place * r + seat, moved = fast * r * part;
+                        if (strength > 0) {
+                            const double turned = place * r * s.fm_ratio;
+                            at += strength * sine(turned);
+                            if (rich && osc[o] != kWavetable) moved *= std::max(0.02, std::abs(1 + 2 * kPi * strength * s.fm_ratio * sine(turned + 0.25)));  // the speed right here
+                        }
+                        at -= whole(at);
+                        double y = osc[o] == kWavetable
+                            ? wavetable(*c.tables[o], band, shape + shape_step * i, at, moved * times, warps[o], amount + amount_step * i)
+                            : wave(osc[o], at, std::min(moved, 0.5), shape + shape_step * i, noise);
+                        y *= level_of(i);
+                        const int j = times * i + k;
+                        to[2 * j] += static_cast<float>(y * left[v]), to[2 * j + 1] += static_cast<float>(y * right[v]);
+                    }
                     cycles += fast, fast *= faster, strength *= fm_fall;
                 }
             }
         }
+        if (doubled[0] || doubled[1])
+            for (int side = 0; side < 2; ++side) {
+                if (!halving) halver.begin(side, dense[side]);
+                for (int i = 0; i < n; ++i) out[2 * i + side] += static_cast<float>(halver.tick(side, dense[4 * i + side], dense[4 * i + 2 + side]));
+            }
         for (int i = 0; i < n; ++i) {
             if (s.sub > 0) { const auto low = static_cast<float>(0.5 * s.sub * sine(0.5 * track)); out[2 * i] += low, out[2 * i + 1] += low; }
             if (noisy > 0) out[2 * i] += static_cast<float>(0.35 * noisy * noise.next()), out[2 * i + 1] += static_cast<float>(0.35 * noisy * noise.next());
