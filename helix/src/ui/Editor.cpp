@@ -14,12 +14,13 @@ namespace helix {
 namespace {
 using namespace juce;
 using Rect = Rectangle<float>;
-constexpr float width = 1120, height = 700, dx = 11.6f;
+constexpr float width = 1120, height = 700, dx = 731.f/(helix::count-1);
 constexpr float tau = std::numbers::pi_v<float>*2;
 const Colour bg(0xff0a1015), panel(0xff101a21), line(0xff25343d), text(0xffedf5f5), quiet(0xff99afb9);
 const Colour cyan(0xff60e3da), amber(0xffffc274), mint(0xff90e3a8);
-const std::array<Colour,7> colours{cyan, Colour(0xff80baf1), mint, Colour(0xffb3a5ee), Colour(0xff8ad5b7), Colour(0xff58c1ed), amber};
-const char* tabs[] = {"Perform","Oscillator","Spectral","Temporal","Modulation","Granular","Spatial","Character","Macros"};
+const std::array<Colour,families.size()> colours{cyan, Colour(0xff80baf1), mint, Colour(0xffb3a5ee), Colour(0xff8ad5b7), Colour(0xff58c1ed), amber, Colour(0xfff0958c)};
+constexpr int macroPage = int(families.size())+1, pages = macroPage+1;
+const char* tabs[] = {"Perform","Oscillator","Spectral","Temporal","Modulation","Granular","Spatial","Character","Analog","Macros"};
 const char* keys = "awsedftgyhujkolp";
 const Rect soundBox(263,18,222,42), previousBox(237,18,24,42), nextBox(487,18,24,42), seedBox(521,18,130,42), seedButton(657,18,87,42);
 const Rect syncBox(936,632,146,28);
@@ -36,7 +37,7 @@ const Rect labAmount(489,118,144,31),labScope(648,108,110,36), playParent(276,10
 const Rect restoreBox(41,493,128,34),historyBox(178,493,154,34),crossLab(942,493,135,34), sampleLab(782,493,150,34);
 Rect tile(int index) { return {26.f+270*(index%4),178.f+153*(index/4),258,142}; }
 const Rect keyboard(26,560,884,108);
-constexpr float tabWidth = 1068.f/9;
+constexpr float tabWidth = 1068.f/pages;
 constexpr float keyWidth = 884.f/15;
 constexpr int white[] = {0,2,4,5,7,9,11,12,14,16,17,19,21,23,24};
 void box(Graphics& g, Rect b, Colour fill, Colour stroke = Colours::transparentBlack,float radius=7) {
@@ -168,12 +169,12 @@ void Editor::paint(juce::Graphics& g) {
 void Editor::drawDNA(juce::Graphics& g) {
     box(g,dna,panel,line,12);
     label(g,{48,103,140,26},"Sound genome",20,text,juce::Justification::centredLeft,true);
-    label(g,{191,105,109,23},"64 GENES",12,quiet,juce::Justification::centredLeft,true);
+    label(g,{191,105,109,23},juce::String(int(count))+" GENES",12,quiet,juce::Justification::centredLeft,true);
     const auto f = familyOf(selected);
     auto color = colours[f];
     label(g,{401,104,382,24},juce::String(families[f].name)+"    /    "+params[selected].name+"    "+display(selected,current.values[selected],shownTempo),16,color,juce::Justification::centredRight,true);
     g.setColour(line.withAlpha(.57f));
-    for (int i=0; i<63; i+=4) g.drawVerticalLine(51+int(i*dx),146,282);
+    for (int i=0; i<int(count)-1; i+=4) g.drawVerticalLine(51+int(i*dx),146,282);
     g.drawHorizontalLine(213,45,787);
     float oldA=0,oldB=0;
     for (size_t i=0; i<count; ++i) {
@@ -254,12 +255,12 @@ void Editor::drawLab(juce::Graphics& g) {
             g.setColour(accent.withAlpha(.82f));
             g.fillRoundedRectangle(x+15+k*4.77f,y+49-h*.5f,3.2f,h,1.3f);
         }
-        for (int k=0;k<7;++k) {
+        for (int k=0;k<int(families.size());++k) {
             const auto& f=families[k];
             float change=0;
             for (size_t i=f.begin;i<f.end;++i)
                 change=std::max(change,std::abs(child.genome.values[i]-parent.values[i]));
-            box(g,{x+15+33*k,y+71,29,3},colours[k].withAlpha(.13f+.87f*unit(change*4)),juce::Colours::transparentBlack,1);
+            box(g,{x+15+29*k,y+71,25,3},colours[k].withAlpha(.13f+.87f*unit(change*4)),juce::Colours::transparentBlack,1);
         }
         label(g,{x+15,y+76,118,22},(take ? "Match  " : "Fit  ")+percent(child.score),13,quiet,juce::Justification::centredLeft);
         label(g,{x+115,y+76,126,22},juce::String(juce::Decibels::gainToDecibels(traits.peak),1)+" dB peak",13,quiet,juce::Justification::centredRight);
@@ -420,9 +421,9 @@ void Editor::labAction(Point p) {
 
 void Editor::drawPanel(juce::Graphics& g) {
     box(g,{26,350,1068,196},panel,line,12);
-    for (int i=0;i<9;++i) {
+    for (int i=0;i<pages;++i) {
         Rect b(26+i*tabWidth,350,tabWidth,44);
-        auto c = i>=1 && i<=7 ? colours[i-1] : cyan;
+        auto c = i>=1 && i<macroPage ? colours[i-1] : cyan;
         if (page == i) {
             box(g,b.reduced(5,5),c.withAlpha(.11f));
             g.setColour(c); g.fillRect(b.getX()+13,392.f,b.getWidth()-26,2.f);
@@ -439,7 +440,7 @@ void Editor::drawPanel(juce::Graphics& g) {
         n=5; first=5*oscillator; start=236;
         for (int i=0;i<4;++i)
             button(g,{52.f+76*(i%2),420.f+52*(i/2),67,42},juce::String::charToString('A'+i),true,oscillator==i);
-    } else if (page==8) { n=macroCount; first=count; }
+    } else if (page==macroPage) { n=macroCount; first=count; }
     else if (page) { auto f=families[page-1]; n=int(f.end-f.begin); first=f.begin; }
     float step=(1086-start)/n;
     for (int j=0;j<n;++j) {
@@ -840,8 +841,8 @@ void Editor::mouseDown(const juce::MouseEvent& e) {
     if (donorBox.contains(p)) { store(current); announce("Stored parent B"); repaint(); return; }
     if (crossBox.contains(p)) { if (donor) crossMenu(); return; }
     if (Rect(26,350,1068,44).contains(p)) {
-        page=std::min(8,int((p.x-26)/tabWidth));
-        if (page>0 && page<8) selected=families[page-1].begin + (page==1 ? 5*oscillator : 0);
+        page=std::min(macroPage,int((p.x-26)/tabWidth));
+        if (page>0 && page<macroPage) selected=families[page-1].begin + (page==1 ? 5*oscillator : 0);
         repaint(); return;
     }
     if (page==1) for (int i=0;i<4;++i)
@@ -849,7 +850,7 @@ void Editor::mouseDown(const juce::MouseEvent& e) {
     size_t i=dialAt(p);
     if (dnaArea.contains(p)) {
         if (e.mods.isAltDown()) { rotating=true; initialAngle=angle; return; }
-        i=std::clamp(juce::roundToInt((p.x-51)/dx),0,63);
+        i=std::clamp(juce::roundToInt((p.x-51)/dx),0,int(count)-1);
         select(i);
         repaint();
     }
@@ -951,7 +952,7 @@ juce::String Editor::hintAt(Point p) const {
     if (morphBox.contains(p)) return "Blend two to four sounds and automate the XY pad";
     if (lockBox.contains(p)) return "A locked gene survives mutation and crossing. Shift locks its whole family.";
     size_t i=dialAt(p);
-    if (dnaArea.contains(p)) i=static_cast<size_t>(std::clamp(juce::roundToInt((p.x-51)/dx),0,63));
+    if (dnaArea.contains(p)) i=static_cast<size_t>(std::clamp(juce::roundToInt((p.x-51)/dx),0,int(count)-1));
     if (i>=total) return {};
     return juce::String(i<count ? families[familyOf(i)].name : "Macro")+" / "+params[i].name+":   "+help(i);
 }

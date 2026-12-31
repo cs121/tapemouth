@@ -33,7 +33,9 @@ void genetics() {
         auto c = cross(a,b,777,mode,.5f);
         CHECK(c == cross(a,b,777,mode,.5f));
         CHECK(c.values[wave] == a.values[wave]);
-        for (size_t i=1; i<count-1; ++i) {
+        CHECK(c.values[output] == a.values[output]);
+        for (size_t i=1; i<count; ++i) {
+            if (i==output) continue;
             if (mode == Cross::blend) CHECK(std::abs(c.values[i] - (a.values[i]+b.values[i])*.5f) < .000001f);
             else CHECK(c.values[i] == a.values[i] || c.values[i] == b.values[i]);
         }
@@ -46,12 +48,20 @@ void genetics() {
     auto xml = encode(child);
     auto read = [](const juce::String& s) { return decode(s.toRawUTF8(),static_cast<int>(s.getNumBytesAsUTF8())); };
     CHECK(read(xml) == child);
+    // Version 1 knew the first 64 genes: the same sound, the later ones neutral.
     auto old = juce::parseXML(xml);
+    const auto bits = old->getStringAttribute("locks");
+    old->setAttribute("version",1);
+    old->setAttribute("locks",bits.getLastCharacters(static_cast<int>(firstGenes)));
+    for (size_t i=firstGenes; i<count; ++i) old->removeAttribute(params[i].id);
+    auto first = child;
+    for (size_t i=firstGenes; i<count; ++i) { first.values[i] = 0; first.locks[i] = false; }
+    CHECK(read(old->toString(juce::XmlElement::TextFormat().singleLine().withoutHeader())) == first);
     old->setAttribute("version",0);
     for (size_t i=count; i<total; ++i) old->removeAttribute(params[i].id);
     auto migrated = read(old->toString(juce::XmlElement::TextFormat().singleLine().withoutHeader()));
     CHECK(migrated && migrated->values[wave] == child.values[wave] && migrated->values[count] == .5f && migrated->locks.none());
-    CHECK(!read(xml.replace("version=\"1\"","version=\"2\"")));
+    CHECK(!read(xml.replace("version=\"2\"","version=\"3\"")));
     CHECK(!read(xml.replace("cutoff=\"","cutoff=\"nan")));
     CHECK(!read("<Helix/>"));
     CHECK(!decode(nullptr,5));
@@ -143,7 +153,7 @@ void editorInteraction() {
         ui->mouseUp(event(pos,pos));
     };
     auto before=p.snapshot();
-    Point gene(51+20*11.6f,206), raised(gene.x,161);
+    Point gene(51+20*731.f/(count-1),206), raised(gene.x,161);
     ui->mouseDown(event(gene,gene));
     ui->mouseDrag(event(gene,raised));
     ui->mouseUp(event(gene,raised));
@@ -485,6 +495,71 @@ void engine() {
     }
 }
 
+// Sync, pulse width modulation and the steep filter.
+void analog() {
+    constexpr int n=48000;
+    auto plain=initial();
+    for (size_t i : {levelB,levelC,levelD,noise,partials,indexPM,grains,echo,drive,warmth,rough,drift,wobble,age,vibrato,depth,hit,contour,attack,motion,spread,resonance}) plain.values[i]=0;
+    plain.values[wave]=plain.values[waveB]=.5f;
+    plain.values[fine]=plain.values[fineB]=.5f;
+    plain.values[cutoff]=plain.values[sustain]=1;
+    const auto played=[&](const Genome& g,int note) {
+        Synth s;
+        s.prepare(n,g.values);
+        std::vector<float> l(2*n),r(2*n);
+        s.midi(0x90,note,103);
+        s.render(l.data(),r.data(),2*n);
+        return std::vector<float>(l.begin()+n,l.end());
+    };
+    const auto energy=[](const std::vector<float>& x) { double e=0; for (float v:x) e+=square(v); return e/double(x.size()); };
+    const auto part=[](const std::vector<float>& x,double hz) {  // energy of one partial
+        double re=0,im=0;
+        for (size_t i=0;i<x.size();++i) { const double a=6.283185307179586*hz*double(i)/n; re+=x[i]*std::cos(a); im+=x[i]*std::sin(a); }
+        return 2*(re*re+im*im)/double(x.size())/double(x.size());
+    };
+    // B, tuned to an odd interval, alone: on its own pitch, or on that of A.
+    auto lead=plain;
+    lead.values[level]=0; lead.values[levelB]=1; lead.values[pitchB]=.5f+17/48.f;
+    const auto onA=[&](const Genome& g) {
+        const auto x=played(g,57);
+        double sum=0;
+        for (int k=1;k<100;++k) sum+=part(x,220.*k);
+        return sum/energy(x);
+    };
+    CHECK(onA(lead)<.05);
+    const auto quiet=played(lead,57);
+    lead.values[syncSweep]=1;
+    CHECK(played(lead,57)==quiet);  // no sweep without sync
+    lead.values[syncSweep]=0;
+    lead.values[hardSync]=1;
+    CHECK(onA(lead)>.995);
+    const auto low=played(lead,57);
+    lead.values[syncSweep]=.5f;
+    CHECK(onA(lead)>.98);
+    CHECK(part(played(lead,57),440)<.5*part(low,440));  // the sweep moves the overtones
+    // 2.6 octaves above the cutoff frequency: 12 dB more in each of them.
+    auto dark=plain;
+    dark.values[cutoff]=.45f;
+    const auto drop=[&](const Genome& g) { const auto x=played(g,57); return 10*std::log10(part(x,220)/part(x,220*16.)); };
+    const double twelve=drop(dark);
+    dark.values[slope]=1;
+    const double more=drop(dark)-twelve;
+    CHECK(more>27 && more<35);
+    // The second partial of a square is silent, unless the width moves.
+    auto pulsed=plain;
+    pulsed.values[wave]=1; pulsed.values[pulse]=.5f; pulsed.values[rate]=.6f;
+    const auto even=[&](const Genome& g) {
+        const auto x=played(g,57);
+        double most=0;
+        for (int i=0;i+4800<=n;i+=4800) most=std::max(most,part({x.begin()+i,x.begin()+i+4800},440)/part({x.begin()+i,x.begin()+i+4800},220));
+        return most;
+    };
+    CHECK(even(pulsed)<.001);
+    pulsed.values[pwm]=.8f;
+    CHECK(even(pulsed)>.05);
+    std::cout << "Sync on the pitch of A, steep filter " << more << " dB further down, moving pulse width OK\n";
+}
+
 void fuzz() {
     Synth s;
     Random rng{90125};
@@ -637,6 +712,12 @@ void sessions() {
     const auto a=p.session(), b=next.session();
     CHECK(a.favourites==b.favourites && a.donor==b.donor && a.amount==b.amount && !b.sync);
     CHECK(a.morph.corners==b.morph.corners);
+    // Parent B and the corners of a project from version 1.
+    auto parts=juce::StringArray::fromTokens(juce::parseXML(juce::String::fromUTF8(static_cast<const char*>(state.getData()),int(state.getSize())))->getStringAttribute("donor")," ","");
+    parts.removeRange(int(5+firstGenes),int(count-firstGenes));
+    parts.set(4,parts[4].getLastCharacters(int(firstGenes)));
+    const auto first="<Helix donor=\""+parts.joinIntoString(" ")+"\"/>";
+    CHECK(decodeSession(first.toRawUTF8(),int(first.getNumBytesAsUTF8())).donor==generate(4,9));
     const auto old=encode(generate(3,5));  // a project from before the session was kept
     next.setStateInformation(old.toRawUTF8(),int(old.getNumBytesAsUTF8()));
     CHECK(next.session().favourites.empty() && !next.session().donor && !next.session().sync);
@@ -720,7 +801,7 @@ int main(int argc, char** argv) try {
         save(file.getSiblingFile(file.getFileNameWithoutExtension()+"-Morph.png"));
     } else {
         CHECK(op.empty());
-        genetics(); engine(); plugin(); sessions(); tempoSync(); morphTest(); editorInteraction(); evolution(); growth();
+        genetics(); engine(); analog(); plugin(); sessions(); tempoSync(); morphTest(); editorInteraction(); evolution(); growth();
         Processor processor;
         std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());
         labInteraction(processor,*editor);

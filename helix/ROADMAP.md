@@ -14,7 +14,7 @@ Als Nächstes haben Laufzeitmessungen auf einem dedizierten Audiogerät und Abh�
 |---|---|---|
 | P0 | 0 · Grundlagen | Bestand, Lizenzen, CMake-Ziele, Datenfluss, Genomvertrag und Testmatrix dokumentieren. |
 | P0 | 1 · Instrument | VST3 und Standalone bauen. MIDI samplegenau an 16 Stimmen verteilen, Oszillatoren, Filter und ADSR spielen, automatisieren und Presets wiederherstellen. Offline rendern. |
-| P0 | 2 · Genetik | 64 wirksame Gene, reproduzierbare Seeds, kontrollierte Mutation, Sperren, Kreuzung und Makros. Unterschiede im gerenderten Audio prüfen. |
+| P0 | 2 · Genetik | 68 wirksame Gene, reproduzierbare Seeds, kontrollierte Mutation, Sperren, Kreuzung und Makros. Unterschiede im gerenderten Audio prüfen. |
 | P1 | 3 · Hybrid | FM/PM und additive Anteile, dann bandbegrenzte Wavetables, asynchrone Grains, Modulationsmatrix und Effektkette. Jede Stufe einzeln messen. |
 | P1 | 4 · Evolution | Acht Kandidaten außerhalb des Audiothreads rendern, nach Profil bewerten, vorhören und im Baum mit Undo/Redo, Favoriten und XY-Morphing ablegen. |
 | P1 | 5 · Editor | Interaktive Helix ausbauen, erweiterte Parameter, Browser, Suchfilter und Analyzer mit begrenzter Datenrate ergänzen. |

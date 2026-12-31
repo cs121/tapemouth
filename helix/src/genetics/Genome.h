@@ -17,6 +17,7 @@ enum Gene : size_t {
     sizeGrain, density, position, scatter, spray, grains,
     spread, pan, motion, echo, timeEcho, regeneration, damp, offset,
     drive, warmth, rough, drift, wobble, age, velocity, output,
+    hardSync, syncSweep, pwm, slope,
     count
 };
 enum Macro : size_t {
@@ -24,6 +25,7 @@ enum Macro : size_t {
     chaotic, spatial, future, metallic, macroCount
 };
 constexpr size_t total = count + size_t(macroCount);
+constexpr size_t firstGenes = hardSync;  // genes of format versions 0 and 1
 using Genes = std::array<float, count>;
 using Values = std::array<float, total>;
 using Locks = std::bitset<count>;
@@ -31,7 +33,7 @@ struct Family { const char* name; size_t begin, end; };
 inline constexpr std::array families {
     Family{"Oscillator", 0, 20}, Family{"Spectral", 20, 28}, Family{"Temporal", 28, 34},
     Family{"Modulation", 34, 42}, Family{"Granular", 42, 48}, Family{"Spatial", 48, 56},
-    Family{"Character", 56, 64}
+    Family{"Character", 56, 64}, Family{"Analog", 64, 68}
 };
 constexpr size_t familyOf(size_t i) {
     for (size_t f = 0; f < families.size(); ++f)

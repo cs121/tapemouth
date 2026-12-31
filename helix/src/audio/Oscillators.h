@@ -57,6 +57,48 @@ inline float oscillator(const Sine& sine, float p, float step, float wave, float
     return mix(2*p - 1 - edge, pulse, std::min(1.f,w-2));
 }
 
+// An oscillator that starts anew with every cycle of a master. Every jump of the waveform, also the one
+// at the restart, is spread over the samples before and after it. The output is one sample late.
+struct Synced {
+    float phase = 0, held = 0, mean = 0;
+    float process(const Sine& sine, float master, float masterStep, float step, float wave, float width) noexcept {
+        const float w = wave*4, square2 = std::clamp(w-2,0.f,1.f);
+        const float duty = std::clamp(.5f + std::max(0.f,w-3)*.86f*(width-.5f),step,1-step);
+        const auto shape = [&](float p) {
+            if (w < 2) {
+                const float tri = 4*std::abs(p-.5f) - 1;
+                return w < 1 ? mix(sine.cycle(p),tri,w) : mix(tri,2*p - 1,w-1);
+            }
+            return mix(2*p - 1,(p < duty ? 2.f : 0.f) - 2*duty,square2);
+        };
+        float now = 0, past = 0;  // position between the last sample and this one
+        const auto jump = [&](float at, float height) {
+            held += .5f*height*square(1-at);
+            now -= .5f*height*square(at);
+        };
+        const auto run = [&](float until) {
+            float to = phase + (until-past)*step;
+            if (square2 > 0 && phase < duty && to >= duty) jump(past + (duty-phase)/step,-2*square2);
+            if (to >= 1) {
+                jump(past + (1-phase)/step,shape(0) - shape(1));
+                to -= 1;
+            }
+            phase = to;
+            past = until;
+        };
+        if (master + masterStep >= 1) {
+            run(std::clamp((1-master)/masterStep,0.f,1.f));
+            jump(past,shape(0) - shape(phase));
+            phase = 0;
+        }
+        run(1);
+        const float out = held;
+        held = shape(phase) + now;
+        mean += .05f*masterStep*(out-mean);  // a cut-off cycle is not centred
+        return out - mean;
+    }
+};
+
 // Two substeps at the nonlinear stage, with linear interpolation and a three-tap downsampler.
 struct Colour {
     float prev = 0, last = 0;

@@ -15,7 +15,7 @@ Processor::Processor() : AudioProcessor(BusesProperties().withOutput("Output", j
             juce::NormalisableRange<float>(0.f, 1.f), metadata.values[i], juce::AudioParameterFloatAttributes()
                 .withStringFromValueFunction([i](float v, int) { return display(i, v); })
                 .withValueFromStringFunction([i](const juce::String& s) { return parse(i, s); }));
-        addParameter(controls[i]);
+        if (i < firstGenes || i >= count) addParameter(controls[i]);
     }
     addParameter(sync = new juce::AudioParameterBool({"tempoSync", 1}, "Tempo Sync", true));
     addParameter(morphOn=new juce::AudioParameterBool({"morphOn",1},"Morph Enabled",false));
@@ -27,6 +27,8 @@ Processor::Processor() : AudioProcessor(BusesProperties().withOutput("Output", j
     morphX=axis("morphX","Morph X");
     morphY=axis("morphY","Morph Y");
     morphMotion=axis("morphMotion","Morph Motion");
+    // Behind everything else, so that the order known to a host stays the same.
+    for (size_t i = firstGenes; i < count; ++i) addParameter(controls[i]);
 }
 
 bool Processor::isBusesLayoutSupported(const BusesLayout& layout) const {

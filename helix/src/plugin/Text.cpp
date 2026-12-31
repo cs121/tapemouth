@@ -22,6 +22,7 @@ Quantity quantity(size_t i, float x) {
         case timeEcho: return {.055 + .59*x, Unit::seconds};
         case ratio: return {.5*std::exp2(4.*x), Unit::factor};
         case pan: return {200.*x - 100, Unit::signedPercent};
+        case syncSweep: return {36.*x, Unit::semitones};
         default: return {100.*x, Unit::percent};
     }
 }
@@ -94,7 +95,11 @@ const char* help(size_t i) {
         "Darkens every repeat.", "Delays the right echo against the left.",
         "Saturation of the whole sound.", "Blends in a darker copy of each voice.", "Multiplies the sound with noise.",
         "Slow pitch drift.", "Nervous random pitch.", "Closes the filter and dulls the sound like worn tape.",
-        "How much the key velocity changes the volume.", "Overall volume."};
+        "How much the key velocity changes the volume.", "Overall volume.",
+        "Oscillator B starts anew with every cycle of A: hard, vocal overtones. Set its colour with B Tune.",
+        "How far the envelope raises oscillator B while it is synced to A.",
+        "The LFO moves the pulse width, audible from square upwards. A and C move against B and D.",
+        "Steepness of the filter, from 12 to 24 dB per octave."};
     static_assert(std::size(genes) == count - cutoff);
     static constexpr const char* macros[]{
         "Brighter or darker.", "Stable and electronic, or drifting.", "Drive and noise.", "Fast attack, impact and drive.",

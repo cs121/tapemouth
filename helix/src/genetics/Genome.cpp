@@ -14,6 +14,8 @@ const std::array<Parameter, total> params {{
     {"size","Size",.45f}, {"density","Density",.37f}, {"position","Position",.43f}, {"scatter","Scatter",.06f}, {"spray","Spray",.29f}, {"grains","Grains",.1f},
     {"spread","Width",.68f}, {"pan","Pan",.5f}, {"motion","Motion",.12f}, {"echo","Echo",.32f}, {"time","Time",.47f}, {"regen","Regen",.44f}, {"damp","Damping",.6f}, {"offset","Offset",.37f},
     {"drive","Drive",.17f}, {"warmth","Warmth",.35f}, {"rough","Roughness",.06f}, {"drift","Drift",.17f}, {"wobble","Wobble",.09f}, {"age","Age",.08f}, {"velocity","Velocity",.7f}, {"output","Output",.68f},
+    // Later genes start at 0 and are silent there, so that older sounds stay as they are.
+    {"hardSync","Sync",0}, {"syncSweep","Sync sweep",0}, {"pwm","PWM",0}, {"slope","Slope",0},
     {"bright","Bright",.5f}, {"synthetic","Synthetic",.5f}, {"dirty","Dirty",.5f}, {"aggressive","Aggressive",.5f},
     {"evolving","Evolving",.5f}, {"atonal","Atonal",.5f}, {"cold","Cold",.5f}, {"dense","Dense",.5f},
     {"chaotic","Chaotic",.5f}, {"spatial","Spatial",.5f}, {"future","Futuristic",.5f}, {"metallic","Metallic",.5f}

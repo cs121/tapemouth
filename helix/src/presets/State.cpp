@@ -9,7 +9,7 @@ static juce::String text(float v) {
 }
 static juce::XmlElement element(const Genome& g) {
     juce::XmlElement xml("Helix");
-    xml.setAttribute("version", 1);
+    xml.setAttribute("version", 2);
     xml.setAttribute("seed", juce::String(g.seed));
     xml.setAttribute("parentA", juce::String(g.parentA));
     xml.setAttribute("parentB", juce::String(g.parentB));
@@ -65,19 +65,21 @@ std::optional<Genome> decode(const void* data, int bytes) {
     if (!xml || !xml->hasTagName("Helix")) return {};
     int version = -1;
     auto g = initial();
-    if (!number(xml->getStringAttribute("version"), version) || version < 0 || version > 1
+    if (!number(xml->getStringAttribute("version"), version) || version < 0 || version > 2
         || !number(xml->getStringAttribute("seed"), g.seed)) return {};
-    // v0 contains the 64 base genes, without modifiers, ancestry or locks.
-    if (version == 1) {
+    // v0 contains the first 64 genes, without modifiers, ancestry or locks. v1 knows the same genes. Later ones keep their neutral value.
+    const auto known = static_cast<size_t>(version < 2 ? firstGenes : count);
+    if (version > 0) {
         auto bits = xml->getStringAttribute("locks");
-        if (bits.length() != static_cast<int>(count) || !bits.containsOnly("01")) return {};
+        if (bits.length() != static_cast<int>(known) || !bits.containsOnly("01")) return {};
         g.locks = Locks(bits.toStdString());
         if (!number(xml->getStringAttribute("parentA"), g.parentA)
             || !number(xml->getStringAttribute("parentB"), g.parentB)
             || !number(xml->getStringAttribute("profile"), g.profile)
             || g.profile < 0 || g.profile >= static_cast<int>(profiles.size())) return {};
     }
-    for (size_t i = 0; i < (version == 0 ? size_t(count) : total); ++i) {
+    for (size_t i = 0; i < (version == 0 ? known : total); ++i) {
+        if (i >= known && i < count) continue;
         float& x = g.values[i];
         if (!number(xml->getStringAttribute(params[i].id), x) || !std::isfinite(x) || x < 0 || x > 1)
             return {};
@@ -87,13 +89,15 @@ std::optional<Genome> decode(const void* data, int bytes) {
 
 static std::optional<Genome> unpacked(const juce::String& s) {
     const auto parts = juce::StringArray::fromTokens(s, " ", "");
-    Genome g;
-    if (parts.size() != static_cast<int>(5 + total) || !number(parts[0], g.seed) || !number(parts[1], g.parentA)
+    auto g = initial();
+    const bool first = parts.size() == static_cast<int>(5 + firstGenes + macroCount);  // before version 2
+    const auto known = static_cast<size_t>(first ? firstGenes : count);
+    if ((!first && parts.size() != static_cast<int>(5 + total)) || !number(parts[0], g.seed) || !number(parts[1], g.parentA)
         || !number(parts[2], g.parentB) || !number(parts[3], g.profile) || g.profile < 0 || g.profile >= static_cast<int>(profiles.size())
-        || parts[4].length() != static_cast<int>(count) || !parts[4].containsOnly("01")) return {};
+        || parts[4].length() != static_cast<int>(known) || !parts[4].containsOnly("01")) return {};
     g.locks = Locks(parts[4].toStdString());
-    for (size_t i = 0; i < total; ++i) {
-        float& x = g.values[i];
+    for (size_t i = 0; i < known + macroCount; ++i) {
+        float& x = g.values[i < known ? i : i - known + count];
         if (!number(parts[static_cast<int>(5 + i)], x) || !std::isfinite(x) || x < 0 || x > 1) return {};
     }
     return g;

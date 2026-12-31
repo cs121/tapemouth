@@ -8,6 +8,7 @@
 - Der Zwischenspeicher wächst nicht mehr unbegrenzt: Beim Beenden bleiben höchstens 20 GB, zuletzt Benutztes zuerst.
 - **Separate into Stems** trennt mit einem trainierten Modell in Drums, Bass, Voice, Guitar, Piano und Other, deutlich sauberer als bisher. Die gewünschten Stems lassen sich wählen, die Arbeit zeigt ihren Fortschritt und lässt sich abbrechen. Das Modell (136 MB) lädt das Programm nach Bestätigung einmalig. Das bisherige Verfahren bleibt als **Quick** ohne Download.
 - HELIX: neue Bank **Vintage** mit 24 Klängen im Stil klassischer analoger Synthesizer, von Brass und Strings über Glocken bis zu Leads und Bässen.
+- HELIX: neue Seite **Analog** mit Oszillator-Sync, dessen Hüllkurvenfahrt, Pulsbreitenmodulation und einem Filter mit bis zu 24 dB je Oktave. Bestehende Projekte und Presets klingen unverändert. Ältere Versionen von HELIX öffnen neu gespeicherte Presets und Projekte nicht.
 
 ## 2.1.1 (2026-12-31)
 

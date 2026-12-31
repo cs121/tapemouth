@@ -17,8 +17,9 @@ struct Voice {
     float step[4]{}, pmStep[4]{}, partialStep[5]{}, partialGain[5]{}, pmDepth=0;
     float feed = 0, lfo = 0, wander = 0, freq = 0, g = 0, bal = 0;
     float left = 0, right = 0, prevL = 0, prevR = 0, fade = 0;
-    float dark = 0;
-    Filter filter;
+    float dark = 0, sway = 0, syncStep = 0;
+    Filter filter, steep;
+    Synced synced;
     Random rng{}, grainRng{};
     void off() noexcept {
         if (stage == idle || stage == tail) return;
@@ -170,6 +171,8 @@ struct Synth::Engine {
         v.freq = v.hz*std::exp2(bend/12)/sr;
         // All pitch sources and ratios use this same control tick.
         for (size_t j=0; j<4; ++j) v.step[j]=std::min(v.freq*c.tune[j],.47f);
+        if (p[hardSync] > 0) v.syncStep=std::min(v.freq*c.tune[1]*std::exp2(3*p[syncSweep]*v.env),.47f);
+        v.sway = .5f*p[pwm]*lfo;
         float base = v.freq*c.tune[0];
         for (int j=0; j<5; ++j) {
             float step = base*c.addRatio[j];
@@ -192,9 +195,12 @@ struct Synth::Engine {
 
     float hybrid(Voice& v) const noexcept {
         float mixed = 0;
+        const float master = v.phase[0];
         for (size_t j = 0; j < 4; ++j) {
             float step = v.step[j];
-            float x = oscillator(sine, v.phase[j], step, p[wave+j*5], p[pulse+j*5]);
+            const float width = std::clamp(p[pulse+j*5] + (j & 1 ? -v.sway : v.sway),0.f,1.f);
+            float x = oscillator(sine, v.phase[j], step, p[wave+j*5], width);
+            if (j == 1 && p[hardSync] > 0) x = mix(x,v.synced.process(sine,master,v.step[0],v.syncStep,p[waveB],width),p[hardSync]);
             v.phase[j] = advance(v.phase[j],step);
             mixed += x*p[level+j*5];
         }
@@ -232,6 +238,7 @@ struct Synth::Engine {
         v.dark += (.68f-.61f*p[age])*(x-v.dark);
         x = mix(x,v.dark,p[warmth]);
         x = v.filter.process(x, v.g, 1.94f-1.72f*p[resonance], p[mode]);
+        if (p[slope] > 0) x = mix(x,v.steep.process(x,v.g,1.94f-.6f*p[resonance],p[mode]),p[slope]);
         x *= v.env*mix(1.f, v.vel, p[velocity])*(1 + 1.6f*p[hit]*v.transient);
         v.transient = v.transient < 1.e-12f ? 0.f : v.transient*fall;
         v.fade = std::max(0.f,v.fade - 500/sr);
