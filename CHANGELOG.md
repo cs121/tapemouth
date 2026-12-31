@@ -1,6 +1,6 @@
 # Changelog
 
-## Unveröffentlicht
+## 2.2.0 (2027-01-01)
 
 - Zehn neue Effekte unter **Tapemouth VST3**, alle auch in anderen Hosts. Das Menü ist jetzt nach Aufgabe sortiert.
   - **Linear EQ**: acht Bänder ohne Phasenverschiebung, auch nur für Mitte oder Seiten, gleicht eine Spur an eine Vorlage an.
