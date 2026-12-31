@@ -2,6 +2,9 @@
 
 ## 0.1.0 · Entwicklungsstand
 
+- Morphing Lab für zwei bis vier Quellen mit XY-Automation, Bewegung im Songtempo, Freeze und Export eines einzelnen Genoms. Bestehende Projekte starten ohne Morphing.
+- Geringerer Aufwand bei gehaltenen Stimmen, aktiven Grains und synchronisierten Zeitwerten. Nachkommen werden vor dem Vorhören außerhalb des Audiothreads verglichen.
+
 - Eigenständige CMake-Ziele für VST3, Standalone und Offline-Prüfungen.
 - 16 Stimmen, vier Oszillatoren, Filter, ADSR, additive Teiltöne, Phasenmodulation, synthetische Grains, Sättigung und Stereo-Echo.
 - 64 Gene, zwölf Makros, 15 Generatorprofile, Seed, Mutationen, Sperren, vier Kreuzungsarten und Verwandtschaft über Eltern-Seeds.

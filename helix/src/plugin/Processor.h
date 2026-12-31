@@ -12,7 +12,7 @@ public:
     Processor();
     void prepareToPlay(double, int) override;
     void releaseResources() override {}
-    void reset() override { synth.reset(); audition.reset(); }
+    void reset() override { synth.reset(); audition.reset(); morphPhase=0; morphTick=0; }
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     bool isBusesLayoutSupported(const BusesLayout&) const override;
     bool acceptsMidi() const override { return true; }
@@ -38,6 +38,8 @@ public:
     Lab lab;
 
     Genome snapshot() const;
+    Genome blended() const;
+    XY morphPosition() const noexcept;
     void apply(const Genome&, bool notify);
     juce::AudioParameterFloat& parameter(size_t i) const { return *controls[i]; }
     std::atomic<uint32_t> keyboard{0}, held{0};
@@ -45,9 +47,19 @@ public:
     std::atomic<int> voices{0};
     std::atomic<float> tempo{0};  // of the host, 0 while LFO and echo run free
     juce::AudioParameterBool* sync = nullptr;
+    juce::AudioParameterBool* morphOn = nullptr;
+    juce::AudioParameterFloat *morphX=nullptr, *morphY=nullptr, *morphMotion=nullptr;
     Audition audition;
 private:
     Values readValues() const noexcept;
+    void writeGenome(const Genome&,bool);
+    MorphMailbox mailbox;
+    MorphGrid grid;
+    unsigned seenGrid=0;
+    Values live{};
+    double morphPhase=0, rateHz=48000;
+    std::atomic<float> shownPhase{0};
+    int morphTick=0;
     std::array<juce::AudioParameterFloat*, total> controls{};
     mutable std::recursive_mutex stateMutex;
     Genome metadata;

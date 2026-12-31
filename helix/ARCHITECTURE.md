@@ -13,6 +13,8 @@ Tapemouth enthält eine Python-Oberfläche, eine native Host-Engine und ein fest
 
 ## Risiken und Prüfungen
 
+Die XY-Mischung benötigt keine zusätzlichen Stimmen. Die Oberfläche veröffentlicht B bis D nur nach Änderungen über atomare Werte mit Versionszähler. Der Audiothread versucht pro Block höchstens eine Übernahme. Bei einer gleichzeitigen Änderung wird der letzte vollständige Zustand weiterverwendet. Er liest A und die vier Morph-Parameter aus dem Host. Automatische Bewegung aktualisiert das Ziel alle 32 Samples, auch über MIDI-Ereignisse und Gerätepuffer hinweg. Das ist ein Steuerraster ohne zusätzliche Pufferlatenz.
+
 - Eine Änderung der Parameterreihenfolge darf keine Klangdaten umdeuten. IDs dauerhaft beibehalten, Versionswechsel mit alten Dateien prüfen.
 - Sprünge bei Notendiebstahl und Automation im Zeitbereich prüfen. Die Grenzfrequenz an die tatsächliche Abtastrate binden.
 - JUCE-Hüllen und Gerätetreiber getrennt vom eigenen Callback prüfen. Offline-Zeitmessungen belegen keine Aussetzerfreiheit am Gerät.

@@ -39,4 +39,12 @@ Die Geninteraktion dämpft Rauschen bei starker Ansteuerung und lässt die Inhar
 
 ## Dateiformat
 
+### XY-Mischung
+
+Die Quellen werden vor der Genexpression linear gemischt. Bei vier Quellen sind die Gewichte von A, B, C und D der Reihe nach `(1−x)(1−y)`, `x(1−y)`, `(1−x)y` und `xy`. Ist nur eine untere Quelle belegt, erhält sie das gesamte Gewicht y. Ohne untere Quelle ist y wirkungslos. Alle 64 Gene und zwölf Makros werden einbezogen. Die Sperrmaske schützt vor Mutation und Kreuzung und wird von A übernommen. Die ursprünglichen Quellgenome bleiben bis zur ausdrücklichen Übernahme unverändert.
+
+Der DAW-Zustand verwendet die optionalen Attribute `corner0` bis `corner2` für B bis D sowie `morphOn`, `morphX`, `morphY` und `morphMotion`. A bleibt das Grundgenom. Ältere Projekte öffnen ohne Mischung. Ein eingefrorenes Genom führt A und B in den zwei bisherigen Elternfeldern. Bei drei oder vier Quellen gehen die übrigen Seeds in den neuen Seed ein, die vollständigen Quellgenome bleiben nur im Projekt verfügbar.
+
+### Grundformat
+
 Eine `.helix`-Datei und der Prozessorzustand enthalten dasselbe flache XML-Element `Helix` mit maximal 64 KiB. Version 1 trägt `version`, `seed`, `parentA`, `parentB`, `profile`, `locks` und je ein Attribut pro Parameter. In `locks` steht das erste Gen ganz rechts. `0` für Eltern-Seeds ist der Ausgangswert und kein eindeutiger Stammbaumbezeichner. Versionsstand 0 ist das im Test erzeugte Vorgängerschema mit Seed und 64 Genen. Beim Laden wird es um neutrale Makros, leere Sperren und Standardmetadaten ergänzt. Felder werden vor Übernahme validiert. Der Prozessorzustand trägt zusätzliche Attribute für Favoriten, Vergleichskopie, Mutationsstärke und Temposynchronisation. Fehlen sie, gelten leere Favoriten und feste Echozeit. Live-Stimmen, Echo-Speicher und aktuell gedrückte Tasten sind keine Presetdaten.

@@ -9,6 +9,8 @@
 
 ## Implementierter Signalweg
 
+Vor der Genexpression kann das Morphing Lab zwei bis vier Quellen interpolieren. Für die Bewegung werden Sinus und Cosinus mit einer Periode von acht Viertelnoten verwendet. Der maximale Radius beträgt je Achse 0,32 des Wertebereichs. Am Rand wird die Bewegung begrenzt. Die Temposynchronisation der Bewegung arbeitet unabhängig vom Echo-Schalter. Die Auswahl der nächsten rhythmischen Teilung für Echo und LFO vergleicht die quadrierte Dauer mit den Produkten benachbarter Notenwerte. Damit entfallen die Logarithmen im laufenden Parameterübergang.
+
 1. Der Host übergibt kurze MIDI-Nachrichten direkt mit Sample-Offset. Noten, Velocity, Sustain-Pedal, Pitchbend (±2 Halbtöne), Modwheel, Kanal- und polyphoner Druck steuern die Stimmen. Beim Stehlen klingt der letzte Ausgangswert über 2 ms aus.
 2. Der Block liest 76 normierte Werte. Die Genexpression begrenzt sie und quantisiert die Zieltransposition auf Halbtöne. Ein Einpol-Glätter mit 5 ms Zeitkonstante folgt dem Ziel sampleweise. Aufwendigere Koeffizienten werden alle acht Samples aktualisiert. Der Zähler läuft über Blockgrenzen weiter.
 3. Die vier Oszillatoren überblenden zwischen Sinus, knickkorrigiertem Dreieck, PolyBLEP-Sägezahn, Rechteck und Puls. Fünf additive Teiltöne mit Amplitudenneigung und spektraler Streckung werden oberhalb 0,46 der Abtastrate ausgeblendet. Vier Sinusoperatoren mischen eine serielle und eine parallele PM-Struktur. Der letzte Operator verwendet eine begrenzte Rückkopplung mit einem Sample Verzögerung.

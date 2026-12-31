@@ -27,6 +27,9 @@ const Rect dna(26,88,780,248), dnaArea(42,130,748,164);
 const Rect mutateBox(842,214,228,40), scopeBox(977,109,93,26), donorBox(842,267,109,34), crossBox(960,267,110,34);
 const Rect amountBar(842,173,228,30), lockBox(655,300,129,24);
 const Rect labBox(496,300,148,24), backBox(933,108,136,36), runBox(768,108,153,36);
+const Rect morphBox(344,300,141,24),pad(66,166,611,305),motionBar(758,405,309,28);
+const Rect morphToggle(531,104,144,31),freezeBox(758,466,148,46),morphBack(919,466,148,46);
+Rect sourceBox(int i) { return {758,143.f+i*54.f,309,43}; }
 const Rect labAmount(489,118,144,31),labScope(648,108,110,36), playParent(282,108,126,36);
 const Rect restoreBox(41,493,128,34),historyBox(178,493,154,34),crossLab(942,493,135,34);
 Rect tile(int index) { return {26.f+270*(index%4),178.f+153*(index/4),258,142}; }
@@ -81,12 +84,14 @@ void Editor::timerCallback() {
     const bool clearMessage = statusTicks && --statusTicks==0;
     if (clearMessage) status.clear();
     auto next = synth.snapshot();
-    bool all = next != current || clearMessage || (lab.open && lab.running());
+    bool all = next != current || clearMessage || (lab.open && lab.running()) || morphOpen;
     current = next;
     if (const float bpm=synth.tempo.load(); bpm!=shownTempo) { shownTempo=bpm; all=true; }
     if (wheelTicks && --wheelTicks==0 && edit<total) gestureEnd();
-    if (statusTicks%10==0) {  // the host may have loaded another project
+    if (++refresh>=8) {  // the host may have loaded another project
+        refresh=0;
         auto session=synth.session();
+        if (!sliding && amount!=session.amount) { amount=session.amount; all=true; }
         if (session.favourites!=favourites || session.donor!=donor) {
             favourites=std::move(session.favourites);
             donor=session.donor;
@@ -113,7 +118,8 @@ void Editor::paint(juce::Graphics& g) {
     label(g,{69,11,150,39},"H E L I X",31,text,juce::Justification::centredLeft,true);
     label(g,{70,44,154,19},"EVOLUTIONARY SYNTH",12,quiet,juce::Justification::centredLeft,true);
     box(g,soundBox,panel,line);
-    label(g,soundBox.reduced(15,0).withTrimmedRight(16),soundName(),17,text,juce::Justification::centredLeft,true);
+    auto title=(morphOpen || synth.morphOn->get()) ? "A  /  "+soundName() : soundName();
+    label(g,soundBox.reduced(15,0).withTrimmedRight(16),title,17,text,juce::Justification::centredLeft,true);
     g.setColour(cyan);
     const float arrow=soundBox.getRight()-22;
     g.drawLine(arrow,37,arrow+5,42,1.5f); g.drawLine(arrow+5,42,arrow+10,37,1.5f);
@@ -124,6 +130,14 @@ void Editor::paint(juce::Graphics& g) {
     button(g,seedButton,"New seed");
     button(g,openBox,"Load"); button(g,saveBox,"Save");
     button(g,undoBox,"Undo",!undo.empty()); button(g,redoBox,"Redo",!redo.empty());
+    if (morphOpen) {
+        drawMorph(g);
+        drawKeyboard(g);
+        label(g,{26,669,1068,28},status.isNotEmpty() ? status : hint.isNotEmpty() ? hint :
+            "Drag the pad to blend   /   Play with MIDI or the keys below   /   Freeze to create a new genome",
+            14,status.isEmpty() ? quiet : amber,juce::Justification::centredLeft);
+        return;
+    }
     if (lab.open) {
         drawLab(g);
         drawKeyboard(g);
@@ -186,7 +200,8 @@ void Editor::drawDNA(juce::Graphics& g) {
         if (current.locks[i]) { g.setColour(amber); g.fillRect(x-3,139.f,6.f,6.f); }
         if (changed[i]) { g.setColour(mint); g.fillEllipse(x-2,286,4,4); }
     }
-    label(g,{48,298,440,28},"Gene "+juce::String(int(selected)+1)+"   /   "+percent(current.values[selected])+"      "+juce::String(int(current.locks.count()))+" locked",14,quiet,juce::Justification::centredLeft);
+    label(g,{48,298,288,28},"Gene "+juce::String(int(selected)+1)+"   /   "+percent(current.values[selected])+"      "+juce::String(int(current.locks.count()))+" locked",14,quiet,juce::Justification::centredLeft);
+    button(g,morphBox,synth.morphOn->get() ? "Morph active" : "Morphing Lab",true,synth.morphOn->get());
     button(g,lockBox,current.locks[selected] ? "Unlock gene" : "Lock gene");
     button(g,labBox,"Evolution Lab");
 }
@@ -450,6 +465,155 @@ static juce::PopupMenu::Options atMouse(juce::Component* c) {
     auto pos=juce::Desktop::getMousePosition();
     return juce::PopupMenu::Options().withTargetComponent(c).withTargetScreenArea({pos.x,pos.y,1,1});
 }
+
+void Editor::enableMorph(bool on) {
+    if (synth.morphOn->get()==on) return;
+    synth.morphOn->beginChangeGesture();
+    *synth.morphOn=on;
+    synth.morphOn->endChangeGesture();
+}
+
+void Editor::drawMorph(juce::Graphics& g) {
+    auto m=synth.session().morph;
+    auto point=synth.morphPosition();
+    const bool lower=m.corners[1] || m.corners[2];
+    const bool active=m.enabled && m.corners[0];
+    const float x=active ? point.x : 0, y=active && lower ? point.y : 0;
+    float weights[]{(1-x)*(1-y),x*(1-y),(1-x)*y,x*y};
+    if (!m.corners[1]) { weights[3]+=weights[2]; weights[2]=0; }
+    if (!m.corners[2]) { weights[2]+=weights[3]; weights[3]=0; }
+    const juce::Colour tint[]{cyan,colours[1],mint,amber};
+    box(g,{26,88,690,458},panel,line,12);
+    label(g,{47,101,239,36},"Morphing Lab",22,text,juce::Justification::centredLeft,true);
+    label(g,{290,103,214,32},"X   "+percent(point.x)+"       Y   "+(lower ? percent(point.y) : "off"),15,quiet);
+    button(g,morphToggle,active ? "Morph on" : "Morph off",true,active);
+    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff143038),pad.getTopLeft(),
+        juce::Colour(0xff151f2c),pad.getBottomRight(),false));
+    g.fillRoundedRectangle(pad,8);
+    for (int i=1;i<12;++i) {
+        float gridX=pad.getX()+pad.getWidth()*i/12;
+        float gridY=pad.getY()+pad.getHeight()*i/12;
+        g.setColour(quiet.withAlpha(i==6 ? .33f : .11f));
+        g.drawLine(gridX,pad.getY(),gridX,pad.getBottom());
+        g.drawLine(pad.getX(),gridY,pad.getRight(),gridY);
+    }
+    const Point target{pad.getX()+point.x*pad.getWidth(),pad.getY()+(lower ? point.y : .5f)*pad.getHeight()};
+    if (m.motion>0) {
+        juce::Path path;
+        for (int i=0;i<=96;++i) {
+            auto pos=orbit(m.x,m.y,m.motion,i/96.);
+            Point dot{pad.getX()+pos.x*pad.getWidth(),pad.getY()+(lower ? pos.y : .5f)*pad.getHeight()};
+            if (i==0) path.startNewSubPath(dot); else path.lineTo(dot);
+        }
+        g.setColour(amber.withAlpha(.6f));
+        g.strokePath(path,juce::PathStrokeType(1.7f));
+        auto centre=Point(pad.getX()+m.x*pad.getWidth(),pad.getY()+(lower ? m.y : .5f)*pad.getHeight());
+        g.drawLine(centre.x-5,centre.y,centre.x+5,centre.y,1.7f);
+        g.drawLine(centre.x,centre.y-5,centre.x,centre.y+5,1.7f);
+    }
+    box(g,{732,88,362,458},panel,line,12);
+    label(g,{758,100,309,35},"Sources",20,text,juce::Justification::centredLeft,true);
+    for (int i=0;i<4;++i) {
+        const auto* source=i==0 ? &current : m.corners[i-1] ? &*m.corners[i-1] : nullptr;
+        auto b=sourceBox(i);
+        auto letter=juce::String::charToString('A'+i);
+        box(g,b,source ? juce::Colour(0xff17232d) : bg,line);
+        label(g,b.withWidth(41),letter,18,tint[i],juce::Justification::centred,true);
+        juce::String name="Add source";
+        if (source) {
+            name=profiles[source->profile];
+            for (auto& s:factory()) if (s.genome.values==source->values) { name=s.name; break; }
+        }
+        label(g,b.withTrimmedLeft(42).withTrimmedRight(80),name,15,source ? text : quiet,juce::Justification::centredLeft,true);
+        label(g,b.withTrimmedRight(28),source ? percent(weights[i]) : "+",15,tint[i],juce::Justification::centredRight);
+        label(g,b.withTrimmedLeft(282),">",15,quiet);
+        if (!source) continue;
+        Point anchor{(i%2) ? pad.getRight() : pad.getX(), i<2 ? pad.getY() : pad.getBottom()};
+        if (!lower) anchor.y=pad.getCentreY();
+        if (i>=2 && (!m.corners[1] || !m.corners[2])) anchor.x=pad.getCentreX();
+        g.setColour(tint[i].withAlpha(.16f+.64f*weights[i]));
+        g.drawLine({anchor,target},1+weights[i]*2);
+        g.setColour(tint[i]);
+        g.fillEllipse(anchor.x-6,anchor.y-6,12,12);
+        label(g,{anchor.x-15,anchor.y+(i<2 ? -26 : 8),30,19},letter,16,tint[i],juce::Justification::centred,true);
+    }
+    g.setColour(cyan.withAlpha(.18f)); g.fillEllipse(target.x-20,target.y-20,40,40);
+    g.setColour(text); g.drawEllipse(target.x-11,target.y-11,22,22,2);
+    g.fillEllipse(target.x-5,target.y-5,10,10);
+    label(g,{55,502,622,29},lower ? "XY blend    /    A is the active genome" : "A to B    /    Add C or D to use both axes",15,quiet);
+    label(g,{758,366,244,32},"Motion   /   8 beats",16,text,juce::Justification::centredLeft,true);
+    label(g,{990,366,77,32},percent(m.motion),16,amber,juce::Justification::centredRight);
+    box(g,{758,416,309,4},line,line,2);
+    box(g,{758,416,309*m.motion,4},amber,amber,2);
+    g.setColour(text); g.fillEllipse(752+309*m.motion,412,12,12);
+    button(g,freezeBox,"Freeze",active);
+    button(g,morphBack,"Back to DNA");
+}
+
+void Editor::chooseCorner(int index) {
+    juce::PopupMenu menu;
+    menu.addItem(1,"Copy active genome");
+    menu.addItem(2,"Use stored parent B",donor.has_value());
+    if (index>0) menu.addItem(3,"Remove source");
+    const auto& sounds=factory();
+    for (size_t i=0;i<sounds.size();) {
+        juce::PopupMenu group;
+        juce::String name=sounds[i].group;
+        for (;i<sounds.size() && name==sounds[i].group;++i)
+            group.addItem(100+int(i),sounds[i].name);
+        menu.addSubMenu(name,group);
+    }
+    juce::PopupMenu saved;
+    for (size_t i=0;i<favourites.size();++i)
+        saved.addItem(1000+int(i),juce::String(profiles[favourites[i].profile])+" / "+juce::String(favourites[i].seed));
+    menu.addSubMenu("Favourites",saved,!favourites.empty());
+    menu.showMenuAsync(atMouse(this),[self=juce::Component::SafePointer<Editor>(this),index](int id) {
+        if (!self || !id) return;
+        std::optional<Genome> g;
+        if (id==1) g=self->synth.snapshot();
+        if (id==2) g=self->donor;
+        if (id>=1000) {
+            if (size_t(id-1000)>=self->favourites.size()) return;
+            g=self->favourites[size_t(id-1000)];
+        } else if (id>=100) g=factory()[size_t(id-100)].genome;
+        self->synth.change([&](Session& s) { s.morph.corners[size_t(index)]=g; });
+        self->repaint();
+    });
+}
+
+void Editor::dragMorph(Point p) {
+    if (padDrag) {
+        synth.morphX->setValueNotifyingHost(unit((p.x-pad.getX())/pad.getWidth()));
+        synth.morphY->setValueNotifyingHost(unit((p.y-pad.getY())/pad.getHeight()));
+    }
+    if (motionDrag) synth.morphMotion->setValueNotifyingHost(unit((p.x-motionBar.getX())/motionBar.getWidth()));
+    repaint();
+}
+
+void Editor::morphAction(Point p) {
+    if (pad.expanded(9).contains(p)) {
+        padDrag=true;
+        synth.morphX->beginChangeGesture();
+        synth.morphY->beginChangeGesture();
+        dragMorph(p);
+        enableMorph(true);
+    } else if (motionBar.expanded(6).contains(p)) {
+        motionDrag=true;
+        synth.morphMotion->beginChangeGesture();
+        dragMorph(p);
+        enableMorph(true);
+    } else if (morphToggle.contains(p)) enableMorph(!synth.morphOn->get());
+    else if (freezeBox.contains(p) && synth.morphOn->get()) {
+        auto result=synth.blended();
+        enableMorph(false);
+        commit(result);
+        morphOpen=false;
+        announce("Blend captured as the active genome");
+    } else if (morphBack.contains(p)) { morphOpen=false; hint.clear(); }
+    else if (sourceBox(0).contains(p)) soundMenu();
+    else for (int i=1;i<4;++i) if (sourceBox(i).contains(p)) chooseCorner(i-1);
+    repaint();
+}
 void Editor::crossMenu() {
     juce::PopupMenu popup;
     popup.addItem(1,"Uniform"); popup.addItem(2,"Single point");
@@ -528,12 +692,13 @@ void Editor::chooseFile(bool save) {
                     file=file.withFileExtension("helix");
                     if (file.exists()) { self->announce("Choose the existing .helix file to overwrite it"); return; }
                 }
-                auto str=encode(self->synth.snapshot());
+                auto str=encode(self->synth.blended());
                 self->announce(file.replaceWithData(str.toRawUTF8(),str.getNumBytesAsUTF8()) ? "Saved "+file.getFileName() : "Save failed");
             } else {
                 juce::MemoryBlock data;
                 if (file.getSize()<=65536 && file.loadFileAsData(data)) {
                     if (auto g=decode(data.getData(),int(data.getSize()))) {
+                        self->enableMorph(false);
                         self->commit(*g); self->announce("Loaded "+file.getFileName()); return;
                     }
                 }
@@ -588,7 +753,16 @@ void Editor::mouseDown(const juce::MouseEvent& e) {
     if (openBox.contains(p) || saveBox.contains(p)) { chooseFile(saveBox.contains(p)); return; }
     if (undoBox.contains(p) || redoBox.contains(p)) { history(redoBox.contains(p)); return; }
     if (keyboard.contains(p)) { playing=true; play(keyAt(p)); return; }
+    if (morphOpen) { morphAction(p); return; }
     if (lab.open) { labAction(p); return; }
+    if (morphBox.contains(p)) {
+        morphOpen=true;
+        if (!synth.session().morph.corners[0]) {
+            auto b=donor.value_or(generate(current.profile==11 ? 2 : 11,nextSeed(current.seed)));
+            synth.change([&](Session& s) { s.morph.corners[0]=b; });
+        }
+        hint.clear(); repaint(); return;
+    }
     if (labBox.contains(p)) {
         lab.open=true;
         if (!lab.generation()) generateChildren();
@@ -639,6 +813,7 @@ void Editor::mouseDown(const juce::MouseEvent& e) {
 
 void Editor::mouseDrag(const juce::MouseEvent& e) {
     auto p=local(e.position);
+    if (padDrag || motionDrag) { dragMorph(p); return; }
     if (playing) play(keyAt(p));
     if (sliding) setAmount(p.x);
     if (rotating) angle=initialAngle+e.getDistanceFromDragStartX()*.015f;
@@ -653,6 +828,9 @@ void Editor::mouseDrag(const juce::MouseEvent& e) {
     }
 }
 void Editor::gestureEnd() {
+    if (padDrag) { synth.morphX->endChangeGesture(); synth.morphY->endChangeGesture(); }
+    if (motionDrag) synth.morphMotion->endChangeGesture();
+    padDrag=motionDrag=false;
     if (edit<total) synth.parameter(edit).endChangeGesture();
     edit=total;
     wheelTicks=0;
@@ -663,7 +841,7 @@ void Editor::gestureEnd() {
 void Editor::mouseUp(const juce::MouseEvent&) { gestureEnd(); }
 void Editor::mouseWheelMove(const juce::MouseEvent& e,const juce::MouseWheelDetails& wheel) {
     const auto p=local(e.position);
-    if (lab.open || wheel.deltaY==0) return;
+    if (lab.open || morphOpen || wheel.deltaY==0) return;
     if (dnaArea.contains(p)) {
         radius=std::clamp(radius+wheel.deltaY*.23f,.4f,1.08f); repaint(); return;
     }
@@ -684,6 +862,16 @@ void Editor::mouseWheelMove(const juce::MouseEvent& e,const juce::MouseWheelDeta
     repaint();
 }
 juce::String Editor::hintAt(Point p) const {
+    if (morphOpen) {
+        if (motionBar.contains(p)) return "Orbit depth. One cycle takes eight beats at the host tempo, or 120 BPM without a host.";
+        if (pad.contains(p)) return "Drag to move the mix. The amber cross marks the centre of automatic motion.";
+        if (sourceBox(0).contains(p)) return "Change source A using the main sound menu.";
+        for (int i=1;i<4;++i) if (sourceBox(i).contains(p)) return "Choose a sound, a favourite or a copy of the active genome.";
+        if (saveBox.contains(p)) return "Save the current mix as a standalone genome. The four sources stay editable.";
+        if (morphBack.contains(p)) return "Return to the editor. The blend stays active until switched off or frozen.";
+        if (freezeBox.contains(p)) return "Make the current mix the active sound and turn morphing off. Undo restores A.";
+        return {};
+    }
     if (soundBox.contains(p)) return "Finished sounds, the 15 breeding profiles and the favourites of this project";
     if (previousBox.contains(p) || nextBox.contains(p)) return "Previous or next finished sound";
     if (seedButton.contains(p) || seedBox.contains(p)) return "Breeds another sound of the same profile. The same seed always gives the same sound.";
@@ -696,6 +884,7 @@ juce::String Editor::hintAt(Point p) const {
     if (donorBox.contains(p)) return "Remembers the current sound as second parent";
     if (crossBox.contains(p)) return donor ? "Mixes the genes of the current sound with parent B" : "Store a second parent first";
     if (labBox.contains(p)) return "Renders eight different children of this sound to compare";
+    if (morphBox.contains(p)) return "Blend two to four sounds and automate the XY pad";
     if (lockBox.contains(p)) return "A locked gene survives mutation and crossing. Shift locks its whole family.";
     size_t i=dialAt(p);
     if (dnaArea.contains(p)) i=static_cast<size_t>(std::clamp(juce::roundToInt((p.x-51)/dx),0,63));
@@ -710,6 +899,7 @@ void Editor::mouseMove(const juce::MouseEvent& e) {
 }
 void Editor::mouseExit(const juce::MouseEvent&) { if (hint.isNotEmpty()) { hint.clear(); repaint(); } }
 bool Editor::keyPressed(const juce::KeyPress& k) {
+    if (morphOpen && k==juce::KeyPress::escapeKey) { morphAction(morphBack.getCentre()); return true; }
     if (lab.open && k==juce::KeyPress::escapeKey) { labAction(backBox.getCentre()); return true; }
     if (k.getModifiers().isCommandDown() && k.getKeyCode()=='Z') { history(k.getModifiers().isShiftDown()); return true; }
     if (!k.getModifiers().isCommandDown() && k.getKeyCode()>0 && k.getKeyCode()<128

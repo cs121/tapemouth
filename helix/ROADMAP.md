@@ -4,7 +4,9 @@
 
 Die Grundlagen und der spielbare Kern der Phase 1 sind vorhanden. Phasen 2 und 3 liefern bereits die genetische Steuerung, die Kreuzungen und mehrere kombinierbare Signalquellen. Die Helix aus Phase 5 dient jetzt als direkter Editor. [Das Prüfprotokoll](TESTING.md) trennt Builds, Funktionsprüfungen, Zeitmessungen und offene Abnahmen.
 
-Als Nächstes haben Laufzeitmessungen auf einem dedizierten Audiogerät, die Begrenzung sehr leiser Zufallsklänge und Abhörtests der Parameterübergänge Vorrang. Danach folgen lokale Mutationsgewichte und eine getrennte Bewertung der Nachkommen pro Profil. Für die spätere Auswahl dürfen sich Lautheit oder Rauschanteil allein nicht als Qualitätsurteil durchsetzen.
+Das Evolution Lab bewertet bis zu 24 Kandidaten pro Generation nach Klangprofil. Bei allen 15 Profilen lieferte der reproduzierbare Test je acht Nachkommen. Eine knappe Auswahl durch Sperren oder stumme Quellen kann zu weniger Treffern führen. Vorhören, Übernehmen, Favoriten, Verlauf und ein automatisierbares XY-Feld für zwei bis vier Quellen sind integriert.
+
+Als Nächstes haben Laufzeitmessungen auf einem dedizierten Audiogerät und Abhörtests der Parameterübergänge Vorrang. Phase 4 bleibt für die grafische Baumansicht, die dauerhafte Ablage kompletter Generationen sowie die automatische Folgeauswahl offen. Derzeit bleiben Generationen und Bewertungen nur für die Lebensdauer der Plug-in-Instanz erhalten. Die DAW speichert Favoriten und die Morph-Quellen.
 
 ## Reihenfolge und Abnahmekriterien
 

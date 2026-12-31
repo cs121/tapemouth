@@ -15,7 +15,9 @@ Windows x64, Release, Visual Studio 2026, MSVC 19.50, JUCE 9.0.7. [Bauanweisung]
 | Zufallstest | 10.000 vollständige zufällige Parametersätze mit Seed 90125 sowie 10.000 kontrollierte Mutationen für die Bereichsprüfung. Kein nichtendlicher Ausgangswert, maximaler gemessener Pegel 0,786303. |
 | pluginval 1.0.4 | Stufen 5 und 10 bestanden. Stufe 10 nach der DSP-Überarbeitung mit Seed 7103, 44,1 / 48 / 96 / 192 kHz und sieben Puffergrößen von 32 bis 2048. U. a. Editor unter Audiolast, Automation, Statuswiederherstellung, Parameterzugriffe und Fuzzing. Gemeldete Latenz 0 Samples. |
 | Steinberg VST3-Validator 3.8.1 | 47 von 47 Tests bestanden. Beim ersten Lauf wurde ein leerer Programmname beanstandet. Nach Korrektur auf „Current Genome“ und Ergänzung des Regressionstests erneut geprüft. Die 64-Bit-Signalverarbeitung ist als nicht unterstützt gemeldet, der Audiopfad rechnet mit Float32. |
-| Tapemouth | Echte VST3-Datei im nativen Host gescannt, MIDI-Akkord bei 48 kHz nach 0,5 Sekunden gerendert. Peak 0,210787, Projekt als JSON wieder geladen, beide Renderings samplegleich. Erfordert zusammenpassende Python- und Engine-Versionen. |
+| Tapemouth | Echte VST3-Datei im nativen Host gescannt, MIDI-Akkord bei 48 kHz nach 0,5 Sekunden gerendert. Peak 0,401859, Projekt als JSON wieder geladen, beide Renderings samplegleich. Erfordert zusammenpassende Python- und Engine-Versionen. |
+| Evolution Lab | Je acht Nachkommen für alle 15 Profile bei Seed 7103 und 32 % Mutation. Wiederholbarkeit, Bereichs- und Gensperren, stumme Eltern mit gesperrtem Ausgang, Abbruch, Übernahme, Wiederherstellung und Stummschaltung der Vorschau beim Offline-Export geprüft. |
+| Morphing Lab | Zwei bis vier Quellen, vier Eckpunkte, Mittelwerte, Position nach Host-Sprung, Freeze und Undo über Mausereignisse. Statische Mischung und eingefrorenes Genom im selben Build samplegleich. Automatische Bewegung bei 128, 137 und 2048 Samples nach Wiederherstellung samplegleich. Älteres Projekt deaktiviert Morphing. |
 | Standalone | Prozess gestartet, Hauptfenster HELIX reagierte und wurde regulär mit Exitcode 0 geschlossen. |
 | Editor | Simulierte Mausereignisse verändern die Filterfrequenz über die Helix. Sperre, Mutation, Undo und Audiowiedergabe per Klaviatur bestanden. Komponentenansichten mit 840 und 1680 Pixeln Breite erzeugt. |
 
@@ -27,20 +29,30 @@ Intel Core Ultra 7 165H. Offline-Wanduhrzeit des DSP-Kerns in Mikrosekunden je B
 
 | Hz | Samples | Mittel | P99 | Maximum | Zeitbudget |
 |---:|---:|---:|---:|---:|---:|
-| 44100 | 32 | 250 | 1188 | 4315 | 726 |
-| 44100 | 128 | 830 | 2922 | 4567 | 2902 |
-| 44100 | 2048 | 11069 | 36701 | 36701 | 46440 |
-| 48000 | 32 | 232 | 377 | 611 | 667 |
-| 48000 | 128 | 1021 | 1480 | 1944 | 2667 |
-| 48000 | 2048 | 15760 | 19795 | 19795 | 42667 |
-| 96000 | 32 | 258 | 443 | 703 | 333 |
-| 96000 | 128 | 1245 | 1641 | 3253 | 1333 |
-| 96000 | 2048 | 20074 | 50618 | 50618 | 21333 |
-| 192000 | 32 | 319 | 747 | 8630 | 167 |
-| 192000 | 128 | 908 | 2258 | 21663 | 667 |
-| 192000 | 2048 | 14277 | 36726 | 36726 | 10667 |
+| 44100 | 32 | 93 | 121 | 237 | 726 |
+| 44100 | 128 | 398 | 420 | 521 | 2902 |
+| 44100 | 2048 | 7110 | 9647 | 9647 | 46440 |
+| 48000 | 32 | 108 | 153 | 248 | 667 |
+| 48000 | 128 | 450 | 653 | 1361 | 2667 |
+| 48000 | 2048 | 11235 | 21517 | 21517 | 42667 |
+| 96000 | 32 | 365 | 2456 | 8521 | 333 |
+| 96000 | 128 | 1296 | 3256 | 7694 | 1333 |
+| 96000 | 2048 | 22148 | 60508 | 60508 | 21333 |
+| 192000 | 32 | 261 | 435 | 1306 | 167 |
+| 192000 | 128 | 1209 | 1969 | 8558 | 667 |
+| 192000 | 2048 | 14605 | 19135 | 19135 | 10667 |
 
-Die Zeiten schwankten stark zwischen Läufen. Im vorigen Lauf lag das Maximum bei 48 kHz und 128 Samples bei 3389 µs und damit über dem Budget, bei 96 kHz und 2048 Samples sogar bei 540355 µs. Die Wanduhrmessung erfasst auch Unterbrechungen durch das Betriebssystem. Eine Ursache für die Ausreißer ist nicht isoliert. Bei 192 kHz überschritt bereits der Mittelwert in jeder gemessenen Blockgröße das Budget. Das Ziel eines verlässlichen Echtzeitbetriebs über den gesamten Bereich ist offen. Die rohe letzte Messung steht in `build/helix/benchmark.txt`.
+### Prozessor mit vier bewegten Quellen
+
+Zweite Messreihe desselben Programms. Der vollständige Aufruf von `Processor::processBlock` rechnet 16 gehaltene Stimmen bei 128 Samples, X und Y mittig, Motion auf 100 %. Nach 320 Aufwärmblöcken folgt eine Sekunde Audiomaterial. Angaben in Mikrosekunden. Der Durchlauf verwendet keinen DAW-Host, keinen Gerätetreiber und keinen geöffneten Editor.
+
+| Hz | Mittel | P99 | Maximum | Zeitbudget | Blöcke über Budget |
+|---:|---:|---:|---:|---:|---:|
+| 48000 | 843 | 1265 | 1353 | 2667 | 0 von 375 |
+| 96000 | 829 | 1541 | 1889 | 1333 | 16 von 750 |
+| 192000 | 1055 | 1433 | 2844 | 667 | 1254 von 1500 |
+
+Die Wanduhrmessung erfasst auch Unterbrechungen durch das Betriebssystem. Die Zeiten schwankten stark zwischen Läufen, etwa zwischen 478 und 1209 µs im Mittel bei 192 kHz und 128 Samples im Kern. Aus diesen getrennten Reihen lässt sich kein verlässlicher prozentualer Aufwand des Morphings ableiten. Bei 96 und 192 kHz liegen relevante Überschreitungen vor. Der praktische Ausgangspunkt für weitere Gerätetests ist 48 kHz bei 128 Samples. Aussetzerfreiheit am Gerät ist nicht nachgewiesen. Die rohe letzte Messung steht in `build/helix/benchmark.txt`.
 
 ### Wiederholung ohne Nebenlast
 
@@ -65,7 +77,7 @@ ctest --test-dir build/helix -C Release -V
 ./build/helix/Release/helix-check.exe --bench
 ```
 
-Der Renderer schreibt sechs Sekunden Stereo mit 48 kHz und 24 Bit, Profil Cyberpunk Noir, Seed 7103. Die Beispieldatei hat 288.000 Stereo-Frames, einen Sample-Peak von −10,97 dBFS und einen RMS-Wert von −25,74 dBFS. Die Editoransicht wird direkt aus dem JUCE-Editor erzeugt.
+Der Renderer schreibt zwei Dateien mit je sechs Sekunden Stereo bei 48 kHz und 24 Bit. Die erste nutzt Cyberpunk Noir, Seed 7103, mit einem gemessenen Sample-Peak von −6,00 dBFS und einem RMS-Wert von −21,51 dBFS. `Helix-Noir-Morph.wav` verwendet dieselbe MIDI-Folge und mischt den Ausgangsklang mit Tine Bells, Warm Colony und Rain of Cells. Gemessen wurden −10,03 dBFS Peak und −25,75 dBFS RMS. Die Standbilder `Editor.png`, `Editor-Lab.png` und `Editor-Morph.png` stammen direkt aus dem JUCE-Editor.
 
 Für den optionalen Host-Test werden die Tapemouth-Entwicklungsumgebung und ein passendes `aether-engine` benötigt. Die Testbibliothek liegt in einem eigenen temporären Verzeichnis.
 

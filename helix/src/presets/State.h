@@ -1,5 +1,6 @@
 #pragma once
 #include "genetics/Genome.h"
+#include "genetics/Morph.h"
 #include <juce_core/juce_core.h>
 #include <optional>
 #include <vector>
@@ -14,6 +15,7 @@ struct Session {
     std::optional<Genome> donor;
     float amount = .32f;
     bool sync = false;
+    Morph morph;
 };
 constexpr size_t kFavourites = 32;
 juce::String encode(const Genome&, const Session&);

@@ -11,10 +11,10 @@ inline constexpr std::array divisions{
 // The note value closest to a duration, as a ratio.
 inline const Division& nearest(double seconds, double bpm) noexcept {
     const double beats = seconds*bpm/60;
-    const Division* best = &divisions[0];
-    for (const auto& d : divisions)
-        if (std::abs(std::log2(d.beats/beats)) < std::abs(std::log2(best->beats/beats))) best = &d;
-    return *best;
+    // The midpoint in log time is the geometric mean. Divisions are descending.
+    for (size_t i=1;i<divisions.size();++i)
+        if (beats*beats>=divisions[i-1].beats*divisions[i].beats) return divisions[i-1];
+    return divisions.back();
 }
 inline double snap(double seconds, double bpm) noexcept { return nearest(seconds, bpm).beats*60/bpm; }
 }

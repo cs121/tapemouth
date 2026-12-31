@@ -25,6 +25,11 @@ private:
     void drawPanel(juce::Graphics&);
     void drawKeyboard(juce::Graphics&);
     void drawLab(juce::Graphics&);
+    void drawMorph(juce::Graphics&);
+    void morphAction(Point);
+    void dragMorph(Point);
+    void chooseCorner(int);
+    void enableMorph(bool);
     void labAction(Point);
     void generateChildren();
     void labHistory();
@@ -65,6 +70,8 @@ private:
     juce::String status, hint;
     float shownTempo = 0;
     int wheelTicks = 0;
+    bool morphOpen=false, padDrag=false, motionDrag=false;
+    int refresh=0;
     int statusTicks = 0;
     void announce(const juce::String&);
 };

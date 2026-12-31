@@ -240,6 +240,95 @@ void labInteraction(Processor& p,juce::AudioProcessorEditor& ui) {
     std::cout << "Lab preview, adoption, restore and offline isolation OK\n";
 }
 
+Corners morphSources() {
+    const auto& s=factory();
+    return {s.at(9).genome,s.at(12).genome,s.at(20).genome};
+}
+
+void morphTest() {
+    const auto a=generate(2,7103);
+    auto corners=morphSources();
+    MorphGrid map;
+    map.assign(corners);
+    CHECK(map.blend(a.values,{0,0})==a.values);
+    CHECK(map.blend(a.values,{1,0})==corners[0]->values);
+    CHECK(map.blend(a.values,{0,1})==corners[1]->values);
+    CHECK(map.blend(a.values,{1,1})==corners[2]->values);
+    auto centre=map.blend(a.values,{.5f,.5f});
+    for (size_t j=0;j<total;++j) {
+        float expected=(a.values[j]+corners[0]->values[j]+corners[1]->values[j]+corners[2]->values[j])*.25f;
+        CHECK(std::abs(centre[j]-expected)<.000001f);
+    }
+    map.assign({corners[0],corners[1],{}});
+    CHECK(map.blend(a.values,{.83f,1})==corners[1]->values);
+    map.assign({corners[0],{},{}});
+    CHECK(map.blend(a.values,{.36f,0})==map.blend(a.values,{.36f,1}));
+    map.assign({});
+    CHECK(map.blend(a.values,{1,1})==a.values);
+    Processor p;
+    auto base=phrase(p,128,32768);
+    p.change([&](Session& s){ s.morph.corners=corners; });
+    CHECK(base==phrase(p,128,32768));
+    *p.morphOn=true;
+    *p.morphX=.5f; *p.morphY=.5f;
+    CHECK(p.blended().values==centre && p.snapshot()==a);
+    auto staticMix=phrase(p,128,32768);
+    CHECK(staticMix!=base);
+    Processor frozen;
+    frozen.apply(p.blended(),false);
+    CHECK(phrase(frozen,137,32768)==staticMix);
+    *p.morphMotion=.73f;
+    auto moved=phrase(p,128,32768);
+    CHECK(moved!=staticMix && p.snapshot()==a);
+    levels(moved.data(),static_cast<int>(moved.size()));
+    juce::MemoryBlock state;
+    p.getStateInformation(state);
+    Processor next;
+    next.setStateInformation(state.getData(),int(state.getSize()));
+    CHECK(next.session().morph==p.session().morph);
+    CHECK(phrase(next,2048,32768)==moved);
+    CHECK(phrase(next,137,32768)==moved);
+    const auto old=encode(a);
+    next.setStateInformation(old.toRawUTF8(),int(old.getNumBytesAsUTF8()));
+    CHECK(!next.morphOn->get() && !next.session().morph.corners[0]);
+    CHECK(phrase(next,32,32768)==base);
+    struct Host final : juce::AudioPlayHead {
+        juce::Optional<PositionInfo> getPosition() const override {
+            PositionInfo info; info.setPpqPosition(2); info.setBpm(90); info.setIsPlaying(true); return info;
+        }
+    } host;
+    p.setPlayHead(&host);
+    phrase(p,32,32);
+    auto at=p.morphPosition();
+    CHECK(std::abs(at.x-(.5f+.73f*.32f))<.00001f && std::abs(at.y-.5f)<.00001f);
+    p.setPlayHead(nullptr);
+    std::cout << "XY morph, 2/3/4 sources, freeze, host timeline, block invariance and recall OK\n";
+}
+
+void morphEditor(Processor& p,juce::AudioProcessorEditor& ui,bool freeze) {
+    const auto parent=p.snapshot();
+    p.change([](Session& s){ s.morph.corners=morphSources(); });
+    auto click=[&](juce::Point<float> pt) {
+        auto now=juce::Time::getCurrentTime();
+        juce::MouseEvent e(juce::Desktop::getInstance().getMainMouseSource(),pt,juce::ModifierKeys::leftButtonModifier,
+                          1,0,0,0,0,&ui,&ui,now,pt,now,1,false);
+        ui.mouseDown(e);
+        ui.mouseUp(e);
+    };
+    click({411,312});
+    click({422,295});
+    click({937,417});
+    CHECK(p.morphOn->get() && p.morphX->get()>.5f && p.morphY->get()>.4f && p.morphMotion->get()>.5f);
+    CHECK(p.snapshot()==parent);
+    if (freeze) {
+        auto result=p.blended();
+        click({812,490});
+        CHECK(!p.morphOn->get() && p.snapshot()==result);
+        click({970,36});
+        CHECK(p.snapshot()==parent);
+    }
+}
+
 void engine() {
     Synth s;
     auto g = initial();
@@ -321,6 +410,7 @@ void benchmark() {
     Synth s;
     float l[2048],r[2048];
     using Clock = std::chrono::steady_clock;
+    std::cout << "Core, 16 voices, static target\n";
     for (int rate : {44100,48000,96000,192000}) for (int n : {32,128,2048}) {
         s.prepare(rate,generate(0,123).values);
         for (int i=0;i<16;++i) s.midi(0x90,42+i,90);
@@ -339,6 +429,33 @@ void benchmark() {
         std::sort(times.begin(),times.end());
         std::cout << rate << " / " << n << " samples: mean " << totalTime/runs << " us, p99 " << times[99*runs/100]
                   << " us, max " << times.back() << " us, deadline " << 1.e6*n/rate << " us\n";
+    }
+    Processor p;
+    p.apply(generate(0,123),false);
+    p.change([](Session& state){ state.morph.corners=morphSources(); });
+    *p.morphOn=true; *p.morphMotion=1.f; *p.morphX=.5f; *p.morphY=.5f;
+    std::cout << "Processor, 16 voices, four-source motion\n";
+    for (int rate : {48000,96000,192000}) {
+        constexpr int n=128;
+        p.prepareToPlay(rate,n);
+        juce::AudioBuffer<float> buffer(2,n);
+        juce::MidiBuffer midi;
+        for (int i=0;i<16;++i) midi.addEvent(juce::MidiMessage::noteOn(1,42+i,90.f/127),0);
+        for (int j=0;j<320;++j) p.processBlock(buffer,midi);
+        CHECK(p.voices==16);
+        int runs=rate/n, late=0;
+        double budget=1.e6*n/rate, sum=0;
+        std::vector<double> times(runs);
+        for (auto& time:times) {
+            auto start=Clock::now();
+            p.processBlock(buffer,midi);
+            time=std::chrono::duration<double,std::micro>(Clock::now()-start).count();
+            late+=time>budget;
+            sum+=time;
+        }
+        std::sort(times.begin(),times.end());
+        std::cout << rate << " / 128 samples: mean " << sum/runs << " us, p99 " << times[99*runs/100]
+                  << " us, max " << times.back() << " us, late " << late << "/" << runs << "\n";
     }
 }
 // Loudness and colour of every profile and finished sound, two seconds held and one released.
@@ -397,6 +514,7 @@ void sessions() {
     p.change([&](Session& state) {
         while (state.favourites.size()<kFavourites) state.favourites.push_back(generate(int(state.favourites.size()%15),77));
         state.donor=generate(4,9);
+        state.morph.corners=morphSources();
         state.amount=.7f;
     });
     *p.sync=false;
@@ -408,6 +526,7 @@ void sessions() {
     next.setStateInformation(state.getData(),int(state.getSize()));
     const auto a=p.session(), b=next.session();
     CHECK(a.favourites==b.favourites && a.donor==b.donor && a.amount==b.amount && !b.sync);
+    CHECK(a.morph.corners==b.morph.corners);
     const auto old=encode(generate(3,5));  // a project from before the session was kept
     next.setStateInformation(old.toRawUTF8(),int(old.getNumBytesAsUTF8()));
     CHECK(next.session().favourites.empty() && !next.session().donor && !next.session().sync);
@@ -456,15 +575,21 @@ int main(int argc, char** argv) try {
     else if (op=="--render" && argc==3) {
         Processor p;
         int frames=6*48000;
-        auto out=phrase(p,128,frames);
-        levels(out.data(),static_cast<int>(out.size()));
+        auto render=[&](const juce::File& file) {
+            auto out=phrase(p,128,frames);
+            levels(out.data(),static_cast<int>(out.size()));
+            auto stream=file.createOutputStream();
+            CHECK(stream && stream->setPosition(0) && stream->truncate().wasOk());
+            std::unique_ptr<juce::OutputStream> dest(std::move(stream));
+            auto writer=juce::WavAudioFormat().createWriterFor(dest,juce::AudioFormatWriterOptions{}.withSampleRate(48000).withNumChannels(2).withBitsPerSample(24));
+            const float* ptrs[]{out.data(),out.data()+frames};
+            CHECK(writer && writer->writeFromFloatArrays(ptrs,2,frames));
+        };
         auto file=juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]);
-        auto stream = file.createOutputStream();
-        CHECK(stream && stream->setPosition(0) && stream->truncate().wasOk());
-        std::unique_ptr<juce::OutputStream> dest(std::move(stream));
-        auto writer=juce::WavAudioFormat().createWriterFor(dest,juce::AudioFormatWriterOptions{}.withSampleRate(48000).withNumChannels(2).withBitsPerSample(24));
-        const float* ptrs[]{out.data(),out.data()+frames};
-        CHECK(writer && writer->writeFromFloatArrays(ptrs,2,frames));
+        render(file);
+        p.change([](Session& s){ s.morph.corners=morphSources(); });
+        *p.morphOn=true; *p.morphX=.5f; *p.morphY=.5f; *p.morphMotion=1.f;
+        render(file.getSiblingFile(file.getFileNameWithoutExtension()+"-Morph.wav"));
     } else if (op=="--editor" && argc==3) {
         Processor p;
         std::unique_ptr<juce::AudioProcessorEditor> editor(p.createEditor());
@@ -478,12 +603,17 @@ int main(int argc, char** argv) try {
         save(file);
         labInteraction(p,*editor);
         save(file.getSiblingFile(file.getFileNameWithoutExtension()+"-Lab.png"));
+        editor->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+        morphEditor(p,*editor,false);
+        save(file.getSiblingFile(file.getFileNameWithoutExtension()+"-Morph.png"));
     } else {
         CHECK(op.empty());
-        genetics(); engine(); plugin(); sessions(); tempoSync(); editorInteraction(); evolution();
+        genetics(); engine(); plugin(); sessions(); tempoSync(); morphTest(); editorInteraction(); evolution();
         Processor processor;
         std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());
         labInteraction(processor,*editor);
+        editor->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+        morphEditor(processor,*editor,true);
         std::cout << "Genetics, migration, state, DSP, polyphony, MIDI, block invariance and editor OK\n";
     }
     return 0;

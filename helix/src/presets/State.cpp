@@ -35,6 +35,13 @@ juce::String encode(const Genome& g, const Session& session) {
     xml.setAttribute("sync", session.sync ? 1 : 0);
     xml.setAttribute("amount", text(session.amount));
     if (session.donor) xml.setAttribute("donor", packed(*session.donor));
+    const auto& morph=session.morph;
+    xml.setAttribute("morphOn",morph.enabled ? 1 : 0);
+    xml.setAttribute("morphX",text(morph.x));
+    xml.setAttribute("morphY",text(morph.y));
+    xml.setAttribute("morphMotion",text(morph.motion));
+    for (size_t j=0;j<morph.corners.size();++j)
+        if (morph.corners[j]) xml.setAttribute("corner"+juce::String(int(j)),packed(*morph.corners[j]));
     for (size_t i = 0; i < std::min(kFavourites, session.favourites.size()); ++i)
         xml.setAttribute("favourite" + juce::String(static_cast<int>(i)), packed(session.favourites[i]));
     return flat(xml);
@@ -98,6 +105,19 @@ Session decodeSession(const void* data, int bytes) {
     session.sync = xml->getIntAttribute("sync") == 1;
     if (float amount = 0; number(xml->getStringAttribute("amount"), amount)) session.amount = unit(amount, session.amount);
     session.donor = unpacked(xml->getStringAttribute("donor"));
+    auto& morph=session.morph;
+    for (size_t j=0;j<morph.corners.size();++j)
+        morph.corners[j]=unpacked(xml->getStringAttribute("corner"+juce::String(int(j))));
+    auto readUnit=[&](const char* id) {
+        float x=0;
+        return number(xml->getStringAttribute(id),x) ? unit(x,0) : 0.f;
+    };
+    morph.x=readUnit("morphX");
+    morph.y=readUnit("morphY");
+    morph.motion=readUnit("morphMotion");
+    // Keep host automation even if no secondary source has been assigned yet.
+    // Both the DSP and the preset exporter fall back to A in that case.
+    morph.enabled=xml->getIntAttribute("morphOn")==1;
     for (size_t i = 0; i < kFavourites; ++i)
         if (auto g = unpacked(xml->getStringAttribute("favourite" + juce::String(static_cast<int>(i))))) session.favourites.push_back(*g);
     return session;

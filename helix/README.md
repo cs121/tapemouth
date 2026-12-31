@@ -15,6 +15,18 @@ Eigenständiges Stereo-Instrument für Windows x64. VST3 und Standalone teilen s
 7. „Evolution Lab“ erzeugt acht Nachkommen. „Play“ spielt einen vor, „Use“ übernimmt ihn, „B“ merkt ihn zum Kreuzen vor, „Fav“ legt ihn zu den Favoriten.
 8. „Sync“ richtet das Echo nach dem Songtempo. Projekte aus früheren Ständen öffnen ohne Sync.
 
+## Morphing Lab
+
+„Morphing Lab“ unter der Helix öffnet das XY-Feld. Beim ersten Öffnen ist A der aktive Klang. B übernimmt eine vorhandene Vergleichskopie. Ohne Vergleichskopie schlägt HELIX ein zweites Profil vor. Erst mit dem Ziehen im Feld oder „Morph on“ wird die Mischung hörbar.
+
+- Auf den Namen von B, C oder D klicken, um einen Werksklang, Favoriten, den aktuellen Klang oder die Vergleichskopie zuzuweisen. Mit „Remove source“ lassen sich C und D wieder entfernen.
+- Mit zwei Quellen regelt X den Übergang zwischen A und B. Die dritte Quelle belegt die untere Kante. Mit vier Quellen mischt Y zwischen den beiden Paaren A/B und C/D.
+- „Motion“ steuert die Größe der Bewegung über acht Viertelschläge. Läuft der Host mit musikalischer Positionsangabe, folgt die Bewegung der Songposition. Ohne Tempoangabe sind es 120 BPM. X, Y, Motion und der Ein/Aus-Schalter lassen sich automatisieren.
+- „Back to DNA“ lässt die Mischung aktiv. Die DNA-Regler bearbeiten weiterhin A. „Morph off“ schaltet direkt auf A zurück.
+- „Save“ exportiert die momentan gemischten Gene als eigenständige Datei. „Freeze“ übernimmt sie als neues aktives Genom und beendet die Bewegung. „Undo“ stellt A wieder her. Laufende Filter-, Grain- und Echozustände gehören nicht zur Momentaufnahme.
+
+Das DAW-Projekt speichert alle vier Quellen, die Position, den Bewegungsanteil und den Aktivierungszustand. Eine einzelne `.helix`-Datei enthält nur den resultierenden Klang.
+
 ## Stand und Grenzen
 
 Die 15 Profile sind parametrisierte Ausgangspunkte, ihre Lautheit ist gemessen und angeglichen. Die Auswahl der 27 fertigen Klänge beruht auf Messungen. Ein Abhörvergleich steht aus. Die Granularstufe verwendet den eigenen Stimmklang. Externe Samples, Wavetable-Import und Sample-to-Genome sind noch nicht verfügbar. Siehe [Roadmap](ROADMAP.md).
