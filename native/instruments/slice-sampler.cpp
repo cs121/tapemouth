@@ -1,4 +1,6 @@
+#include "drum-machines.h"
 #include "editor.h"
+#include <future>
 
 using namespace tapemouth;
 
@@ -66,14 +68,22 @@ SamplePtr drum(int kit, int pad) {
     s->data.applyGain((shape.kind == hat || shape.kind == cymbal ? 0.55f : shape.kind == kick ? 0.95f : 0.8f) / std::max(0.01f, s->data.getMagnitude(0, s->size())));
     return s;
 }
-const std::array<std::array<SamplePtr, 16>, kKits>& kits() {
+constexpr int kBanks = 3;
+using Kit = std::array<SamplePtr, 16>;
+const std::array<Kit, kBanks * kKits>& kits() {
     static const auto all = [] {
-        std::array<std::array<SamplePtr, 16>, kKits> made;
-        for (int k = 0; k < kKits; ++k) for (int p = 0; p < 16; ++p) made[size_t(k)][size_t(p)] = drum(k, p);
+        std::array<Kit, kBanks * kKits> made;
+        std::array<std::future<void>, kBanks> work;
+        for (int b = 0; b < kBanks; ++b) work[size_t(b)] = std::async(std::launch::async, [&made, b] {
+            for (int k = b * kKits; k < (b + 1) * kKits; ++k)
+                for (int p = 0; p < 16; ++p) made[size_t(k)][size_t(p)] = b == 0 ? drum(k, p) : machines::drum(k - kKits, p);
+        });
+        for (auto& w : work) w.get();
         return made;
     }();
     return all;
 }
+const Kit& kitOf(float bank, float kit) { return kits()[size_t(int(bank) * kKits + int(kit))]; }
 float decaySeconds(float v) { return 0.02f * std::pow(250.f, v); }
 juce::String decayText(float v) {
     const float s = decaySeconds(v);
@@ -97,6 +107,7 @@ class SliceSampler final : public Instrument {
     const float& bpm = knob("bpm", "Tempo", 40, 300, 120, {.step = 0.1f, .label = "Free tempo", .unit = "BPM", .help = "Tempo without sync, or if the host has none.", .smooth = false});
     const float& bars = knob("bars", "Bars", 1, 4, 1, {.step = 1, .help = "Length of the pattern in bars.", .smooth = false});
     const float& swing = knob("swing", "Swing", 0, 1, 0, {.help = "Delays every second step."});
+    const float& bank = knob("bank", "Bank", 0, kBanks - 1, 0, {.help = "Era of the built-in drums. Every bank has its own four kits.", .legacy = 0, .choices = {"Standard", "Vintage", "Modern"}});
     struct PadControls {
         const float &level, &pan, &pitch, &start, &decay, &tone, &choke, &reverse, &gate, &end, &layers, &chance, &repeat;
     };
@@ -171,7 +182,7 @@ class SliceSampler final : public Instrument {
             v.source = sample(8 * pad + first + index % (next - first));
             index = (index + 1) % 840;  // common multiple of every possible variant count
         }
-        if (!v.source) v.source = kits()[size_t(kit)][size_t(pad)].get();
+        if (!v.source) v.source = kitOf(bank, kit)[size_t(pad)].get();
         v.key = pad;
         v.envelope = velocity;
         const int size = v.source->size();
@@ -293,15 +304,15 @@ class SliceSampler final : public Instrument {
         return {1000, 640, {
             {"Selected pad", {508, 64, 476, 344}, kCyan, {"pad#Level", "pad#Pan", "pad#Pitch", "pad#Tone", "pad#Decay", "pad#Layers", "pad#Start", "pad#End", "pad#Choke", "pad#Reverse", "pad#Gate"}, 6},
             {"Pattern of this pad", {508, 420, 476, 184}, kMint, {"pad#Steps", "pad#Hits", "pad#Rotate", "pad#Chance", "pad#Repeat"}, 5},
-            {"Kit and playback", {16, 480, 480, 124}, kBlue, {"kit", "pitch", "level", "run", "sync", "bpm", "bars", "swing"}, 8},
+            {"Kit and playback", {16, 396, 480, 208}, kBlue, {"bank", "kit", "pitch", "level", "swing", "run", "sync", "bpm", "bars"}, 5},
         }, {}};
     }
     void displays(Editor& e) override {
-        e.pads({16, 64, 480, 404});
+        e.pads({16, 64, 480, 320});
         e.wave({524, 90, 444, 84}, -1, "pad#Start", "pad#End");
         e.lane({524, 450, 444, 52}, "pad#", {}, kMint);
     }
-    SamplePtr builtin(int pad) const override { return kits()[size_t(find("kit")->get())][size_t(pad)]; }
+    SamplePtr builtin(int pad) const override { return kitOf(find("bank")->get(), find("kit")->get())[size_t(pad)]; }
 
     static Values beat(std::initializer_list<std::array<int, 4>> lanes, Values more = {}) {
         Values all;
@@ -343,6 +354,30 @@ class SliceSampler final : public Instrument {
             {"Minimal/Dust and Air", beat({{1, 16, 3, 0}, {2, 16, 3, 2}, {9, 16, 5, 1}, {15, 14, 2, 5}, {4, 16, 1, 12}},
                 {{"kit", 3}, {"bars", 2}, {"swing", 0.3f}, {"pad2Chance", 0.7f}, {"pad2Pan", 0.4f}, {"pad9Level", 0.5f}, {"pad9Pan", -0.3f}, {"pad15Chance", 0.6f}, {"pad15Pan", -0.5f}, {"pad15Level", 0.5f}, {"pad4Level", 0.5f}})},
             {"Minimal/Pocket Clicks", beat({{1, 16, 4, 0}, {2, 16, 5, 2}, {7, 16, 7, 1}, {12, 9, 2, 1}, {15, 16, 3, 3}}, {{"kit", 3}, {"swing", 0.35f}, {"pad2Pan", -0.4f}, {"pad15Pan", 0.4f}})},
+            {"Vintage/Electro Boom", beat({{1, 16, 3, 0}, {3, 16, 2, 4}, {7, 16, 16, 0}, {12, 16, 5, 2}, {4, 16, 1, 12}, {15, 16, 3, 3}},
+                {{"bank", 1}, {"kit", 1}, {"level", 0.7f}, {"pad7Level", 0.5f}, {"pad12Level", 0.4f}, {"pad12Pan", 0.3f}, {"pad15Level", 0.4f}, {"pad15Pan", -0.4f}, {"pad4Level", 0.7f}})},
+            {"Vintage/Slow Machine Soul", beat({{1, 16, 3, 0}, {4, 16, 2, 4}, {7, 16, 8, 0}, {11, 16, 1, 14}, {13, 16, 3, 6}, {2, 16, 5, 1}},
+                {{"bank", 1}, {"kit", 1}, {"swing", 0.25f}, {"level", 0.7f}, {"pad7Level", 0.5f}, {"pad11Level", 0.5f}, {"pad13Level", 0.5f}, {"pad13Pan", 0.4f}, {"pad13Chance", 0.7f}, {"pad2Level", 0.35f}, {"pad2Pan", -0.3f}})},
+            {"Vintage/First Warehouse", beat({{1, 16, 4, 0}, {4, 16, 2, 4}, {7, 16, 16, 0}, {11, 16, 4, 2}, {2, 16, 5, 1}, {16, 8, 8, 0}},
+                {{"bank", 1}, {"kit", 2}, {"level", 0.6f}, {"pad7Level", 0.35f}, {"pad11Level", 0.6f}, {"pad2Level", 0.4f}, {"pad2Pan", 0.3f}, {"pad16Level", 0.25f}})},
+            {"Vintage/Acid Shuffle", beat({{1, 16, 4, 0}, {3, 16, 2, 4}, {5, 16, 3, 7}, {7, 16, 11, 0}, {11, 16, 4, 2}, {6, 16, 3, 3}},
+                {{"bank", 1}, {"kit", 2}, {"swing", 0.3f}, {"level", 0.6f}, {"pad5Level", 0.4f}, {"pad5Chance", 0.7f}, {"pad7Level", 0.45f}, {"pad11Level", 0.5f}, {"pad6Level", 0.5f}, {"pad6Chance", 0.6f}})},
+            {"Vintage/Big Hair Ballad", beat({{1, 16, 3, 0}, {3, 16, 2, 4}, {4, 16, 2, 4}, {7, 16, 8, 0}, {15, 16, 4, 2}, {10, 16, 1, 13}, {6, 16, 1, 14}, {8, 16, 1, 15}},
+                {{"bank", 1}, {"kit", 0}, {"level", 0.68f}, {"pad4Level", 0.6f}, {"pad7Level", 0.55f}, {"pad15Level", 0.4f}, {"pad15Pan", 0.4f}, {"pad10Pan", 0.3f}, {"pad8Pan", -0.4f}, {"pad10Chance", 0.5f}, {"pad6Chance", 0.5f}, {"pad8Chance", 0.5f}})},
+            {"Vintage/Lounge Box", beat({{1, 16, 4, 0}, {15, 16, 5, 0}, {9, 16, 16, 0}, {7, 16, 4, 2}, {13, 16, 3, 3}, {10, 16, 2, 6}},
+                {{"bank", 1}, {"kit", 3}, {"swing", 0.15f}, {"pad15Level", 0.6f}, {"pad15Pan", 0.25f}, {"pad9Level", 0.45f}, {"pad13Level", 0.7f}, {"pad13Pan", -0.4f}, {"pad10Level", 0.7f}, {"pad10Pan", -0.2f}})},
+            {"Modern/Low End Trap", beat({{1, 16, 3, 0}, {4, 2, 1, 1}, {7, 16, 8, 0}, {11, 16, 1, 10}, {5, 16, 1, 15}, {15, 16, 2, 6}},
+                routed({{"bank", 2}, {"kit", 1}, {"level", 0.6f}, {"pad7Repeat", 2}, {"pad7Level", 0.6f}, {"pad7Chance", 0.9f}, {"pad11Level", 0.5f}, {"pad5Repeat", 4}, {"pad5Level", 0.45f}, {"pad15Level", 0.25f}, {"pad15Pan", 0.4f}, {"curve1Length", 6}}, {{Motion::curve1, "pad7Pitch", 0.12}, {Motion::chance, "pad7Pan", 0.2}}))},
+            {"Modern/Sliding Drill", beat({{1, 16, 5, 0}, {4, 16, 1, 6}, {3, 16, 1, 14}, {7, 16, 6, 0}, {2, 16, 3, 3}, {11, 16, 1, 11}},
+                routed({{"bank", 2}, {"kit", 1}, {"bars", 2}, {"level", 0.55f}, {"pad1Decay", 0.62f}, {"pad7Repeat", 3}, {"pad7Chance", 0.8f}, {"pad7Level", 0.55f}, {"pad2Level", 0.4f}, {"pad2Pan", -0.3f}, {"pad11Level", 0.4f}, {"curve2Length", 6}}, {{Motion::curve2, "pad1Pitch", 0.1}}))},
+            {"Modern/Concrete Techno", beat({{1, 16, 4, 0}, {4, 16, 2, 4}, {7, 16, 16, 0}, {11, 16, 4, 2}, {12, 16, 3, 3}, {16, 16, 7, 1}},
+                routed({{"bank", 2}, {"kit", 2}, {"level", 0.5f}, {"pad7Level", 0.35f}, {"pad11Level", 0.55f}, {"pad4Level", 0.6f}, {"pad12Level", 0.3f}, {"pad12Pan", 0.35f}, {"pad16Level", 0.3f}, {"pad16Pan", -0.3f}, {"curve1Length", 7}}, {{Motion::curve1, "pad12Pitch", 0.15}, {Motion::curve1, "pad7Tone", -0.3}}))},
+            {"Modern/Fast Liquid", beat({{1, 16, 2, 2}, {3, 16, 2, 4}, {5, 16, 3, 7}, {7, 16, 8, 0}, {15, 16, 16, 0}, {16, 8, 3, 1}},
+                {{"bank", 2}, {"kit", 0}, {"swing", 0.12f}, {"level", 0.65f}, {"pad5Level", 0.4f}, {"pad5Chance", 0.7f}, {"pad7Level", 0.55f}, {"pad15Level", 0.25f}, {"pad15Pan", 0.3f}, {"pad16Level", 0.35f}, {"pad16Pan", -0.3f}, {"pitch", 1}})},
+            {"Modern/Night Bus Garage", beat({{1, 16, 2, 0}, {3, 16, 2, 4}, {7, 16, 7, 1}, {11, 16, 2, 6}, {12, 16, 3, 3}, {5, 16, 2, 7}},
+                {{"bank", 2}, {"kit", 0}, {"bars", 2}, {"swing", 0.45f}, {"level", 0.7f}, {"pad7Level", 0.55f}, {"pad11Level", 0.4f}, {"pad12Level", 0.4f}, {"pad12Pan", 0.35f}, {"pad12Chance", 0.7f}, {"pad5Level", 0.45f}, {"pad5Chance", 0.6f}})},
+            {"Modern/Rainy Window", beat({{1, 16, 3, 0}, {3, 16, 2, 4}, {7, 16, 8, 0}, {5, 16, 1, 15}, {12, 16, 3, 6}, {15, 16, 5, 1}},
+                {{"bank", 2}, {"kit", 3}, {"swing", 0.5f}, {"level", 0.75f}, {"pad7Level", 0.5f}, {"pad7Chance", 0.9f}, {"pad5Level", 0.4f}, {"pad5Chance", 0.5f}, {"pad12Level", 0.35f}, {"pad12Pan", 0.3f}, {"pad12Chance", 0.5f}, {"pad15Level", 0.3f}, {"pad15Pan", -0.35f}})},
             {"Minimal/Empty Kit (MIDI only)", beat({})},
         };
     }
