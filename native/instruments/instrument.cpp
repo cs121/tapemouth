@@ -55,7 +55,7 @@ Instrument::Instrument(juce::String name, int g, int v, int padOutputs, Role r)
       title(std::move(name)), role(r), groups(g), variants(v),
       level(r.effect ? knob("level", "Output", -24, 12, 0, {.step = 0.1f, .unit = "dB", .help = "Loudness of the output.", .smooth = false})
                      : knob("level", "Level", 0, 1, 0.8f, {.help = "Loudness of the instrument.", .smooth = false})) {
-    if (r.effect) mix = &knob("mix", "Mix", 0, 1, 1, {.help = "0 % is the untouched input, 100 % only the effect."});
+    if (r.effect) mix = &knob("mix", "Mix", 0, 1, r.mix, {.help = "0 % is the untouched input, 100 % only the effect."});
 }
 
 juce::String Instrument::sourceName(int source) const {

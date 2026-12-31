@@ -207,7 +207,7 @@ struct VoiceBase {
 };
 
 // What the host connects. An effect gets its input in place, `key` adds a side chain.
-struct Role { bool effect = false, key = false, midi = true; };
+struct Role { bool effect = false, key = false, midi = true; float mix = 1; };  // mix: where an effect starts
 
 class Instrument : public juce::AudioProcessor {
 public:

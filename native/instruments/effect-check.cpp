@@ -420,6 +420,390 @@ int main(int argc, char** argv) {
         check(std::abs(db(band(run(*synth, free), 96000, 48000, 950, 1050)) - db(band(free, 96000, 48000, 950, 1050))) < 0.6f, "a track that is not in the way stays");
     }
 
+    const juce::String name = synth->title;
+    const auto silent = [&](double seconds) { Audio a(4, int(seconds * rate)); a.clear(); return a; };
+    const auto wave = [&](std::initializer_list<std::pair<double, float>> tones, double seconds = 3) { auto a = silent(seconds); for (const auto& [hz, level] : tones) addTone(a, hz, level); return a; };
+    // How much louder a tone comes out, in decibels.
+    const auto gainAt = [&](double hz, float level = 0.1f, int from = 72000) { const auto in = wave({{hz, level}}); return db(tone(run(*synth, in), from, 65536, hz)) - db(level); };
+    const auto button = [&](juce::Component& window, const juce::String& text) {
+        std::function<juce::TextButton*(juce::Component&)> search = [&](juce::Component& c) -> juce::TextButton* {
+            if (auto* b = dynamic_cast<juce::TextButton*>(&c); b && b->getButtonText() == text) return b;
+            for (auto* child : c.getChildren()) if (auto* found = search(*child)) return found;
+            return nullptr;
+        };
+        auto* found = search(window);
+        check(found != nullptr, "button " + text);
+        return found;
+    };
+    const auto redraw = [](juce::Component& window) { for (auto* c : window.getChildComponent(0)->getChildren()) if (auto* d = dynamic_cast<Display*>(c)) d->refresh(); };
+    const auto near = [&](float is, float should, float by, const juce::String& what) {
+        std::printf("  %s: %.2f (%.2f)\n", what.toRawUTF8(), is, should);
+        check(std::abs(is - should) <= by, what + ": " + juce::String(is, 2) + " instead of " + juce::String(should, 2));
+    };
+
+    if (name == "Linear EQ") {
+        synth->apply({"Check/Flat", {}});
+        check(difference(run(*synth, song), later(song, latency)) < 2.e-5f, "a flat curve changes nothing");
+        synth->apply({"Check/Bell", {{"band5Freq", 1000}, {"band5Gain", 6}, {"band5Q", 1}}});
+        near(gainAt(1000), 6, 0.05f, "bell at its frequency"), near(gainAt(100), 0.05f, 0.1f, "bell far away");
+        auto click = silent(1);
+        click.setSample(0, 9600, 0.5f), click.setSample(1, 9600, 0.5f);
+        const auto answer = run(*synth, click);
+        float uneven = 0;
+        for (int i = 1; i < 2000; ++i) uneven = std::max(uneven, std::abs(answer.getSample(0, 9600 + latency + i) - answer.getSample(0, 9600 + latency - i)));
+        check(uneven < 1.e-5f && answer.getMagnitude(0, 9600 + latency - 1, 3) > 0.1f, "no phase is moved: " + juce::String(uneven));
+        synth->apply({"Check/Shelf", {{"band7Freq", 5000}, {"band7Gain", -8}}});
+        near(gainAt(16000), -7.9f, 0.3f, "high shelf");
+        synth->apply({"Check/Cut", {{"band1On", 1}, {"band1Freq", 200}, {"band1Q", 1.4142f}}});
+        near(gainAt(200), -3, 0.1f, "low cut at its edge"), near(gainAt(100), -24.1f, 1, "low cut one octave below");
+        synth->apply({"Check/Sides", {{"band5Freq", 1000}, {"band5Gain", 6}, {"band5Place", 2}}});
+        near(gainAt(1000), 0, 0.05f, "the middle stays when only the sides are moved");
+        auto apart = wave({{1000, 0.1f}});
+        apart.applyGain(1, 0, apart.getNumSamples(), -1);
+        near(db(tone(run(*synth, apart), 72000, 65536, 1000)) + 20, 6, 0.05f, "the sides move");
+        synth->apply({"Check/Match", {{"match", 1}, {"match18", 6}, {"match17", 6}, {"match19", 6}}});
+        near(gainAt(1016), 6, 0.1f, "a learned curve");
+        {   // this track is dull, the side chain is bright
+            auto both = noise(6, 0.05f);
+            const auto bright = noise(6, 0.05f, 9);
+            float last = 0;
+            for (int i = 0; i < both.getNumSamples(); ++i) for (int c = 0; c < 2; ++c) {
+                both.setSample(2 + c, i, bright.getSample(c, i));
+                if (!c) last += 0.12f * (both.getSample(0, i) - last), both.setSample(0, i, last), both.setSample(1, i, last);
+            }
+            synth->apply({"Check/Dull", {{"match", 1}}});
+            const std::unique_ptr<juce::AudioProcessorEditor> window(synth->createEditor());
+            const auto play = [&] {
+                Audio out(4, both.getNumSamples());
+                synth->setRateAndBufferSizeDetails(rate, 1600), synth->prepareToPlay(rate, 1600);
+                for (int at = 0; at + 1600 <= both.getNumSamples(); at += 1600) {
+                    Audio part(4, 1600);
+                    for (int c = 0; c < 4; ++c) part.copyFrom(c, 0, both, c, at, 1600);
+                    juce::MidiBuffer none;
+                    synth->processBlock(part, none);
+                    for (int c = 0; c < 4; ++c) out.copyFrom(c, at, part, c, 0, 1600);
+                    redraw(*window);
+                }
+                return out;
+            };
+            const auto slope = [](const Audio& b) { return db(band(b, 144000, 96000, 3000, 6000)) - db(band(b, 144000, 96000, 300, 600)); };
+            const float dull = slope(play());
+            button(*window, "Learn")->onClick();
+            play();
+            button(*window, "Learn")->onClick();
+            const float after = slope(play()), goal = slope(bright);
+            near(after, goal, 1.5f, "learned from the side chain, before " + juce::String(dull, 1));
+        }
+    }
+    if (name == "Master Limiter") {
+        const auto quiet = wave({{440, 0.2f}, {3000, 0.1f}});
+        synth->apply({"Check/Quiet", {}});
+        check(difference(run(*synth, quiet), later(quiet, latency)) < 1.e-5f, "below the ceiling nothing happens");
+        const auto truePeak = [](const Audio& b) {  // eight points between any two samples, from 64 neighbours
+            double most = 0;
+            for (int i = 2400; i < b.getNumSamples() - 64; ++i) {
+                if (std::abs(b.getSample(0, i)) < 0.3f) continue;
+                for (int k = 0; k < 8; ++k) {
+                    double sum = 0;
+                    for (int j = -31; j <= 32; ++j) {
+                        const double t = j - k / 8., x = std::numbers::pi * t, w = 0.5 + 0.5 * std::cos(std::numbers::pi * t / 33);
+                        sum += b.getSample(0, i + j) * (std::abs(t) < 1.e-9 ? 1 : std::sin(x) / x * w);
+                    }
+                    most = std::max(most, std::abs(sum));
+                }
+            }
+            return db(float(most));
+        };
+        Audio rough(song);
+        const auto hiss = noise(4, 0.12f, 31);
+        for (int c = 0; c < 2; ++c) rough.addFrom(c, 0, hiss, c, 0, rough.getNumSamples());
+        rough.setSize(4, 48000, true);
+        for (int style = 0; style < 4; ++style) for (float link : {0.f, 1.f}) {
+            synth->apply({"Check/Ceiling", {{"gain", 18}, {"ceiling", -3}, {"character", style}, {"link", link}, {"release", 40}}});
+            const float peak = truePeak(run(*synth, rough));
+            std::printf("  character %d link %.0f: true peak %.2f dB\n", style, link, peak);
+            check(peak <= -3 && peak > -4.5f, "no peak above the ceiling, also between the samples");
+        }
+        synth->apply({"Check/Steady", {{"gain", 12}, {"ceiling", -6}, {"release", 300}}});
+        const auto bass = run(*synth, wave({{60, 0.5f}}));
+        const float first = tone(bass, 72000, 65536, 60);
+        check(tone(bass, 72000, 65536, 180) < 0.004f * first, "a loud bass is not distorted: " + juce::String(100 * tone(bass, 72000, 65536, 180) / first, 2) + " %");
+        synth->apply({"Check/Target", {{"target", -20}}});
+        const std::unique_ptr<juce::AudioProcessorEditor> window(synth->createEditor());
+        run(*synth, wave({{997, 0.0708f}}));  // -23 LUFS by definition
+        button(*window, "Set Gain")->onClick();
+        near(synth->find("gain")->get(), 3, 0.15f, "Set Gain reaches the target");
+    }
+    if (name == "Multi Dynamics") {
+        const auto off = [&](int count, Values more = {}) {
+            Values v{{"bands", count - 1}, {"cross1", 150}, {"cross2", 1000}, {"cross3", 5000}, {"knee", 0}};
+            for (int b = 1; b <= 4; ++b) v.emplace_back("band" + juce::String(b) + "Ratio", 1);
+            v.insert(v.end(), more.begin(), more.end());
+            synth->apply({"Check/Off", v});
+        };
+        for (int count = 1; count <= 4; ++count) {
+            off(count);
+            float worst = 0;
+            for (double hz : {40., 150., 400., 1000., 2200., 5000., 12000.}) worst = std::max(worst, std::abs(gainAt(hz)));
+            std::printf("  %d bands: %.3f dB\n", count, worst);
+            check(worst < 0.05f, "the bands add up to the input");
+        }
+        off(4, {{"band2Ratio", 4}, {"band2Top", -40}});
+        near(gainAt(400), -14, 1.2f, "one band 20 dB above the line at 4 : 1"), near(gainAt(9000), 0, 0.05f, "the other bands stay");
+        off(1, {{"band1Ratio", 4}, {"band1Top", -40}});
+        near(gainAt(400), -15, 0.4f, "the same without a split");
+        off(1, {{"band1Floor", -40}, {"band1Below", 2}});
+        near(gainAt(400, 0.00316f), -10, 0.5f, "expander 10 dB below the line"), near(gainAt(400, 0.1f), 0, 0.05f, "above the line it is open");
+        off(1, {{"band1Floor", -40}, {"band1Below", 0.5f}});
+        near(gainAt(400, 0.00316f), 5, 0.5f, "a lift of quiet parts");
+        off(1, {{"band1Ratio", 4}, {"band1Top", -40}, {"source", 1}});
+        auto keyed = wave({{400, 0.1f}});
+        addTone(keyed, 300, 0.00001f, 2);
+        near(db(tone(run(*synth, keyed), 72000, 65536, 400)) + 20, 0, 0.05f, "a quiet side chain leaves the track alone");
+        off(3, {{"band2Solo", 1}});
+        check(gainAt(40) < -40 && std::abs(gainAt(900)) < 0.5f, "Solo plays one band");
+    }
+    if (name == "Stereo Field") {
+        synth->apply({"Check/Same", {}});
+        check(difference(run(*synth, song), stereo(song)) < 1.e-6f, "without a setting nothing changes");
+        const auto sidesAt = [&](double hz) {
+            auto in = wave({{hz, 0.1f}});
+            in.applyGain(1, 0, in.getNumSamples(), -1);
+            return db(tone(run(*synth, in), 72000, 65536, hz)) + 20;
+        };
+        synth->apply({"Check/Mono", {{"width", 0}}});
+        const auto narrow = run(*synth, song);
+        float apart = 0;
+        for (int i = 9600; i < narrow.getNumSamples(); ++i) apart = std::max(apart, std::abs(narrow.getSample(0, i) - narrow.getSample(1, i)));
+        check(apart < 1.e-6f, "no width is mono");
+        synth->apply({"Check/Deep", {{"mono", 200}}});
+        check(sidesAt(40) < -22, "the bass sits in the middle: " + juce::String(sidesAt(40))), near(sidesAt(3000), 0, 0.3f, "the rest keeps its width");
+        synth->apply({"Check/High", {{"highs", 2}, {"second", 1000}}});
+        near(sidesAt(12000), 6, 0.3f, "wider above"), near(sidesAt(80), 0, 0.3f, "not below");
+        synth->apply({"Check/Spread", {{"spread", 1}}});
+        Audio one(song);
+        one.copyFrom(1, 0, one, 0, 0, one.getNumSamples());
+        const auto wide = run(*synth, one);
+        float change = 0, sides = 0;
+        for (int i = 0; i < one.getNumSamples(); ++i) {
+            change = std::max(change, std::abs(0.5f * (wide.getSample(0, i) + wide.getSample(1, i)) - one.getSample(0, i)));
+            sides = std::max(sides, std::abs(wide.getSample(0, i) - wide.getSample(1, i)));
+        }
+        check(change < 1.e-5f && sides > 0.1f, "a spread mono sound is the old one in mono: " + juce::String(change) + " " + juce::String(sides));
+        synth->apply({"Check/Late", {{"offset", 10}}});
+        const auto late = run(*synth, song);
+        float wrong = 0;
+        for (int i = 9600; i < song.getNumSamples(); ++i) wrong = std::max(wrong, std::abs(late.getSample(1, i) - song.getSample(1, i - 480)));
+        check(wrong < 1.e-4f, "ten milliseconds are 480 samples: " + juce::String(wrong));
+    }
+
+    if (name == "Colour Drive") {
+        synth->apply({"Check/None", {{"drive", 0.8f}, {"mix", 0}}});
+        check(difference(run(*synth, song), later(song, latency)) < 1.e-5f, "without Mix nothing changes");
+        const auto low = wave({{200, 0.25f}}), top = wave({{9000, 0.25f}});
+        constexpr std::array<const char*, 6> kinds{"Tube", "Tape", "Transistor", "Clip", "Fold", "Phase"};
+        for (int kind = 0; kind < 6; ++kind) {
+            synth->apply({"Check/Kind", {{"type", kind}, {"drive", 0.6f}, {"bias", 0.3f}}});
+            const auto out = run(*synth, low);
+            const float first = tone(out, 72000, 65536, 200), over = db(std::hypot(tone(out, 72000, 65536, 400), tone(out, 72000, 65536, 600)) / first);
+            const float louder = db(loud(out, 72000, 65536)) - db(loud(low, 72000, 65536));
+            // 9 kHz folds back to 21, 12 and 3 kHz when the rate is too low for its overtones.
+            const auto high = run(*synth, top);
+            const float mirror = db(std::max(tone(high, 72000, 65536, 3000), tone(high, 72000, 65536, 12000)) / tone(high, 72000, 65536, 9000));
+            std::printf("  %s: overtones %.1f dB, loudness %+.2f dB, mirrored %.1f dB\n", kinds[size_t(kind)], over, louder, mirror);
+            check(over > -30, juce::String(kinds[size_t(kind)]) + " adds overtones"), check(std::abs(louder) < 0.7f, "the loudness stays"), check(mirror < -40, "no mirrored overtones");
+        }
+        synth->apply({"Check/Region", {{"type", 3}, {"drive", 0.7f}, {"low", 2000}, {"high", 6000}}});
+        near(gainAt(100, 0.25f), 0, 0.3f, "below the range the sound stays");
+        const auto bass = run(*synth, wave({{100, 0.25f}}));
+        check(db(tone(bass, 72000, 65536, 300)) + 12 < -36, "and stays clean: " + juce::String(db(tone(bass, 72000, 65536, 300)) + 12, 1));
+    }
+    if (name == "Low and Air") {
+        synth->apply({"Check/None", {{"sub", 0}, {"air", 0}}});
+        check(difference(run(*synth, song), stereo(song)) < 1.e-6f, "without sub and air nothing changes");
+        const auto added = [&](Values v, const Audio& in, double hz) {
+            synth->apply({"Check/Added", v});
+            return db(tone(run(*synth, in), 72000, 65536, hz));
+        };
+        const auto note = wave({{110, 0.2f}, {220, 0.1f}, {330, 0.05f}});
+        const float follow_ = added({{"sub", 0.6f}, {"air", 0}}, note, 55), same = added({{"sub", 0.6f}, {"air", 0}, {"octave", 1}}, note, 110) - db(0.2f), half = added({{"mode", 1}, {"sub", 0.6f}, {"air", 0}}, note, 55), fixed = added({{"mode", 2}, {"tune", 48}, {"sub", 0.6f}, {"air", 0}}, note, 48);
+        std::printf("  sub under 110 Hz at -14 dB: follow %.1f dB, same note %+.1f dB, divide %.1f dB, tuned %.1f dB\n", follow_, same, half, fixed);
+        check(follow_ > -26 && half > -26 && fixed > -26, "every mode adds a sub"), check(std::abs(same) > 1, "the same note gets another weight");
+        const auto deep = wave({{41.2, 0.2f}, {82.4, 0.15f}, {123.6, 0.1f}});
+        check(added({{"sub", 0.6f}, {"air", 0}, {"octave", 1}}, deep, 41.2) > db(0.2f) + 1, "a low E is followed");
+        const auto bright = wave({{4500, 0.1f}});
+        for (float crisp : {0.f, 1.f}) {
+            const Values v{{"sub", 0}, {"air", 0.6f}, {"from", 6000}, {"crisp", crisp}};
+            const float second = added(v, bright, 9000), third = added(v, bright, 13500), first = added(v, bright, 4500);
+            std::printf("  air, crisp %.0f: second %.1f dB, third %.1f dB, the tone itself %.2f dB\n", crisp, second, third, first + 20);
+            check((crisp > 0 ? third : second) > -45, "air adds overtones"), check(std::abs(first + 20) < 1, "the tone itself stays");
+        }
+        synth->apply({"Check/Silence", {{"sub", 1}, {"air", 1}}});
+        check(run(*synth, silent(2)).getMagnitude(0, 0, 96000) < 1.e-5f, "silence stays silent");
+    }
+    if (name == "Stompboxes") {
+        const auto one = [&](int pedal, Values more = {}) {
+            Values v;
+            for (int i = 1; i <= 6; ++i) v.emplace_back("slot" + juce::String(i) + "Pedal", i == 1 ? pedal : 0);
+            v.insert(v.end(), more.begin(), more.end());
+            synth->apply({"Check/One", v});
+        };
+        one(0);
+        check(difference(run(*synth, song), stereo(song)) < 1.e-6f, "an empty board changes nothing");
+        // A plucked string, about as loud as a guitar arrives.
+        auto pluck = silent(3);
+        for (int i = 0; i < pluck.getNumSamples(); ++i) {
+            const double t = i / 48000., u = std::fmod(t, 0.5);
+            float x = 0;
+            for (int k = 1; k < 9; ++k) x += float(0.12 / k * std::exp(-u * (2 + k)) * std::sin(2 * std::numbers::pi * 196 * k * t));
+            for (int c = 0; c < 2; ++c) pluck.setSample(c, i, x);
+        }
+        const std::array<std::array<double, 3>, 13> usual{{{0, 0, 0}, {0.35, 0.35, 1}, {0.5, 0.3, 0.5}, {0.3, 0.5, 0.5}, {0.45, 0.5, 0.5}, {0.55, 0.5, 0.5}, {0.65, 0.45, 0.5}, {0.6, 0, 0.8}, {0.42, 0.5, 0.5}, {0.3, 0.7, 0.4}, {0.83, 0.6, 0.2}, {0.7, 0.4, 0.35}, {0.5, 0.5, 0.3}}};
+        for (int pedal = 1; pedal <= 12; ++pedal) {
+            const auto& u = usual[size_t(pedal)];
+            one(pedal, {{"slot1A", u[0]}, {"slot1B", u[1]}, {"slot1C", u[2]}});
+            const auto out = run(*synth, pluck);
+            const float louder = db(loud(out, 24000, 96000)) - db(loud(pluck, 24000, 96000)), apart = difference(out, stereo(pluck));
+            std::printf("  pedal %2d: %+.1f dB, peak %.2f, change %.3f\n", pedal, louder, out.getMagnitude(0, 0, out.getNumSamples()), apart);
+            check(std::abs(louder) < 7, "pedal " + juce::String(pedal) + " keeps about the loudness"), check(pedal == 1 || apart > 0.001f, "pedal " + juce::String(pedal) + " does something");
+            one(pedal, {{"slot1On", 0}});
+            check(difference(run(*synth, pluck), stereo(pluck)) < 1.e-6f, "a pedal that is off changes nothing");
+            for (double end : {0., 1.}) {  // all dials at both ends, loud
+                one(pedal, {{"slot1A", end}, {"slot1B", end}, {"slot1C", end}, {"trim", 24}});
+                const auto wild_ = run(*synth, pluck);
+                check(wild_.getMagnitude(0, 0, wild_.getNumSamples()) <= 4.01f, "the output stays in hand");
+            }
+        }
+        one(1, {{"slot1A", 0.7}, {"slot1C", 1}});
+        check(db(loud(run(*synth, wave({{300, 0.002f}})), 72000, 48000)) < -100, "the gate shuts");
+        one(7, {{"slot1A", 0.8}, {"slot1B", 0}, {"slot1C", 0.8}});
+        check(db(tone(run(*synth, wave({{220, 0.2f}})), 72000, 65536, 110)) > -26, "the octave pedal plays an octave below");
+        one(11, {{"slot1A", 0.7}, {"slot1B", 0}, {"slot1C", 0.5}});
+        auto click = silent(2);
+        for (int i = 0; i < 48; ++i) for (int c = 0; c < 2; ++c) click.setSample(c, 9600 + i, 0.5f);
+        const auto echoed = run(*synth, click);
+        int where = 0;
+        for (int i = 12000; i < echoed.getNumSamples(); ++i) if (std::abs(echoed.getSample(0, i)) > std::abs(echoed.getSample(0, where > 0 ? where : 12000))) where = i;
+        near(float(where - 9600) / 48, 1000 * 0.04f * std::pow(22.5f, 0.7f), 6, "the echo comes in time");
+        // An echo that was switched off and on again must not play what it heard before.
+        one(11, {{"slot1A", 1}, {"slot1B", 0.9}, {"slot1C", 1}});
+        synth->setRateAndBufferSizeDetails(rate, 480), synth->prepareToPlay(rate, 480);
+        const auto feed = [&](int blocks, float level) {
+            float most = 0;
+            for (int i = 0; i < blocks; ++i) {
+                Audio part(4, 480);
+                part.clear();
+                addTone(part, 500, level);
+                juce::MidiBuffer none;
+                synth->processBlock(part, none);
+                if (level == 0) most = std::max(most, part.getMagnitude(0, 0, 480));
+            }
+            return most;
+        };
+        const auto step = [&](float on) { auto& p = *synth->find("slot1On"); p.setValueNotifyingHost(on); };
+        feed(120, 0.3f);
+        check(feed(20, 0) > 0.01f, "the echo rings on");
+        step(0), feed(10, 0), step(1);
+        check(feed(150, 0) < 1.e-4f, "a pedal starts empty after it was off");
+        synth->apply({"Check/Order", {{"slot1Pedal", 6}, {"slot2Pedal", 11}, {"slot3Pedal", 0}}});
+        const auto before = run(*synth, pluck);
+        // Drag the first pedal behind the second: other order, and the curve on its dial goes along.
+        const std::unique_ptr<juce::AudioProcessorEditor> window(synth->createEditor());
+        redraw(*window);
+        Display* board = nullptr;
+        for (auto* c : window->getChildComponent(0)->getChildren()) if (auto* d = dynamic_cast<Display*>(c); d && !board) board = d;
+        const auto mouse = [&](juce::Point<float> at, juce::Point<float> from, bool moved) {
+            return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys::leftButtonModifier, juce::MouseInputSource::defaultPressure, juce::MouseInputSource::defaultOrientation, juce::MouseInputSource::defaultRotation,
+                                    juce::MouseInputSource::defaultTiltX, juce::MouseInputSource::defaultTiltY, board, board, juce::Time::getCurrentTime(), from, juce::Time::getCurrentTime(), 1, moved);
+        };
+        const float wide = float(board->getWidth()) / 6;
+        const juce::Point<float> from{wide / 2, 90}, to{wide * 1.5f, 95};
+        board->mouseDown(mouse(from, from, false)), board->mouseDrag(mouse(to, from, true)), board->mouseUp(mouse(to, from, true));
+        check(int(synth->find("slot1Pedal")->get()) == 11 && int(synth->find("slot2Pedal")->get()) == 6, "dragging changes the order");
+        check(difference(run(*synth, pluck), before) > 0.01f, "and the sound");
+        const juce::Point<float> foot{wide / 2, float(board->getHeight()) - 42};
+        board->mouseDown(mouse(foot, foot, false)), board->mouseUp(mouse(foot, foot, false));
+        check(synth->find("slot1On")->get() < 0.5f && synth->find("slot2On")->get() > 0.5f, "the switch turns one pedal off");
+    }
+    if (name == "Tap Delay") {
+        const auto pattern = [&](Values v) {
+            Values all;
+            for (int i = 1; i <= 16; ++i) all.emplace_back("tap" + juce::String(i) + "Level", 0);
+            all.insert(all.end(), {{"mix", 1}, {"feedback", 0}, {"lowCut", 20}, {"highCut", 20000}});
+            all.insert(all.end(), v.begin(), v.end());
+            synth->apply({"Check/Pattern", all});
+        };
+        auto click = silent(4);
+        click.setSample(0, 9600, 0.5f), click.setSample(1, 9600, 0.5f);
+        const auto at = [&](const Audio& b, int c, int place) { return b.getSample(c, 9600 + place); };
+        pattern({{"tap3Level", 1}, {"tap3Pan", 0}, {"tap8Level", 0.5f}, {"tap8Pan", 1}});
+        auto out = run(*synth, click);  // sixteenths at 120 are 6000 samples
+        near(at(out, 0, 18000), 0.5f, 0.001f, "third step"), near(at(out, 1, 48000), 0.425f, 0.002f, "eighth step, right"), near(at(out, 0, 48000), 0, 0.001f, "eighth step, left");
+        check(out.getMagnitude(0, 0, 9600 + 17990) < 1.e-6f, "nothing before the first echo");
+        pattern({{"tap2Level", 1}, {"loop", 4}, {"feedback", 0.5f}});
+        out = run(*synth, click);
+        near(at(out, 0, 12000), 0.5f, 0.001f, "the echo"), near(at(out, 0, 36000), 0.25f, 0.01f, "the pattern again"), near(at(out, 0, 60000), 0.125f, 0.01f, "and again");
+        pattern({{"tap1Level", 1}, {"tap2Level", 1}, {"swing", 0.5f}});
+        out = run(*synth, click);
+        near(at(out, 0, 9000), 0.5f, 0.001f, "swing moves the first step"), near(at(out, 0, 12000), 0.5f, 0.001f, "and leaves the second");
+        pattern({{"grid", 0}, {"time", 20}, {"tap1Level", 1}, {"tap1Pitch", 12}});
+        const auto tones = wave({{440, 0.2f}});
+        out = run(*synth, tones);
+        near(db(band(out, 72000, 65536, 850, 910) / band(out, 72000, 65536, 420, 460)), 25, 14, "an echo one octave higher");
+        pattern({{"tap1Level", 1}, {"tap1Cut", 400}});
+        check(gainAt(6000) < -30 && gainAt(60) > -1, "a dark echo");
+        pattern({{"feedback", 0.95f}, {"loop", 1}, {"grid", 1}, {"tap1Level", 1}});
+        out = run(*synth, wave({{200, 0.5f}}, 6));
+        check(out.getMagnitude(0, 0, out.getNumSamples()) < 3, "many repeats stay in hand");
+    }
+    if (name == "Ensemble") {
+        synth->apply({"Check/None", {{"mix", 0}}});
+        check(difference(run(*synth, song), stereo(song)) < 1.e-6f, "without Mix nothing changes");
+        const auto hiss = noise(4, 0.08f);
+        constexpr std::array<const char*, 4> kinds{"Voices", "Strings", "Vibrato", "Micro"};
+        for (int kind = 0; kind < 4; ++kind) {
+            synth->apply({"Check/Kind", {{"mode", kind}, {"mix", 1}, {"bass", 20}, {"tone", 20000}, {"depth", 0.6f}}});
+            const auto out = run(*synth, hiss);
+            const float louder = db(loud(out, 48000, 96000)) - db(loud(hiss, 48000, 96000));
+            const auto swung = run(*synth, wave({{1000, 0.1f}}));
+            const float left = tone(swung, 72000, 65536, 1000);
+            std::printf("  %s: %+.1f dB, the pure tone %.1f dB\n", kinds[size_t(kind)], louder, db(left) + 20);
+            check(std::abs(louder) < 3, juce::String(kinds[size_t(kind)]) + " keeps the loudness"), check(db(left) + 20 < -0.4f, juce::String(kinds[size_t(kind)]) + " moves the pitch");
+        }
+        for (int count : {2, 8}) {
+            synth->apply({"Check/Count", {{"voices", count}, {"mix", 1}, {"tone", 20000}}});
+            near(db(loud(run(*synth, hiss), 48000, 96000)) - db(loud(hiss, 48000, 96000)), 0, 2, juce::String(count) + " voices");
+        }
+        synth->apply({"Check/Bass", {{"mix", 1}, {"bass", 300}, {"depth", 1}}});
+        near(gainAt(35), 0, 0.6f, "the bass stays");
+    }
+    if (name == "Ring Shifter") {
+        const auto in = wave({{1000, 0.1f}});
+        const auto parts = [&](Values v, const Audio& a, double low, double middle, double high) {
+            v.emplace_back("mix", 1);
+            synth->apply({"Check/Mode", v});
+            const auto out = run(*synth, a);
+            const std::array<float, 3> x{db(tone(out, 72000, 65536, low)) + 20, db(tone(out, 72000, 65536, middle)) + 20, db(tone(out, 72000, 65536, high)) + 20};
+            std::printf("  %.0f Hz %.1f dB, %.0f Hz %.1f dB, %.0f Hz %.1f dB\n", low, x[0], middle, x[1], high, x[2]);
+            return x;
+        };
+        auto x = parts({{"tone", 220}}, in, 780, 1000, 1220);
+        check(x[0] > -8 && x[2] > -8 && x[1] < -50, "Ring gives sum and difference, not the tone itself");
+        x = parts({{"mode", 1}, {"tone", 220}}, in, 780, 1000, 1220);
+        check(std::abs(x[2]) < 0.5f && x[0] < -40 && x[1] < -40, "Up moves upwards only");
+        x = parts({{"mode", 2}, {"tone", 220}}, in, 780, 1000, 1220);
+        check(std::abs(x[0]) < 0.5f && x[2] < -40 && x[1] < -40, "Down moves downwards only");
+        auto keyed = wave({{1000, 0.1f}});
+        addTone(keyed, 300, 0.4f, 2);
+        x = parts({{"carrier", 1}}, keyed, 700, 1000, 1300);
+        check(x[0] > -12 && x[2] > -12 && x[1] < -40, "the side chain is the tone");
+        x = parts({{"tone", 220}, {"follow", 1}}, wave({{330, 0.1f}}), 110, 330, 660);
+        check(x[2] > -8 && x[0] < -20, "Follow keeps the interval");
+        synth->apply({"Check/Loop", {{"mode", 1}, {"tone", 30}, {"feedback", 0.95f}, {"time", 20}, {"mix", 1}}});
+        const auto stairs = run(*synth, wave({{200, 0.6f}}, 6));
+        check(stairs.getMagnitude(0, 0, stairs.getNumSamples()) < 3, "the feedback stays in hand");
+    }
+
     for (double hz : {48000., 96000., 192000.}) {
         synth->apply(synth->presets()[1]);
         synth->setRateAndBufferSizeDetails(hz, 64);

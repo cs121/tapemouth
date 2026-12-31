@@ -41,8 +41,8 @@ class PitchFinder {
     float slowRate = 12000, a = 0, state[4]{};
 public:
     float hertz = 0, clarity = 0, level = 0;  // of the last measurement
-    void prepare(float rate) {
-        divide = std::max(1, int(rate / 11800));
+    void prepare(float rate, int deeper = 1) {  // 2 listens one octave lower, 32 to 500 Hz, and needs twice as long
+        divide = std::max(1, int(rate / 11800)) * deeper;
         slowRate = rate / float(divide);
         a = 1 - std::exp(-tau * std::min(2600.f, 0.2f * slowRate) / rate);
         every = std::max(1, int(0.005f * slowRate));

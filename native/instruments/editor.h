@@ -54,11 +54,14 @@ public:
     void paint(juce::Graphics&) override;
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDoubleClick(const juce::MouseEvent&) override;
+    void recolour(uint32_t c) { colour = juce::Colour(c), dial.colour = colour; }
     void aim(bool on) { if (aimed != on) aimed = on, repaint(); }
     bool movable() const { return target && target->movable(); }
     const juce::String id;
     Parameter* parameter = nullptr;
     Control* target = nullptr;
+    juce::String caption;  // instead of the name, where it depends on another setting
+    std::function<juce::String(float)> reading;  // the same for the value
 private:
     void set(float value);
     void type();
@@ -86,7 +89,7 @@ private:
         void mouseUp(const juce::MouseEvent&) override;
     };
     Editor& editor;
-    const juce::Colour colour;
+    juce::Colour colour;
     Dial dial;
     Grip grip{*this};
     bool aimed = false;

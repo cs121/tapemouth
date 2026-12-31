@@ -614,7 +614,7 @@ void Field::refresh() {
         if (grip.slot != slot) grip.slot = slot, grip.repaint();
         grip.setVisible(slot >= 0);
     } else grip.setVisible(false);
-    const auto now = parameter->text(v);
+    const auto now = reading ? reading(v) : parameter->text(v);
     if (now == shown) return;
     shown = now;
     toggle.setButtonText(now);
@@ -650,11 +650,11 @@ void Field::paint(juce::Graphics& g) {
     }
     if (getWidth() > 2 * getHeight()) {
         const auto side = getLocalBounds().withTrimmedLeft(getHeight() + 2);
-        write(g, side.withTrimmedBottom(getHeight() / 2).translated(0, 3), parameter->label, 12, Colour(kQuiet), Justification::centredLeft);
+        write(g, side.withTrimmedBottom(getHeight() / 2).translated(0, 3), caption.isEmpty() ? parameter->label : caption, 12, Colour(kQuiet), Justification::centredLeft);
         write(g, side.withTrimmedTop(getHeight() / 2).translated(0, -3), shown, 14, Colour(kText), Justification::centredLeft, true);
         return;
     }
-    write(g, getLocalBounds().removeFromTop(18), parameter->label, 13, Colour(kText), Justification::centred, true);
+    write(g, getLocalBounds().removeFromTop(18), caption.isEmpty() ? parameter->label : caption, 13, Colour(kText), Justification::centred, true);
     if (!parameter->isChoice()) write(g, getLocalBounds().removeFromBottom(18), shown, 13, colour);
 }
 
@@ -900,7 +900,7 @@ void Editor::Canvas::paint(juce::Graphics& g) {
         auto title = strip ? group.area.withTrimmedLeft(16) : group.area.withHeight(kTitle).withTrimmedLeft(14);
         juce::String s(group.title);
         if (s == "Selected pad") s = "Pad " + juce::String(e.pad + 1) + "   /   " + noteName(float(36 + e.pad));
-        write(g, title, s, 14, Colour(group.colour), Justification::centredLeft, true);
+        write(g, title, s.replace("#", juce::String(e.pad + 1)), 14, Colour(group.colour), Justification::centredLeft, true);
     }
     const int right = getWidth() - 16;
     write(g, {right - 124, 12, 124, 18}, !e.synth.role.effect ? juce::String(e.shownVoices) + (e.shownVoices == 1 ? " voice" : " voices")
