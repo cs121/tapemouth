@@ -121,7 +121,7 @@ def edit_audio(view):
          lambda: view.timeline, lambda: [(clip.transpose, clip.algorithm) for clip in audio()]),
         ("Let it follow the tempo", "Right-click the region and choose Follow Project Tempo On/Off, then change the tempo at the top.",
          lambda: view.timeline, lambda: any(clip.follow_bpm for clip in audio())),
-        ("Take it apart", "Right-click → Separate into Stems lays drums, bass, voice and the rest on tracks of their own.\n\n"
+        ("Take it apart", "Right-click → Separate into Stems lays drums, bass, voice, guitar, piano and the rest on tracks of their own.\n\n"
          "Flex Time moves single beats, Flex Pitch single notes.", lambda: None, lambda: False),
     )
 

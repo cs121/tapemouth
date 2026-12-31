@@ -72,7 +72,7 @@ Stand 30.12.2026. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 | Audio Units und VST | VST3 als Instrument und in jedem Insert-Slot von Spuren, Bussen und Ausgang, mit Automation aller Regler, Songtempo, Side Chain, Einstellungen und Latenzausgleich, getrennter Prozess, Plug-in-Manager mit Suche und Sperre. Ausgänge eines Instruments werden zusammengemischt | ja |
 | Level Meter, Loudness Meter, Correlation, Tuner | Spektrum, LUFS, True Peak, Korrelation, Stimmgerät | ja |
 | Smart Tempo | Tempo einer Region erkennen, auch schwankend, Projekt oder Region anpassen, Regionen folgen dem Projekttempo. Keine Anpassung schon während der Aufnahme | teilweise |
-| Stem Splitter | Drums, Bass, Voice und Other, berechnet ohne trainiertes Modell und deshalb mit mehr Übersprechen als in Logic | teilweise |
+| Stem Splitter | Drums, Bass, Voice, Guitar, Piano und Other mit trainiertem Modell, das einmalig geladen wird | ja |
 | Varispeed | – | nein |
 | Flex Time, Flex Pitch | Schläge mit Markern verschieben und quantisieren, einzelne Tonhöhen in einstimmigen Aufnahmen bearbeiten. Verfahren für Akkorde, Schlagzeug, Einzelstimmen mit Formanten und Bandeffekt | teilweise |
 | Dolby Atmos | 3D-Panner mit festen Objekten, ADM-BWF-Austausch und 7.1.4-Export, kein Dolby-Encoder | teilweise |

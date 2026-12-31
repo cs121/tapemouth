@@ -30,7 +30,13 @@ Jede Dehnung geht von der ersten Aufnahme aus. Mehrfaches Ändern verschlechtert
 
 ## In Stems zerlegen
 
-**Separate into Stems** im Menü der Region legt Drums, Bass, Voice und Other auf eigene Spuren. Zusammen ergeben sie das Original. Ein Rest der übrigen Instrumente bleibt in jedem Teil hörbar.
+1. Die Aufnahme (WAV, MP3, FLAC …) auf eine Spur ziehen.
+2. Im Menü der Region **Separate into Stems** wählen und ankreuzen, was eine eigene Spur bekommen soll. Der Rest kommt zu **Other**.
+3. **Separate** drücken. Beim ersten Mal lädt das Programm das Modell (136 MB).
+
+Die Trennung dauert ungefähr so lange wie die Aufnahme. **Cancel** bricht sie ab. Danach liegen die Stems auf eigenen Spuren, das Original ist stumm. Alle zusammen ergeben wieder das Original.
+
+**Quick** braucht keinen Download und ist schneller, lässt aber mehr von den übrigen Instrumenten in jedem Teil hören. E-Pianos und Synthesizer landen oft in **Other**.
 
 ## Tonhöhe
 

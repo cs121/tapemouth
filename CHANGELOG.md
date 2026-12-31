@@ -6,6 +6,7 @@
 - Library: Rechtsklick → **Delete Download…** löscht ein geladenes Instrument samt entpackten Aufnahmen. Was das offene Projekt benutzt, bleibt geschützt.
 - Vor dem Download steht jetzt, dass die Aufnahmen entpackt ein Mehrfaches an Platz brauchen.
 - Der Zwischenspeicher wächst nicht mehr unbegrenzt: Beim Beenden bleiben höchstens 20 GB, zuletzt Benutztes zuerst.
+- **Separate into Stems** trennt mit einem trainierten Modell in Drums, Bass, Voice, Guitar, Piano und Other, deutlich sauberer als bisher. Die gewünschten Stems lassen sich wählen, die Arbeit zeigt ihren Fortschritt und lässt sich abbrechen. Das Modell (136 MB) lädt das Programm nach Bestätigung einmalig. Das bisherige Verfahren bleibt als **Quick** ohne Download.
 
 ## 2.1.1 (2026-12-31)
 

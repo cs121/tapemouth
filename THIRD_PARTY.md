@@ -12,6 +12,7 @@ Tapemouth steht unter der [GNU Affero General Public License, Version 3](LICENSE
 | NumPy, SciPy | BSD und weitere freie Lizenzen | Berechnungen |
 | python-soundfile, Uvicorn | BSD | Audiodateien, lokale API |
 | FastAPI, Pydantic, PyQtGraph, pyloudnorm | MIT | API, Datenmodelle, Kurven, Lautheit |
+| [ONNX Runtime](https://onnxruntime.ai) | MIT | Rechnet das Modell für **Separate into Stems** |
 
 Die Lizenztexte liegen dem Windows-Paket im Ordner `_internal/licenses` bei. Qt, PySide6 und Verovio sind dort als eigene Dateien enthalten und lassen sich austauschen. Ihren Quelltext gibt es bei den verlinkten Projekten.
 
@@ -29,5 +30,13 @@ Sie gehören nicht zum Quelltext. Das Programm lädt sie auf Wunsch von der ange
 | [Salamander Grand Piano](https://github.com/sfzinstruments/SalamanderGrandPiano) | Alexander Holm, nachgestimmt von Markus Fiedler, Zuordnung von kinwie | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
 | [E-Pianos](https://github.com/sfzinstruments/GregSullivan.E-Pianos) | Greg Sullivan | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
 | [jRhodes3d](https://github.com/sfzinstruments/jlearman.jRhodes3d) | Jeffrey Learman | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+
+## Modell für Stems
+
+Es gehört weder zum Quelltext noch zum Paket. **Separate into Stems** lädt es erst, wenn man es dort bestätigt, und prüft die Prüfsumme.
+
+| Modell | Urheber | Lizenz |
+| --- | --- | --- |
+| [Demucs, Variante htdemucs_6s](https://github.com/adefossez/demucs), als [ONNX-Datei](https://huggingface.co/adowu/htdemucs-6s-onnx) von adowu | Alexandre Défossez, Meta | Code MIT. Für das trainierte Modell nennt der Urheber die Lizenz ungeklärt, vermutlich ohne kommerzielle Nutzung |
 
 ASIO und VST sind Marken der Steinberg Media Technologies GmbH.

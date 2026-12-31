@@ -8,8 +8,8 @@ from PySide6.QtCore import QTimer
 from audio.flex_time import source_audio
 from audio.region_stretch import restretched, tempo_factor
 from audio.renderer import wav_bytes
-from audio.stems import STEMS, separate
 from audio.tempo import estimate_tempo, is_steady, tempo_map, track_beats
+from gui.stem_dialog import StemDialog
 from models.arrangement import CONTROLS, NEUTRAL, FlexMarker, control_points
 from models.musical_time import MAX_EVENTS, TempoChange
 from models.preset import ExportSettings
@@ -92,7 +92,7 @@ class RegionStretching:
             self.map_regions(change)
 
     def separate_stems(self):
-        """Lay drums, bass, voice and the rest of the selected region on tracks of their own and mute the region."""
+        """Lay the instruments of the selected region on tracks of their own and mute the region."""
         clip, (row, index) = self.clip(), self.selection
         if clip is None or clip.is_midi:
             self.window.fail("Select an audio region first.")
@@ -100,15 +100,14 @@ class RegionStretching:
         if clip.length > MAX_SEPARATED:
             self.window.fail(f"Separate regions of up to {MAX_SEPARATED // 60} minutes.")
             return
-        if not self.track_room(len(STEMS)):
-            return
         samples = self.window.workstation.samples
+        data, rate = source_audio(samples, clip)
+        data = data[round(clip.source_start * rate):round(clip.end * rate)]
+        loudest = np.abs(data).max()
 
-        def work():
-            data, rate = source_audio(samples, clip)
-            data = data[round(clip.source_start * rate):round(clip.end * rate)]
-            loudest, tracks = np.abs(data).max(), []
-            for name, stem in zip(STEMS, separate(data, rate)):
+        def tracks_of(stems):
+            tracks = []
+            for name, stem in stems:
                 if np.abs(stem).max() < 0.004 * loudest:
                     continue
                 title = f"{clip.name} · {name}"[:100]
@@ -120,22 +119,24 @@ class RegionStretching:
                     "fade_in": clip.visible_fade("fade_in"), "fade_out": clip.visible_fade("fade_out"), "loop_beats": clip.loop_beats}), peaks))
             return tracks
 
-        def finished(tracks):
-            if (place := self.place_of(clip, row, index)) is None or not self.track_room(len(tracks)):
-                return
+        dialog = StemDialog(self.window, data, rate, tracks_of)
+        if dialog.exec() == StemDialog.DialogCode.Accepted:
+            self.lay_stems(clip, row, index, dialog.result_tracks)
 
-            def apply():
-                row, index = place
-                source = self.model.tracks[row]
-                source.clips[index] = clip.model_copy(update={"mute": True})
-                for number, (name, region, peaks) in enumerate(tracks, 1):
-                    self.timeline.peaks[region.source_key] = peaks
-                    self.model.tracks.insert(row + number, source.model_copy(deep=True, update={
-                        "uid": "", "name": name, "clips": [region], "cells": {}, "alternatives": [], "alternative": 0, "color": None}))
-                self.select(row + 1, 0)
-            self.change(apply)
+    def lay_stems(self, clip, row, index, tracks):
+        if (place := self.place_of(clip, row, index)) is None or not tracks or not self.track_room(len(tracks)):
+            return
 
-        self.window.start("Separating into stems…", work, finished)
+        def apply():
+            row, index = place
+            source = self.model.tracks[row]
+            source.clips[index] = clip.model_copy(update={"mute": True})
+            for number, (name, region, peaks) in enumerate(tracks, 1):
+                self.timeline.peaks[region.source_key] = peaks
+                self.model.tracks.insert(row + number, source.model_copy(deep=True, update={
+                    "uid": "", "name": name, "clips": [region], "cells": {}, "alternatives": [], "alternative": 0, "color": None}))
+            self.select(row + 1, 0)
+        self.change(apply)
 
     # ----------------------------------------------------------- the project tempo
     def follow_tempo(self, on=None):

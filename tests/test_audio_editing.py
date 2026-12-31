@@ -190,8 +190,8 @@ def test_stems_add_up_and_take_the_mix_apart(tmp_path, desk):  # noqa: F811
     view.set_model(Arrangement(tracks=[AudioTrack(name="Mix", clips=[AudioClip(name="Mix", sample_id=sample, duration=seconds, beat=3)])]))
     desk.window.checkpoint()
     view.select(0, 0)
-    view.separate_stems()
-    desk.wait(lambda: len(view.model.tracks) > 1)
+    from test_stem_model import with_dialog
+    with_dialog(view.separate_stems, lambda dialog: (dialog.method.setCurrentIndex(1), dialog.begin()))
     names = [track.name for track in view.model.tracks]
     assert names[0] == "Mix" and names[1] == "Drums" and set(names[1:]) <= set(STEMS)
     assert view.model.tracks[0].clips[0].mute and all(track.clips[0].beat == 3 for track in view.model.tracks[1:])
