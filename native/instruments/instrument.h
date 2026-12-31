@@ -131,7 +131,7 @@ struct Control {
 struct Motion {
     enum Source { none, curve1, curve2, velocity, key, wheel, pressure, chance, count };
     enum Mode { loop, restart, once };
-    static constexpr int curves = 2, points = 16, slots = 8;
+    static constexpr int curves = 2, points = 16, slots = 16;
     struct Curve {
         const float *length = nullptr, *rate = nullptr, *smooth = nullptr, *mode = nullptr;
         std::array<const float*, points> point{};

@@ -170,7 +170,14 @@ int main(int argc, char** argv) {
         const auto sound = render(*synth, music, 4);
         float jump = 0;
         for (int i = 1; i < sound.getNumSamples(); ++i) jump = std::max(jump, std::abs(sound.getSample(0, i) - sound.getSample(0, i - 1)));
-        std::printf("  %-34s peak %6.1f dB   loudest 0.4 s %6.1f dB   step %.3f\n", preset.name, db(sound.getMagnitude(0, sound.getNumSamples())), db(loudest(sound)), jump);
+        double both = 0, mid = 0;
+        for (int i = 0; i < sound.getNumSamples(); ++i) {
+            const double l = sound.getSample(0, i), r = sound.getSample(1, i);
+            both += (l * l + r * r) / 2, mid += (l + r) * (l + r) / 4;
+        }
+        const double mono = 10 * std::log10((mid + 1.e-12) / (both + 1.e-12));
+        std::printf("  %-34s peak %6.1f dB   loudest 0.4 s %6.1f dB   step %.3f   mono %5.1f dB\n", preset.name, db(sound.getMagnitude(0, sound.getNumSamples())), db(loudest(sound)), jump, mono);
+        check(mono > -4.5, juce::String(preset.name) + " survives in mono");
         check(sane(sound), juce::String(preset.name) + " stays finite and within full scale");
         if (!juce::String(preset.name).contains("MIDI only")) check(db(sound.getMagnitude(0, sound.getNumSamples())) > -20 && db(loudest(sound)) > -40, juce::String(preset.name) + " is audible");
     }

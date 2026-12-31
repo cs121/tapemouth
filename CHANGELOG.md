@@ -7,7 +7,7 @@
 - 40 aufgenommene Instrumente zum Nachladen in der Library: Klaviere, E-Pianos, Orgel, Cembalo, Bässe, Gitarren, Streicher, Bläser und Mallets.
 - Neuer Synthesizer: Wavetables mit eigenem Import, Saiten- und Körpermodell, zweites Filter, zweite Hüllkurve, zwei LFOs, freie Modulation, Mono und Legato mit Glide. Sägezahn, Rechteck und Dreieck klingen auch in hohen Lagen sauber, **Drive** erzeugt weniger Störgeräusche.
 - Fünf eigene VST3-Instrumente sind fest im Programm enthalten: Euclidean Drone, Vault Resonance, Slice Sampler, Material Resonator und HELIX. Sie laufen auch in anderen Hosts.
-- Die fünf Instrumente haben gruppierte Fenster mit Einheiten, Undo und zusammen 84 Presets. Drone, Muster und Echos folgen auf Wunsch dem Songtempo. Der Slice Sampler zerlegt Loops und hat eigene Klangregler je Pad.
+- Die fünf Instrumente haben gruppierte Fenster mit Einheiten, Undo und zusammen 108 Presets. Drone, Muster und Echos folgen auf Wunsch dem Songtempo. Der Slice Sampler zerlegt Loops und hat eigene Klangregler je Pad.
 - Slice Sampler: Ende und Anschlagstärke-Ebenen je Pad. Im Mixer lässt er sich in 16 Pad-Kanäle aufklappen.
 - Vault Resonance: vier Szenen mit **Morph**, **Tension**, eigene Pegel für Pad und Rufe, Häufigkeit, Tiefe und Panorama je Ruf und eine eigene Raumaufnahme.
 - Euclidean Drone, Vault Resonance, Slice Sampler und Material Resonator: zwei gezeichnete Kurven im Songtempo, Anschlagstärke, Tonhöhe, Modulationsrad, Aftertouch und Zufall bewegen jeden stufenlosen Regler. Quelle auf den Regler ziehen genügt.
@@ -15,7 +15,7 @@
 - Material Resonator: Eine Aufnahme liefert bis zu 24 Teiltöne als Körper.
 - Slice Sampler: **Kit from Folder…** stellt aus einem Ordner ein Kit zusammen, **Chance** und **Repeat** variieren das Muster.
 - Euclidean Drone: **Harmony** verteilt Grains auf Akkordtöne. Vault Resonance: **Freeze** hält den Hall an.
-- Presets von Euclidean Drone und Material Resonator sind ähnlicher laut. Projekte behalten ihre Pegel.
+- Presets von Euclidean Drone und Material Resonator sind ähnlicher laut, **String Machine** verliert in Mono weniger. Projekte behalten ihren Klang.
 - HELIX: **Morphing Lab** mischt zwei bis vier Klänge auf einem XY-Feld.
 - Exporte enthalten den vollständigen Ausklang von VST3-Instrumenten. Eingebaute Muster enden mit dem Song.
 - **Vary** in den VST3-Instrumenten ändert den Klang jetzt immer. Bisher blieb er gelegentlich gleich.
