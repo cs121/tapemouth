@@ -619,7 +619,7 @@ void sessions() {
         for (float v : s.genome.values) CHECK(v>=0 && v<=1);
         const auto sound=portrait(s.genome);
         CHECK(sound.loudest>.02f && sound.loudest<.3f && sound.peak<.95f);
-        p.change([&](Session& state) { state.favourites.push_back(s.genome); });
+        p.change([&](Session& state) { if (state.favourites.size()<kFavourites) state.favourites.push_back(s.genome); });
     }
     p.change([&](Session& state) {
         while (state.favourites.size()<kFavourites) state.favourites.push_back(generate(int(state.favourites.size()%15),77));

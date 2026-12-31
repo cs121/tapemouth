@@ -613,19 +613,26 @@ void Editor::drawMorph(juce::Graphics& g) {
     button(g,morphBack,"Back to DNA");
 }
 
+// Every bank under its name, one submenu per group. The items are numbered from 100.
+static void addSounds(juce::PopupMenu& menu, const Genome* active) {
+    const auto& sounds=factory();
+    for (size_t i=0;i<sounds.size();) {
+        const juce::String bank(sounds[i].bank), name(sounds[i].group);
+        if (i==0 || bank!=sounds[i-1].bank) menu.addSectionHeader(bank);
+        juce::PopupMenu group;
+        for (;i<sounds.size() && bank==sounds[i].bank && name==sounds[i].group;++i)
+            group.addItem(100+int(i),sounds[i].name,true,active && sounds[i].genome.values==active->values);
+        menu.addSubMenu(name,group);
+    }
+}
+
 void Editor::chooseCorner(int index) {
     juce::PopupMenu menu;
     menu.addItem(1,"Copy active genome");
     menu.addItem(2,"Use stored parent B",donor.has_value());
     if (index>0) menu.addItem(3,"Remove source");
-    const auto& sounds=factory();
-    for (size_t i=0;i<sounds.size();) {
-        juce::PopupMenu group;
-        juce::String name=sounds[i].group;
-        for (;i<sounds.size() && name==sounds[i].group;++i)
-            group.addItem(100+int(i),sounds[i].name);
-        menu.addSubMenu(name,group);
-    }
+    addSounds(menu,nullptr);
+    menu.addSeparator();
     juce::PopupMenu saved;
     for (size_t i=0;i<favourites.size();++i)
         saved.addItem(1000+int(i),juce::String(profiles[favourites[i].profile])+" / "+juce::String(favourites[i].seed));
@@ -694,15 +701,7 @@ juce::String Editor::soundName() const {
 }
 void Editor::soundMenu() {
     juce::PopupMenu popup,profile,saved;
-    const auto& sounds=factory();
-    popup.addSectionHeader("Sounds");
-    for (size_t i=0;i<sounds.size();) {
-        juce::PopupMenu group;
-        const juce::String name(sounds[i].group);
-        for (;i<sounds.size() && name==sounds[i].group;++i)
-            group.addItem(100+int(i),sounds[i].name,true,sounds[i].genome.values==current.values);
-        popup.addSubMenu(name,group);
-    }
+    addSounds(popup,&current);
     popup.addSectionHeader("Breed");
     for (int i=0;i<int(profiles.size());++i) profile.addItem(i+1,profiles[i],true,i==current.profile);
     popup.addSubMenu("New from profile",profile);
