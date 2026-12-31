@@ -49,6 +49,10 @@ def drum_hit(kit, pitch, velocity, variant, tune, rate, samples):
     return audio * np.minimum(1, (1 - piece.pan, 1 + piece.pan))
 
 
+def stroke_key(piece, sample_id, tune, rate):
+    return "stroke", sample_id, float(round(2 ** ((piece.tune + tune) / 12), 5)), float(round(piece.damp, 3)), rate
+
+
 def drum_parts(kit, pitch, velocity, variant, tune, rate, samples):
     """The microphones of one stroke for the engine: (key, render, left, right) without the velocity level."""
     piece = kit.piece(pitch)
@@ -56,7 +60,6 @@ def drum_parts(kit, pitch, velocity, variant, tune, rate, samples):
         return
     layer = piece.layer(velocity)
     hit = layer.hits[variant % len(layer.hits)]
-    ratio = 2 ** ((piece.tune + tune) / 12)
     for sample_id, mic, gain in zip(hit.samples, layer.mics, layer.gains):
         if kit.mics[mic].gain_db <= -60:
             continue
@@ -67,7 +70,7 @@ def drum_parts(kit, pitch, velocity, variant, tune, rate, samples):
             return drum_hit(DrumKit(pieces=[alone]), pitch, 127, 0, tune, rate, samples)
 
         level = gain * 10 ** ((kit.mics[mic].gain_db + piece.gain_db) / 20)
-        yield (("stroke", sample_id, round(ratio, 5), round(piece.damp, 3), rate), render,
+        yield (stroke_key(piece, sample_id, tune, rate), render,
                level * min(1, 1 - piece.pan), level * min(1, 1 + piece.pan))
 
 

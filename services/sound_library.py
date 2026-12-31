@@ -1,6 +1,7 @@
 """Free recorded instruments that are fetched on request. Every file is checked against a pinned version."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from dataclasses import dataclass
 from functools import lru_cache
 import hashlib
@@ -11,7 +12,9 @@ import shutil
 import urllib.parse
 import urllib.request
 
+from audio.drum_kit import stroke_key
 from audio.patches import PATCHES, Patch
+from audio.sampler import MAPS
 from audio.sfz import Region, includes, read_instrument, read_sfz, regions
 from audio.samples.sample_loader import SampleLibrary
 from models.instrument import Instrument
@@ -20,6 +23,7 @@ from services.storage import atomic_write, sounds_root
 HEADERS = {"User-Agent": "AetherForge-Audio"}
 MAX_FILE = 64 * 1024 * 1024
 WORKERS = 8
+SAMPLE_RATES = 44100, 48000, 88200, 96000, 176400, 192000  # a kit is unpacked for the rate it plays at
 
 
 @dataclass(frozen=True)
@@ -201,6 +205,12 @@ def needed(pack, files, folder):
     return list(names)
 
 
+def recordings(instrument):
+    if instrument.kind == "drums":
+        return {name for piece in instrument.drum_kit.pieces for layer in piece.layers for hit in layer.hits for name in hit.samples}
+    return {zone.sample_id for zone in instrument.zones.zones}
+
+
 @lru_cache(maxsize=256)
 def parsed(path, changed):
     """A piano has hundreds of recordings, so its patch is only read again after a change."""
@@ -237,6 +247,28 @@ class SoundLibrary:
 
     def installed(self, pack):
         return all((self.patches / f"{name}.json").is_file() for name, _ in pack.patches)
+
+    def files(self, name, cache):
+        """What only this instrument takes up: its recordings and what `cache` unpacked from them."""
+        instrument = self.load(name).instrument
+        names = recordings(instrument)
+        for other in self.names():
+            if other != name:
+                with suppress(OSError, ValueError):  # a damaged file plays nothing
+                    names -= recordings(self.load(other).instrument)
+        keys = [("zone", sample) for sample in names]
+        if instrument.kind == "drums":
+            keys += [stroke_key(piece, sample, 0, rate) for piece in instrument.drum_kit.pieces for layer in piece.layers
+                     for hit in layer.hits for sample in hit.samples if sample in names for rate in SAMPLE_RATES]
+        paths = [self.samples.directory / f"{sample}{end}" for sample in names for end in ("", ".name")]
+        return [path for path in dict.fromkeys([*paths, *map(cache.path, keys)]) if path.is_file()]
+
+    def remove(self, name, cache):
+        files = self.files(name, cache)
+        (self.patches / f"{name}.json").unlink()
+        MAPS.clear()
+        for path in files:
+            cache.remove(path)
 
     def install(self, pack, progress=None, cancelled=None):
         folder = self.root / "downloads" / pack.name

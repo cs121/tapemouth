@@ -2,7 +2,7 @@
 
 ## Klang wählen
 
-**Y** öffnet die Library. Ein Klick lädt den Patch auf die gewählte Spur. Aufgenommene Instrumente wie Klavier, Streicher und Schlagzeug lassen sich dort nachladen, die Größe steht vor dem Laden dabei.
+**Y** öffnet die Library. Ein Klick lädt den Patch auf die gewählte Spur. Aufgenommene Instrumente wie Klavier, Streicher und Schlagzeug lassen sich dort nachladen, die Größe steht vor dem Laden dabei. Beim ersten Spielen entpackt das Programm die Aufnahmen, das braucht ein Mehrfaches dieses Platzes. Rechtsklick → **Delete Download…** entfernt ein geladenes Instrument und seine entpackten Aufnahmen wieder.
 
 **B** zeigt die Smart Controls: die wichtigsten Regler des Klangs auf einen Blick. **Edit Instrument…** öffnet alle Regler.
 

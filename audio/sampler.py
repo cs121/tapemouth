@@ -92,6 +92,10 @@ class Maps:
                     self.known.popitem(last=False)
             return data
 
+    def clear(self):
+        with self.lock:
+            self.known.clear()
+
 
 MAPS = Maps()
 

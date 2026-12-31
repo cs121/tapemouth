@@ -1,3 +1,4 @@
+from contextlib import suppress
 from pathlib import Path
 import sys
 from threading import Thread
@@ -8,6 +9,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from app.config import APP_NAME, data_root
 from app.theme import DARK_THEME
 from audio.engine_process import shared, shutdown
+from audio.stream_cache import cache_for
 from gui.icons import application_icon
 from gui.main_window import MainWindow
 from services.generation import Workstation
@@ -81,6 +83,8 @@ def run(check=False, project=None):
         return app.exec()
     finally:
         shutdown()
+        with suppress(OSError):
+            cache_for(window.workstation.samples).prune()
 
 
 

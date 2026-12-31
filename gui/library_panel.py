@@ -4,15 +4,17 @@ from pathlib import Path
 from threading import Event
 
 from PySide6.QtCore import QSize, Qt, QThreadPool, QTimer
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QMessageBox, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QMenu, QMessageBox, QPushButton, QVBoxLayout
 
 from audio.patches import Patch
+from audio.stream_cache import cache_for
 from gui.chrome import caption
 from gui.icons import icon
 from gui.plugins import SettingsStore, channel_settings
 from gui.track_icons import CATEGORY_ICONS
 from gui.worker import Worker
-from services.sound_library import PACKS, SoundLibrary, available_patches
+from services.project_pack import sample_keys
+from services.sound_library import PACKS, SoundLibrary, available_patches, recordings
 from services.storage import atomic_write
 
 USER = "User"
@@ -75,6 +77,8 @@ class LibraryPanel(QFrame):
         self.categories.currentRowChanged.connect(self.fill_entries)
         self.entries.itemClicked.connect(self.choose)
         self.entries.itemDoubleClicked.connect(self.create_track)
+        self.entries.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.entries.customContextMenuRequested.connect(self.show_menu)
         self.entries.setToolTip("Click to load. Double-click a patch without an instrument track to create one.")
         columns.addWidget(self.categories, 4)
         columns.addWidget(self.entries, 6)
@@ -173,7 +177,8 @@ class LibraryPanel(QFrame):
                 self.show_progress()
             return
         answer = QMessageBox.question(self, "Download Sounds", (
-            f"Download {pack.name} ({pack.megabytes} MB) from\n{pack.page}?\n\n{pack.credit}"),
+            f"Download {pack.name} ({pack.megabytes} MB) from\n{pack.page}?\n\n"
+            f"When you first play it, its recordings are unpacked. That takes several times this space on the disk.\n\n{pack.credit}"),
             QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel)
         if answer != QMessageBox.StandardButton.Ok:
             return
@@ -196,6 +201,35 @@ class LibraryPanel(QFrame):
             self.view.window.statusBar().showMessage(f"{'Installed' if error is None else 'Stopped downloading'} {pack.name}")
         else:
             self.view.window.fail(f"{pack.name}: {error}")
+
+    def downloaded_here(self, item):
+        return bool(self.instrument) and item.data(Qt.ItemDataRole.UserRole) not in (USER, MISSING) and item.text() in SoundLibrary().names()
+
+    def show_menu(self, position):
+        item = self.entries.itemAt(position)
+        if item is not None and self.downloaded_here(item):
+            name, menu = item.text(), QMenu(self)
+            menu.addAction("Delete Download…", lambda: self.delete_download(name))
+            menu.exec(self.entries.viewport().mapToGlobal(position))
+
+    def delete_download(self, name):
+        library, cache = SoundLibrary(), cache_for(self.view.window.workstation.samples)
+        try:
+            if not recordings(library.load(name).instrument).isdisjoint(sample_keys(self.view.model)):
+                self.view.window.fail(f"This project uses {name}. Choose another sound for its tracks first.")
+                return
+            size = sum(path.stat().st_size for path in library.files(name, cache))
+            answer = QMessageBox.question(self, "Delete Download", (
+                f"Delete {name} and free {size / 1e6:,.0f} MB?\n\nOther projects and your own patches that use it need it again. You can download it at any time."))
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            library.remove(name, cache)
+        except (OSError, ValueError) as exc:
+            self.view.window.fail(str(exc))
+        else:
+            self.content = available_patches()
+            self.fill_entries()
+            self.view.window.statusBar().showMessage(f"Deleted {name}")
 
     def stop_downloads(self):
         """Before the window closes. What was fetched stays for the next time."""

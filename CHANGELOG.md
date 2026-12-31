@@ -3,6 +3,9 @@
 ## Unveröffentlicht
 
 - Der MIDI-Import wählt zu jeder Stimme das passende Instrument, bisher klang alles außer Schlagzeug nach E-Piano. Installierte Aufnahmen haben Vorrang. **File → Import Audio or MIDI…** und der Browser legen für MIDI-Dateien immer neue Spuren an.
+- Library: Rechtsklick → **Delete Download…** löscht ein geladenes Instrument samt entpackten Aufnahmen. Was das offene Projekt benutzt, bleibt geschützt.
+- Vor dem Download steht jetzt, dass die Aufnahmen entpackt ein Mehrfaches an Platz brauchen.
+- Der Zwischenspeicher wächst nicht mehr unbegrenzt: Beim Beenden bleiben höchstens 20 GB, zuletzt Benutztes zuerst.
 
 ## 2.1.1 (2026-12-31)
 

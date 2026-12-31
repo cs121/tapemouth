@@ -2,16 +2,20 @@
 
 from copy import deepcopy
 import hashlib
+import os
+from pathlib import Path
+from time import time
 
 import numpy as np
 import pytest
 import soundfile as sf
-from PySide6.QtWidgets import QDialog
+from PySide6.QtWidgets import QDialog, QMessageBox
 
 from audio.engine_session import render_mix
 from audio.patches import Patch
 from audio.samples.sample_loader import SampleLibrary
 from audio.sfz import read_sfz
+from audio.stream_cache import StreamCache, cache_for
 from gui import drum_designer
 from gui.arrangement_mixer import channel_level
 from gui.drum_designer import DrumDesigner, layers_from
@@ -22,7 +26,7 @@ from models.layer import NoiseLayer
 from models.preset import ExportSettings, SoundSpecification
 from models.project import Project
 from services.project_pack import sample_keys
-from services.sound_library import PACKS, SoundLibrary, download, inside_pack
+from services.sound_library import PACKS, SoundLibrary, download, inside_pack, recordings
 from sound import render_region
 from test_tracks_workspace import RATE, desk, instrument_track, note
 
@@ -213,7 +217,9 @@ def test_recorded_kits_in_the_library(desk, tmp_path, monkeypatch):
     panel.show_track(0, desk.view.track())
     panel.categories.setCurrentRow(next(i for i in range(panel.categories.count())
                                         if panel.categories.item(i).text() == "Drum Kit"))
-    names = [panel.entries.item(i).text() for i in range(panel.entries.count())]
+    entries = [panel.entries.item(i) for i in range(panel.entries.count())]
+    names = [item.text() for item in entries]
+    assert [item.text() for item in entries if panel.downloaded_here(item)] == ["Virtuosity Drums"]
     assert names[0] == "Virtuosity Drums" and names[-1] == "Big Rusty Drums  ·  418 MB"
     panel.choose(panel.entries.item(len(names) - 1))
     assert "418 MB" in asked[0] and "CC0" in asked[0] and desk.window.worker is None  # nothing without a yes
@@ -221,6 +227,52 @@ def test_recorded_kits_in_the_library(desk, tmp_path, monkeypatch):
     assert desk.view.track().instrument.drum_kit == kit
     desk.view.play_note("a", 42, 120)
     assert desk.pull(0.1)[-1, 0] > 0.1  # its recordings come from the shared folder
+
+
+def test_a_downloaded_kit_can_be_deleted(desk, tmp_path, monkeypatch):
+    monkeypatch.setenv("AETHERFORGE_SOUNDS", str(tmp_path / "sounds"))
+    asked, failed = [], []
+    monkeypatch.setattr("gui.library_panel.QMessageBox.question", lambda *args: asked.append(args[2]) or QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(desk.window, "fail", failed.append)
+    library, panel, cache = SoundLibrary(), desk.view.library, cache_for(desk.window.workstation.samples)
+    kit = kit_of(library.samples, tmp_path)
+    library.patches.mkdir(parents=True)
+
+    def install(name, pieces):
+        patch = Patch(instrument=Instrument(kind="drums", patch=name, drum_kit=kit.model_copy(update={"name": name, "pieces": pieces})))
+        (library.patches / f"{name}.json").write_text(patch.model_dump_json(), encoding="utf-8")
+        return patch.instrument
+
+    whole, part = install("Virtuosity Drums", kit.pieces), install("Big Rusty Drums", [
+        kit.pieces[0].model_copy(update={"layers": [DrumLayer(hits=kit.pieces[0].layers[0].hits)]})])
+    desk.view.add_instrument_track(whole, [])
+    desk.view.play_note("a", 42, 120)
+    desk.pull(0.05)
+    desk.view.live.warm_up([])
+    desk.wait(lambda: len(list(cache.directory.glob("*/*.f32"))) == 4)  # every stroke is unpacked in the background
+    panel.delete_download("Virtuosity Drums")
+    assert "uses Virtuosity Drums" in failed[0] and not asked  # never what the open project plays
+    desk.view.set_model(Arrangement())
+    own = library.files("Virtuosity Drums", cache)
+    unpacked = [path for path in own if path.suffix == ".f32"]
+    assert unpacked and recordings(part).isdisjoint(path.name for path in own)
+    panel.delete_download("Virtuosity Drums")
+    assert "MB" in asked[0] and not any(path.exists() for path in unpacked) and failed == failed[:1] and library.names() == ["Big Rusty Drums"]
+    left = {path.name for path in library.samples.directory.iterdir() if not path.suffix}
+    assert left == recordings(part)
+    assert library.load("Big Rusty Drums").instrument == part
+
+
+def test_the_cache_keeps_what_was_used_last(tmp_path):
+    cache = StreamCache(tmp_path / "cache")
+    paths = [cache.file(name, lambda _: np.zeros((100, 2)))[0] for name in "abc"]
+    for age, path in zip((30, 20, 10), paths):
+        os.utime(path, (time() - age, time() - age))
+    again = StreamCache(tmp_path / "cache")
+    again.file("a", None)  # used again after the next start
+    again.prune(1600)
+    assert [Path(path).is_file() for path in paths] == [True, False, True]
+    assert again.file("b", lambda _: np.zeros((50, 2)))[1] == 50
 
 
 def test_parallel_downloads_share_new_folders(tmp_path, monkeypatch):
