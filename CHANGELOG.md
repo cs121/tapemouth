@@ -15,6 +15,7 @@
 - Material Resonator: Eine Aufnahme liefert bis zu 24 Teiltöne als Körper.
 - Slice Sampler: **Kit from Folder…** stellt aus einem Ordner ein Kit zusammen, **Chance** und **Repeat** variieren das Muster.
 - Euclidean Drone: **Harmony** verteilt Grains auf Akkordtöne. Vault Resonance: **Freeze** hält den Hall an.
+- Presets von Euclidean Drone und Material Resonator sind ähnlicher laut. Projekte behalten ihre Pegel.
 - HELIX: **Morphing Lab** mischt zwei bis vier Klänge auf einem XY-Feld.
 - Exporte enthalten den vollständigen Ausklang von VST3-Instrumenten. Eingebaute Muster enden mit dem Song.
 - **Vary** in den VST3-Instrumenten ändert den Klang jetzt immer. Bisher blieb er gelegentlich gleich.

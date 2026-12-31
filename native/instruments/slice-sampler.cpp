@@ -329,7 +329,7 @@ class SliceSampler final : public Instrument {
             {"Polymeter/Seven Against Five", beat({{1, 7, 3, 0}, {3, 5, 2, 1}, {7, 16, 7, 0}, {12, 11, 5, 0}, {15, 13, 4, 2}}, {{"bars", 2}, {"pad12Pan", -0.5f}, {"pad15Pan", 0.5f}, {"pad12Level", 0.6f}, {"pad15Level", 0.6f}})},
             {"Polymeter/Tom Circle", beat({{1, 16, 4, 0}, {6, 12, 5, 0}, {8, 16, 3, 5}, {10, 12, 5, 2}, {13, 9, 4, 1}, {9, 16, 8, 1}}, {{"pad10Pan", -0.4f}, {"pad13Pan", 0.4f}, {"pad9Level", 0.5f}, {"level", 0.62f}})},
             {"Industrial/Press Hall", beat({{1, 16, 4, 0}, {3, 16, 2, 4}, {14, 8, 1, 6}, {12, 16, 7, 1}, {2, 16, 9, 0}}, {{"level", 0.55f}, {"kit", 2}, {"pad14Level", 0.4f}, {"pad14Decay", 0.6f}, {"pad12Tone", 0.5f}, {"pad2Level", 0.5f}})},
-            {"Industrial/Conveyor", beat({{1, 16, 6, 0}, {4, 16, 3, 3}, {7, 16, 16, 0}, {15, 7, 3, 0}}, {{"level", 0.5f}, {"kit", 2}, {"pitch", -4}, {"pad7Level", 0.4f}, {"pad15Reverse", 1}})},
+            {"Industrial/Conveyor", beat({{1, 16, 6, 0}, {4, 16, 3, 3}, {7, 16, 16, 0}, {15, 7, 3, 0}}, {{"level", 0.36f}, {"kit", 2}, {"pitch", -4}, {"pad7Level", 0.4f}, {"pad15Reverse", 1}})},
             {"Minimal/Pocket Clicks", beat({{1, 16, 4, 0}, {2, 16, 5, 2}, {7, 16, 7, 1}, {12, 9, 2, 1}, {15, 16, 3, 3}}, {{"kit", 3}, {"swing", 0.35f}, {"pad2Pan", -0.4f}, {"pad15Pan", 0.4f}})},
             {"Minimal/Empty Kit (MIDI only)", beat({})},
         };
