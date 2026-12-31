@@ -102,7 +102,7 @@ def test_insert_from_the_slot_menu(desk):
     menu = QMenu()
     view.fill_sound_effects(menu, ("track", 0), 0)
     assert [action.text() for action in menu.actions()] == list(SOUND_EFFECTS)
-    entries = {action.text(): action for group in menu.actions() for action in group.menu().actions()}
+    entries = {action.text(): action for group in menu.findChildren(QMenu) for action in group.actions()}
     assert list(entries) == NAMES
     assert all(action.toolTip() != action.text() for action in entries.values())
     entries["Beat Bender"].trigger()

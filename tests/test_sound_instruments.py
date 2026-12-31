@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QPushButton
+from PySide6.QtWidgets import QPushButton, QMenu
 
 from audio.engine_plugins import Loaded, PluginRack, registered
 from audio.engine_process import PLUGIN_PARAMETERS, Message, shared
@@ -261,7 +261,7 @@ def test_shortcuts_open_external_editors_without_replacing_tracks(desk, monkeypa
     sound = GENERATORS["euclidean-drone"].create()
     window.set_sound(sound)
     before = len(view.model.tracks)
-    menu = next(action.menu() for action in window.menuBar().actions() if action.text() == "&Sound")
+    menu = next(menu for menu in window.menuBar().findChildren(QMenu) if menu.title() == "&Sound")
     next(action for action in menu.actions() if action.text() == "Euclidean Drone…").trigger()
     desk.wait(lambda: opened)
     spec = view.track().plugin_instrument
