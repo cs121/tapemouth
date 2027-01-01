@@ -23,6 +23,16 @@
 
 Unter **Settings → MIDI Devices…** den Eingang wählen, dann eine Instrumentenspur anklicken. Manche Keyboards lassen sich nur von einem Programm gleichzeitig benutzen.
 
+## Instrument lädt nicht herunter
+
+- **Settings → Sound Library…** zeigt den Stand. Bei **Failed** nennt der Mauszeiger darüber den Grund.
+- Ein neuer Versuch setzt dort fort, wo der Download stehen blieb.
+- Steht unten **Not enough space**, weniger Instrumente ankreuzen oder Platz schaffen.
+
+## Ein Klang fehlt nach dem Öffnen
+
+Ein Plug-in eines anderen Herstellers ist nicht installiert. Der Slot behält seine Einstellungen. Plug-in installieren, **Settings → Plug-in Manager…** neu suchen lassen.
+
 ## Fehler melden
 
-**Help → Report a Problem…** öffnet die Seite des Projekts auf GitHub. Hilfreich sind Version, Windows-Version und die Schritte bis zum Fehler.
+**Help → Export Diagnostic Report…** schreibt eine Datei mit technischen Angaben, ohne etwas zu verschicken. **Help → Report a Problem…** öffnet die Seite des Projekts auf GitHub. Hilfreich sind Version, Windows-Version und die Schritte bis zum Fehler.

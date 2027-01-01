@@ -37,8 +37,8 @@ def songwriter():
         audio("Lead Vocal", ("Voice", "Pop Lead"), reverb_send=0.15),
         audio("Backing Vocal", ("Voice", "Backing Vocals"), gain_db=-6, reverb_send=0.25),
         audio("Acoustic Guitar", ("Guitar", "Acoustic"), gain_db=-3),
-        instrument("Keys", "Keys", "Synth E-Piano", gain_db=-3, reverb_send=0.15),
-        instrument("Bass", "Bass", "Synth String Bass", gain_db=-3),
+        instrument("Keys", "Keys", "Rhodes Piano", gain_db=-3, reverb_send=0.15),
+        instrument("Bass", "Bass", "Upright Bass", gain_db=-3),
         instrument("Drums", "Drum Kit", "Studio Kit"),
     ], master_effects=strip("Mastering", "Song Balanced"))
 
@@ -178,7 +178,7 @@ def rainy_tape():
     tune = (((0.5, 0.5, 77), (1, 1, 76), (2.5, 1.2, 72)), ((0.5, 1, 71), (2, 0.5, 74), (2.5, 1, 76)),
             ((1, 0.5, 79), (1.5, 0.5, 76), (2, 1.8, 74)), ((0.5, 0.5, 72), (1, 0.5, 74), (1.5, 2, 69)))
     drums = instrument("Lo-Fi Kit", "Drum Kit", "Lo-Fi Kit", gain_db=-2, color=4)
-    keys = instrument("E-Piano", "Keys", "Synth E-Piano", configured("stereo_delay", "Vocal Depth"), gain_db=7,
+    keys = instrument("E-Piano", "Keys", "Rhodes Piano", configured("stereo_delay", "Vocal Depth"), gain_db=7,
                       reverb_send=0.12, color=1)
     bass = instrument("Bass", "Bass", "Deep Sub Bass", gain_db=-1.5, color=0)
     bells = instrument("Music Box", "Keys", "Synth Music Box", gain_db=7, pan=-0.2, reverb_send=0.3, color=3)
@@ -210,7 +210,7 @@ def gate_of_ash():
     tune = (((0, 2, 74), (2, 1, 77), (3, 1, 76)), ((0, 3, 74), (3, 1, 70)),
             ((0, 2, 72), (2, 1, 77), (3, 1, 81)), ((0, 3, 79), (3, 1, 76)))
     drone = instrument("Drone", "Pad", "Low Drone", gain_db=6, color=6)
-    strings = instrument("Strings", "Pluck", "Synth Steel String", gain_db=7, pan=-0.2, reverb_send=0.35, color=1)
+    strings = instrument("Strings", "Pluck", "Steel String Guitar", gain_db=7, pan=-0.2, reverb_send=0.35, color=1)
     pad = instrument("High Strings", "Pad", "Synth Strings", gain_db=4.5, pan=0.15, reverb_send=0.3, color=5)
     choir = instrument("Choir", "Pad", "Synth Choir", gain_db=4, reverb_send=0.35, color=2)
     brass = instrument("Brass", "Lead", "Synth Brass", gain_db=-2, reverb_send=0.3, color=3)

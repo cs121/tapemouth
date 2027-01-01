@@ -174,10 +174,12 @@ QComboBox::drop-down {{ border: 0; width: 16px; }}
 QComboBox QAbstractItemView {{
     background: {C['panel']}; border: 1px solid {C['border']}; selection-background-color: {C['accent']};
 }}
-QCheckBox::indicator {{
+QCheckBox::indicator, QAbstractItemView::indicator {{
     width: 13px; height: 13px; border: 1px solid {C['border']}; border-radius: 3px; background: {C['content']};
 }}
-QCheckBox::indicator:checked {{ background: {C['accent']}; }}
+QCheckBox::indicator:checked, QAbstractItemView::indicator:checked {{ background: {C['accent']}; }}
+QAbstractItemView::indicator {{ border-color: #6a6a6e; }}
+QAbstractItemView::indicator:indeterminate {{ background: {C['accent']}; border: 4px solid {C['content']}; width: 7px; height: 7px; }}
 QSlider {{ background: transparent; }}
 QSlider::groove:horizontal {{ height: 4px; background: {C['content']}; border-radius: 2px; }}
 QSlider::handle:horizontal {{
@@ -199,6 +201,7 @@ QLabel[heading="true"] {{
     color: {C['text_dim']}; font-size: 8pt; font-weight: 600; letter-spacing: 1px;
     padding: 8px 0 3px 0; border-bottom: 1px solid {C['line']};
 }}
+QDialog > QLabel {{ background: transparent; }}
 QLabel[hint="true"] {{ color: {C['text_dim']}; }}
 QFrame#PanelBar {{ background: {C['panel']}; border-bottom: 1px solid {C['border']}; }}
 QFrame#PanelBar QLabel {{ background: transparent; }}

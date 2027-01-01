@@ -8,9 +8,24 @@
 4. Mit **X** den Mixer öffnen und Fader bewegen.
 5. **Strg+Z** nimmt jeden Schritt zurück.
 
-**Help → Take the Tour** führt durch dieselben Schritte und hebt die passenden Stellen im Fenster hervor.
+[Take the Tour](lesson:First%20Steps) führt durch dieselben Schritte und hebt die passenden Stellen im Fenster hervor. Jeder Schritt wartet, bis er ausgeführt ist. **Next** überspringt ihn.
 
-**Help → Lessons** enthält weitere Lektionen: Beat bauen, aufnehmen, arrangieren, mischen und Audio bearbeiten. Jeder Schritt wartet, bis er ausgeführt ist. **Next** überspringt ihn.
+Weitere Lektionen und Anleitungen bis zum fertigen Song stehen unter [Tutorials](chapter:tutorials).
+
+## Das Fenster
+
+| Bereich | Taste | Wofür |
+| --- | --- | --- |
+| Control Bar, oben | | Wiedergabe, Aufnahme, Tempo, Tonart |
+| Spuren, Mitte | | der Song: Zeilen sind Spuren, Blöcke sind Regionen |
+| Library, links | **Y** | Klänge für die gewählte Spur |
+| Inspector, links | **I** | Einstellungen der gewählten Region und Spur |
+| Smart Controls, unten | **B** | die wichtigsten Regler des Klangs |
+| Mixer, unten | **X** | Lautstärke und Effekte aller Spuren |
+| Editor, unten | **E** | Noten oder Wellenform der gewählten Region |
+| Browser, rechts | **O** | Loops, Dateien und Listen |
+
+Die Lektion [Know the Window](lesson:Know%20the%20Window) zeigt die Bereiche der Reihe nach.
 
 ## Ein eigenes Projekt beginnen
 
@@ -28,4 +43,5 @@
 
 - **Strg+Umschalt+P** öffnet die Befehlssuche. Ein Teil des Namens genügt, Eingabe führt den Befehl aus.
 - **F1** öffnet dieses Handbuch an der Stelle, die zum Bereich unter dem Mauszeiger passt.
+- [Begriffe](chapter:begriffe) erklärt Fachwörter wie Bus, Send oder LUFS.
 - Jeder Knopf erklärt sich, wenn der Mauszeiger kurz darauf stehen bleibt.

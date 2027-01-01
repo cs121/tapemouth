@@ -285,12 +285,22 @@ def spiccato(samples, folder):
             for zone in program(samples, folder / f"{name}.sfz", 0.9, low=low, high=high)]
 
 
+def levelled(samples, zones, level):
+    """Every recording as loud as the others while it is held, in dB."""
+    made = []
+    for zone in zones:
+        sound, _ = sf.read(samples.path_for(zone.sample_id), dtype="float64", always_2d=True)
+        loudness = 10 * np.log10(np.mean(sound[zone.loop_start:zone.loop_end] ** 2))
+        made.append(zone.model_copy(update=dict(gain_db=level - loudness)))
+    return made
+
+
 def horns(samples, folder):
     trumpets = program(samples, folder / "TrumpetSus.sfz", 4, (1.2, 3.6), low=53, pan=0.25, low_velocity=1, high_velocity=127)
     trombones = program(samples, folder / "TromboneSus.sfz", 4, (1.2, 3.6), high=66, pan=-0.25, low_velocity=1, high_velocity=127)
     loud = [[zone for zone in zones if not any(other.sample_id != zone.sample_id and other.low == zone.low and other.gain_db > zone.gain_db
                                                for other in zones)] for zones in (trumpets, trombones)]
-    return loud[0] + loud[1]
+    return levelled(samples, loud[0] + loud[1], -8)
 
 
 def wood_blocks(samples, folder):

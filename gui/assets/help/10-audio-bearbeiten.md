@@ -10,7 +10,6 @@ Im Menü der Region:
 
 - **Adapt Project Tempo to Region** übernimmt das Tempo der Aufnahme für das Projekt.
 - **Fit Region to Project Tempo** dehnt die Aufnahme auf das Projekttempo.
-
 - **Follow Project Tempo On/Off** dehnt die Region künftig mit, wenn sich das Projekttempo ändert.
 
 Schwankt das Tempo der Aufnahme, bekommt das Projekt passende Tempowechsel, oder die Schläge rücken auf das Raster.
@@ -41,6 +40,14 @@ Die Trennung dauert ungefähr so lange wie die Aufnahme. **Cancel** bricht sie a
 ## Tonhöhe
 
 **Studio → Flex Pitch…** (Menü über den Spuren) zeigt die erkannten Töne einer einstimmigen Aufnahme. Töne nach oben oder unten ziehen korrigiert sie, die Länge bleibt gleich.
+
+## In der Wellenform arbeiten
+
+**E** oder ein Doppelklick auf die Region öffnet den Editor. Einen Bereich mit der Maus wählen, dann:
+
+- **Silence**, **Reverse**, **Normalize** und **Trim** bearbeiten ihn. Die Datei bleibt unverändert, **Strg+Z** geht zurück.
+- **Noise Reduction** nimmt Rauschen heraus: eine Stelle nur mit Rauschen wählen, **Use Selection as Noise Profile**. Dann den ganzen Abschnitt wählen und **Apply to Selection**.
+- **Slice / Loop** → **Auto Slice…** zerlegt einen Beat in seine Schläge. **Send to Sampler** legt sie auf Pads.
 
 ## Aufräumen
 

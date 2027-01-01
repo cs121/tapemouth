@@ -9,6 +9,8 @@ import json
 from pathlib import Path, PureWindowsPath
 import posixpath
 import shutil
+from time import sleep
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -142,20 +144,17 @@ PACKS = (
     *source("freepats/ocarina1", "241bdfde388624d9ea598ac183c3e50071c89924", "Ocarina by the FreePats project, CC0 1.0",
             ("Winds & Brass", "Ocarina", "Ocarina 20241002.sfz", 4)),
 )
-# Computed imitations and the recorded instrument that takes their place as soon as it is installed
-STAND_INS = {
-    "Synth E-Piano": "Rhodes Piano", "Tine Piano": "Rhodes Piano", "Reed Piano": "Wurlitzer Piano", "Harpsi Wire": "Harpsichord",
-    "Cathedral Organ": "Pipe Organ", "Harmonium": "Button Accordion", "Synth Marimba": "Marimba",
-    "Synth String Bass": "Upright Bass", "Round Finger Bass": "Electric Bass",
-    "Synth Clean Electric": "Electric Guitar", "Synth Crunch Guitar": "Distortion Guitar", "Synth Lead Guitar": "Distortion Guitar",
-    "Synth Steel String": "Steel String Guitar", "Synth Banjo": "Guitar Banjo",
-    "Synth Ensemble": "Violin Section", "Synth Solo Violin": "Solo Violin", "Synth Solo Cello": "Solo Cello",
-    "Synth Tremolo Strings": "Tremolo Strings", "Synth Pizzicato": "Pizzicato Strings", "Synth Harp": "Concert Harp",
-    "Synth Koto": "Dan Tranh", "Sitar Wire": "Sitar",
-    "Synth Flute": "Flute", "Synth Clarinet": "Clarinet", "Synth Oboe": "Oboe", "Synth Saxophone": "Tenor Saxophone", "Synth Trumpet": "Trumpet",
-    "Synth French Horns": "French Horn", "Synth Low Brass": "Trombone", "Synth Harmonica": "Harmonica",
-    "Synth Vibraphone": "Vibraphone", "Synth Xylophone": "Xylophone", "Synth Kalimba": "Kalimba", "Synth Glockenspiel": "Glockenspiel",
-    "Tubular Church": "Tubular Bells",
+# What plays instead of a recorded instrument that is not installed: the closest sound that comes with the program
+SUBSTITUTES = {
+    "Rhodes Piano": "Felt Keys", "Wurlitzer Piano": "Phase Piano", "Harpsichord": "Synth Clav", "Pipe Organ": "Synth Organ",
+    "Button Accordion": "Slow Rotor Organ", "Harmonica": "Slow Rotor Organ", "Electric Bass": "Picked Bass", "Upright Bass": "Muted Bass",
+    "Electric Guitar": "Synth Nylon String", "Distortion Guitar": "Synth Palm Mute", "Steel String Guitar": "Synth Twelve String",
+    "Guitar Banjo": "Synth Ukulele", "Violin Section": "Tape Strings", "Solo Violin": "Tape Strings", "Solo Cello": "Tape Strings",
+    "Tremolo Strings": "Tape Strings", "Pizzicato Strings": "Synth Spiccato", "Concert Harp": "Harp Cloud", "Dan Tranh": "Koto Dream",
+    "Sitar": "Koto Dream", "Flute": "Synth Pan Flute", "Clarinet": "Synth Pan Flute", "Oboe": "Synth Pan Flute",
+    "Tenor Saxophone": "Synth Horn Section", "Trumpet": "Synth Horn Section", "French Horn": "Synth Horn Section",
+    "Trombone": "Synth Horn Section", "Marimba": "Marimba Pluck", "Xylophone": "Marimba Pluck", "Vibraphone": "Celeste Synth",
+    "Glockenspiel": "Celeste Synth", "Kalimba": "Synth Music Box", "Tubular Bells": "Synth Bells",
 }
 CATEGORIES = ("Piano", "Keys", "Bass", "Guitar", "Strings", "Winds & Brass", "Mallets", "Lead", "Pad", "Pluck", "Game FX", "Drum Kit")
 
@@ -168,13 +167,37 @@ def fetch(url, limit=MAX_FILE):
     return data
 
 
-def listing(pack):
-    """Return {path: (checksum, size)} of the pinned version."""
-    url = f"https://api.github.com/repos/{pack.repository}/git/trees/{pack.version}?recursive=1"
+@lru_cache(maxsize=32)
+def listing_of(repository, version):
+    """Many instruments share a repository, and GitHub answers only 60 of these questions an hour."""
+    url = f"https://api.github.com/repos/{repository}/git/trees/{version}?recursive=1"
     answer = json.loads(fetch(url))
     if answer.get("truncated"):
         raise ValueError("The file list of the sound library is incomplete.")
     return {entry["path"]: (entry["sha"], entry["size"]) for entry in answer["tree"] if entry["type"] == "blob"}
+
+
+def listing(pack):
+    """Return {path: (checksum, size)} of the pinned version."""
+    return listing_of(pack.repository, pack.version)
+
+
+def space(packs):
+    """(bytes that installing takes, bytes that are free). The files of one instrument exist twice while it is installed."""
+    sizes = [pack.megabytes * 1_000_000 for pack in packs]
+    folder = sounds_root()
+    while not folder.exists():
+        folder = folder.parent
+    return sum(sizes) + max(sizes, default=0), shutil.disk_usage(folder).free
+
+
+def pause(error, attempt, cancelled):
+    """Wait before the next attempt, as long as a busy server asks for."""
+    asked = error.headers.get("Retry-After", "") if isinstance(error, urllib.error.HTTPError) else ""
+    for _ in range(4 * min(60, int(asked)) if asked.isdigit() else 2 ** attempt):
+        if cancelled is not None and cancelled():
+            return
+        sleep(0.25)
 
 
 def checksum(data):
@@ -204,9 +227,10 @@ def download(pack, names, files, folder, progress=None, cancelled=None):
             try:
                 data = fetch(url)
                 break
-            except OSError:
+            except OSError as error:
                 if attempt == 3 or cancelled is not None and cancelled():
                     raise
+                pause(error, attempt, cancelled)
         if checksum(data) != expected:
             raise ValueError(f"The downloaded file does not match its checksum: {name}")
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -265,15 +289,17 @@ def parsed(path, changed):
 
 
 def default_patch(category, name=None):
-    """(instrument, effects) of a built-in sound, or the recording that takes its place."""
-    built_in = next(entry for entry in PATCHES[category] if name in (None, entry[0].patch))
-    names = built_in[0].patch, STAND_INS.get(built_in[0].patch)
-    for library in libraries():
-        for recorded in filter(None, names):
+    """(instrument, effects) of a sound, or of its substitute when it is a recorded instrument that is not installed."""
+    name = name or ("Rhodes Piano" if category == "Keys" else PATCHES[category][0][0].patch)
+    for wanted in filter(None, (name, SUBSTITUTES.get(name))):
+        for library in libraries():
             with suppress(OSError, ValueError):  # not there, or damaged
-                entry = library.load(recorded)
+                entry = library.load(wanted)
                 return entry.instrument, entry.effects
-    return built_in
+        for entry in (entry for entries in PATCHES.values() for entry in entries):
+            if entry[0].patch == wanted:
+                return entry
+    raise ValueError(f"There is no sound called {name}.")
 
 
 def libraries():
@@ -296,7 +322,7 @@ def available_patches():
             continue
         found[categories.get(name, "Drum Kit" if entry.instrument.kind == "drums" else "Keys")].append((entry.instrument, entry.effects))
         replaced.add(entry.instrument.patch)
-    return {category: [*recorded, *(item for item in PATCHES.get(category, ()) if replaced.isdisjoint((item[0].patch, STAND_INS.get(item[0].patch))))]
+    return {category: [*recorded, *(item for item in PATCHES.get(category, ()) if item[0].patch not in replaced)]
             for category, recorded in found.items()}
 
 
@@ -341,6 +367,8 @@ class SoundLibrary:
             cache.remove(path)
 
     def install(self, pack, progress=None, cancelled=None):
+        if cancelled is not None and cancelled():
+            raise ValueError("Download cancelled.")
         folder = self.root / "downloads" / pack.name
         files = listing(pack)
         fetch_mappings(pack, files, folder, cancelled)

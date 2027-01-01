@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.6.0 (2027-01-01)
+
+- **Alle Instrumente auf einmal laden**: Beim ersten Start bietet Tapemouth an, alle 57 aufgenommenen Instrumente herunterzuladen (6 GB). Später geht das jederzeit unter **Settings → Sound Library…** oder unten in der Library, ganz oder in Auswahl. Geladen wird im Hintergrund, nach einem Neustart geht es weiter.
+- **Mehr Hilfe**: Vier neue Lektionen zeigen das Fenster, Noten, Klänge und Soundeffekte für Spiele. Sechs Tutorials führen bis zum fertigen Ergebnis (**Help → Lessons → All Tutorials**). Neue Kapitel im Handbuch: Songs aufbauen, Sounds für Spiele, Umstieg von Logic Pro und Begriffe. Links im Handbuch öffnen Kapitel und starten Lektionen.
+- **Keine Nachahmungen mehr**: 35 berechnete Klänge, zu denen es eine Aufnahme gibt, stehen nicht mehr in der Library, etwa Synth Flute und Synth Saxophone. Vorlagen, Loops und MIDI-Import nehmen die Aufnahme. Ist sie nicht installiert, spielt ein ähnlicher mitgelieferter Klang. Alte Projekte klingen wie bisher.
+- **Synth Horn Section**: Tiefe Töne waren bis zu 20 dB zu leise, jetzt sind alle Lagen ähnlich laut.
+
 ## 2.5.0 (2027-01-01)
 
 - **Aufgeräumte Plug-in-Fenster**: **Motion** blendet Kurven und Spielquellen ein und aus, bei Effekten sind sie anfangs eingeklappt. Vintage Keys zeigt nur die Regler des gewählten Instruments, Vault Resonance hat zwei Seiten, Script FX bricht lange Zeilen um, und Motion FX zeigt seine Effektwahl als Menüs.

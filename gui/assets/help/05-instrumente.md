@@ -4,6 +4,10 @@
 
 **Y** öffnet die Library. Ein Klick lädt den Patch auf die gewählte Spur. Aufgenommene Instrumente wie Klavier, Streicher und Schlagzeug lassen sich dort nachladen, die Größe steht vor dem Laden dabei. Beim ersten Spielen entpackt das Programm die Aufnahmen, das braucht ein Mehrfaches dieses Platzes. Rechtsklick → **Delete Download…** entfernt ein geladenes Instrument und seine entpackten Aufnahmen wieder.
 
+**Settings → Sound Library…** lädt alle aufgenommenen Instrumente auf einmal oder die angehakten. Der Knopf unten in der Library öffnet dasselbe Fenster und zeigt den Fortschritt. Du kannst dabei weiterarbeiten. Nach einem Neustart geht ein unterbrochener Download weiter.
+
+Fehlt ein Instrument, das eine Vorlage, ein Loop oder eine MIDI-Datei braucht, spielt ein ähnlicher mitgelieferter Klang.
+
 **B** zeigt die Smart Controls: die wichtigsten Regler des Klangs auf einen Blick. **Edit Instrument…** öffnet alle Regler.
 
 ## Loops
@@ -23,8 +27,9 @@ Ziehen oder Doppelklick fügt ihn ein. Auf einer passenden Instrumentenspur wird
 
 | Wunsch | Weg |
 | --- | --- |
-| eigener Synthesizer-Klang | Instrument-Fenster: zwei Oszillatoren, zwei Filter, Hüllkurven, LFOs |
-| Orgel oder eigenes Obertonspektrum | Oszillator auf **Wavetable**, dann **Draw Harmonics** |
+| eigener Synthesizer-Klang | **Sound → HELIX…** |
+| Synthesizer unter eine Aufnahme mischen | Instrument-Fenster, Tab **Synth Layer**, Regler **Layer** aufdrehen |
+| eigenes Obertonspektrum | dort einen Oszillator auf **Wavetable** stellen, dann **Draw Harmonics** |
 | Klangfläche aus einer Aufnahme | Sampler, Tab **Filter & Modulation**, **Granular** |
 | eine Aufnahme in eine andere verwandeln | Sampler, **Morph With…**, dann den Regler **Morph** drehen |
 | Orgel, E-Piano oder Clav | **Sound → Vintage Keys…** |
@@ -34,6 +39,18 @@ Ziehen oder Doppelklick fügt ihn ein. Auf einer passenden Instrumentenspur wird
 | eigenes Schlagzeug | **Edit Drum Kit…** in den Smart Controls |
 | Instrument eines anderen Herstellers | Instrument-Slot im Kanalzug → **VST3 / AU** |
 
+## Einen Klang anpassen
+
+| Der Klang ist | Regler |
+| --- | --- |
+| zu hell oder zu dumpf | **Cutoff** |
+| zu hart am Anfang | **Attack** länger |
+| zu kurz nach dem Loslassen | **Release** länger |
+| zu starr | Instrument-Fenster, **Add Modulation**: ein LFO bewegt zum Beispiel das Filter |
+| zu dünn | **Add Effect** in den Smart Controls: Chorus oder Reverb |
+
+Geführt geht es mit der Lektion [Shape a Sound](lesson:Shape%20a%20Sound).
+
 ## Eigene Klänge behalten
 
-**Save** in der Library legt den Klang samt Effekten unter **User** ab.
+**Save…** in der Library legt den Klang samt Effekten unter **User** ab.

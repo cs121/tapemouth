@@ -94,6 +94,7 @@ def run(check=False, project=None):
         window.arrangement.open_midi()
         if project:
             window.open_path(Path(project))
+        QTimer.singleShot(500, window.arrangement.library.welcome)
     if check:
         def finish(result):
             window.show_render(result)

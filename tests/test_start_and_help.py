@@ -3,15 +3,23 @@
 import io
 import json
 import os
+from pathlib import Path
+import re
+from urllib.parse import unquote
 
 import numpy as np
 import pytest
+from PySide6.QtCore import QUrl
 
 from audio.engine_session import render_mix
-from gui.help import CHAPTERS, CommandSearch, chapters
+from audio.generators.registry import RECIPE_GENERATORS
+from gui.help import CHAPTERS, CommandSearch, chapters, key_text
 from gui.lessons import LESSONS
+from gui.plugins import configured
 from gui.starters import DEMOS, TEMPLATES
-from models.arrangement import Arrangement
+from models.arrangement import Arrangement, MidiNote
+from models.instrument import Modulation
+from models.midi_fx import MidiFx
 from models.preset import ExportSettings
 from services import desktop_integration
 from test_tracks_workspace import desk  # noqa: F401
@@ -62,6 +70,62 @@ def test_the_manual_covers_the_window_and_finds_words(desk):  # noqa: F811
     assert "Aufnehmen" in shown and "Automation" not in shown
     window.open_manual("tastenbefehle")
     assert "Ctrl+Shift+P" in window.manual.page.toPlainText()
+    window.manual.close()
+
+
+def test_the_manual_names_only_what_exists(desk):  # noqa: F811
+    """Links lead somewhere, and menu entries, buttons and keys are written as the program shows them."""
+    window, pages = desk.window, chapters()
+    for key, (_, text) in pages.items():
+        for kind, target in re.findall(r"\]\((lesson|chapter):([^)]*)\)", text):
+            chapter, _, heading = unquote(target).partition("/")
+            if kind == "lesson":
+                assert chapter in LESSONS, (key, chapter)
+            else:
+                assert chapter in pages and (not heading or f"# {heading}\n" in pages[chapter][1]), (key, chapter, heading)
+
+    window.open_starter("Neon Drive", DEMOS["Neon Drive"][1])
+    menus = {(path.split("  ›  ")[0], label) for label, path, _ in CommandSearch.collect(window)}
+    bar = {path for path, _ in menus}
+    menus |= {(path.split("  ›  ")[0], part) for _, path, _ in CommandSearch.collect(window) for part in path.split("  ›  ")[1:]}
+    table = window.commands
+    keys = {key.strip() for name in table.commands for key in key_text(table, name).split(", ") if key.strip()} | {","}
+    keys |= {key.replace("Backspace", "Del") for key in keys}
+    german = {"Strg": "Ctrl", "Umschalt": "Shift", "Leertaste": "Space", "Eingabe": "Return", "Rechts": "Right", "Entf": "Del"}
+    held = {"Ctrl", "Alt", "Shift"}  # while the mouse is used
+    stressed = {"Vorlage.", "Leer.", "Vorhandene Dateien.", "Lektionen", "zweiten", "oberen Teil des Lineals", "unteren Teil",
+                "In der Mitte", "Rechts"}
+    source = "\n".join(path.read_text("utf-8") for folder in ("gui", "audio", "app", "native")
+                       for path in Path(folder).rglob("*") if path.suffix in (".py", ".cpp", ".h"))
+    wrong = []
+    for key, (_, text) in pages.items():
+        for bold in re.findall(r"\*\*([^*]+)\*\*", text):
+            steps = [step.strip().rstrip("…") for step in bold.split("→")]
+            if steps[0] in bar and len(steps) > 1:
+                wrong += [(key, bold)] * any((steps[0], step) not in menus for step in steps[1:])
+            elif re.fullmatch(r"(Strg|Alt|Umschalt)(\+\S+)*|[A-Z]|Leertaste|Eingabe", bold):
+                name = "+".join(german.get(part, part) for part in bold.split("+"))
+                wrong += [(key, bold)] * (name not in keys | held)
+            elif bold not in stressed and not re.search("[äöüß]", bold):
+                wrong += [(key, bold)] * any(step not in source for step in steps)
+    assert not wrong, '\n'.join(map(str, wrong))
+
+
+def test_links_in_the_manual(desk):  # noqa: F811
+    window = desk.window
+    window.mark_saved(None)
+    window.open_manual("tutorials")
+    manual = window.manual
+    manual.follow(QUrl("chapter:tutorials/Musikschleife%20f%C3%BCr%20ein%20Spiel"))
+    assert manual.page.textCursor().block().text() == "Musikschleife für ein Spiel"
+    manual.follow(QUrl("chapter:begriffe"))
+    assert "Side Chain" in manual.page.toPlainText()
+    manual.follow(QUrl("lesson:Know%20the%20Window"))
+    assert window.tour.title.text() == "The tracks" and manual.isHidden() and window.arrangement.model.tracks
+    window.tour.finish()
+    window.workspaces.setCurrentIndex(1)
+    window.help_here()
+    assert window.manual.page.toPlainText().startswith("Sounds für Spiele")
     window.manual.close()
 
 
@@ -150,6 +214,86 @@ def test_the_beat_lesson_can_be_followed_to_the_end(desk):  # noqa: F811
     done(6)
     tour.advance()
     assert window.tour is None and not desk.errors
+
+
+def follow(desk, lesson, actions):  # noqa: F811
+    """Do what every step asks for. Each one must take the lesson exactly one step further."""
+    window = desk.window
+    window.play_audio = lambda *_, **__: None
+    window.resize(1480, 920)
+    window.show()
+    window.mark_saved(None)
+    window.start_tour(lesson)
+    tour = window.tour
+    tour.clock.stop()
+    for number, action in enumerate(actions, 1):
+        assert tour.step == number - 1, tour.title.text()
+        action()
+        tour.watch()
+        tour.watch()  # must not run ahead
+        assert tour.step == number, f"{tour.title.text()} after step {number}"
+    assert tour.step == len(tour.steps) - 1
+    tour.advance()
+    assert window.tour is None and not desk.errors
+
+
+def test_the_window_lesson(desk):  # noqa: F811
+    view, commands = desk.view, desk.window.commands
+    follow(desk, "Know the Window", (
+        lambda: view.select(1, 0), lambda: desk.window.tour.advance(),
+        *(commands[name].trigger for name in ("library", "inspector", "smart", "mixer", "editors", "browser"))))
+
+
+def test_the_notes_lesson(desk):  # noqa: F811
+    view = desk.view
+
+    def notes(**update):
+        def run():
+            clip = view.model.tracks[2].clips[0]
+            old = clip.notes or [MidiNote(pitch=60, start=0, length=1, velocity=90)]
+            view.edit_clip(2, 0, clip.model_copy(update={"notes": [note.model_copy(update=update) for note in old]}))
+        return run
+
+    def arpeggiator():
+        view.model.tracks[2].midi_fx = [MidiFx(kind="arpeggiator")]
+
+    def draw():
+        view.draw_region(2, 0, None)
+        assert view.current_panel() == "piano"
+        view.select(2, 0)
+
+    follow(desk, "Write Notes", (draw, notes(), notes(length=2), notes(velocity=40), notes(pitch=62), arpeggiator))
+
+
+def test_the_sound_lesson(desk):  # noqa: F811
+    view = desk.view
+
+    def turn(**update):
+        def run():
+            track = view.model.tracks[0]
+            track.instrument = track.instrument.model_copy(update=update)
+        return run
+
+    def space():
+        view.model.tracks[0].effects = [*view.model.tracks[0].effects, configured("reverb", "Vocal Plate")]
+
+    follow(desk, "Shape a Sound", (
+        turn(patch="Other"), lambda: view.show_panel("smart"), turn(cutoff=500), turn(attack=0.3),
+        turn(modulations=[Modulation(source="lfo 1", target="cutoff", amount=0.2)]), space))
+
+
+def test_the_game_sound_lesson(desk, monkeypatch):  # noqa: F811
+    window = desk.window
+
+    def recipe():
+        window.replace_sound(next(recipe for recipe in RECIPE_GENERATORS.values() if recipe.name == "Sword Impact").create())
+
+    def louder():
+        window.sound.layers[0].gain_db -= 1
+
+    monkeypatch.setattr("gui.main_window.QInputDialog.getDouble", lambda *_: (0.5, True))
+    follow(desk, "Make a Game Sound", (
+        window.commands["show_designer"].trigger, recipe, lambda: window.render_info.setText("1 s"), louder, window.randomize))
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows registry")

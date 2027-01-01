@@ -13,6 +13,7 @@ from pydantic import ValidationError
 import services.sound_library as library
 from audio.engine_session import render_mix
 from audio.patches import PATCHES
+from gui.loops import LOOPS
 from audio.session import session_tracks
 from audio.sampler import MAPS, detect_note, find_loop, map_files, note_in
 from audio.samples.sample_loader import SampleLibrary
@@ -351,7 +352,7 @@ def test_instrument_window_edits_the_track(desk, tmp_path):
 def test_an_installed_recording_becomes_the_default(samples, tmp_path, monkeypatch):
     monkeypatch.setenv("AETHERFORGE_SOUNDS", str(tmp_path / "sounds"))
     monkeypatch.setattr("sys._MEIPASS", str(tmp_path), raising=False)  # without the recordings of this folder
-    built_in = PATCHES["Keys"][0][0]
+    built_in = next(inst for inst, _ in PATCHES["Keys"] if inst.patch == library.SUBSTITUTES["Rhodes Piano"])
     assert library.default_patch("Keys")[0] is built_in and library.default_patch("Bass", "808 Sub")[0].patch == "808 Sub"
     zone = Zone(sample_id=tone(library.SoundLibrary().samples, tmp_path, 440), root=69)
     recorded = library.Patch(instrument=Instrument(patch=built_in.patch, sample_map=SampleMap(zones=[zone]), **HELD))
@@ -378,26 +379,27 @@ def test_recordings_that_come_with_the_program(samples, tmp_path, monkeypatch):
         assert np.abs(play(found[0], [(69, 0, 1, 100)], samples)).max() > 0.01
     assert shipped.names() == ["Warm Pad"]
 
-def test_a_recorded_instrument_hides_its_imitation(samples, tmp_path, monkeypatch):
+def test_a_recorded_instrument_replaces_its_substitute(samples, tmp_path, monkeypatch):
     monkeypatch.setenv("AETHERFORGE_SOUNDS", str(tmp_path / "sounds"))
     monkeypatch.setattr("sys._MEIPASS", str(tmp_path), raising=False)
     computed, packs = {inst.patch for entries in PATCHES.values() for inst, _ in entries}, {pack.name for pack in library.PACKS}
-    assert set(library.STAND_INS) <= computed and set(library.STAND_INS.values()) <= packs and not computed & packs
+    assert set(library.SUBSTITUTES) <= packs and set(library.SUBSTITUTES.values()) <= computed and not computed & packs
+    for name in (loop.patch[1] for loop in LOOPS if hasattr(loop, "patch")):
+        assert name in computed or name in library.SUBSTITUTES, name
     own = library.SoundLibrary()
     own.patches.mkdir(parents=True)
     zone = Zone(sample_id=tone(own.samples, tmp_path, 440), root=69)
     recorded = library.Patch(instrument=Instrument(patch="Flute", sample_map=SampleMap(zones=[zone]), **HELD))
-    assert "Synth Flute" in {inst.patch for inst, _ in library.available_patches()["Winds & Brass"]}
+    assert library.default_patch("Winds & Brass", "Flute")[0].patch == "Synth Pan Flute"
     (own.patches / "Flute.json").write_text(recorded.model_dump_json(), encoding="utf-8")
-    names = {inst.patch for inst, _ in library.available_patches()["Winds & Brass"]}
-    assert "Flute" in names and "Synth Flute" not in names
-    assert library.default_patch("Winds & Brass", "Synth Flute")[0].patch == "Flute"
+    assert library.default_patch("Winds & Brass", "Flute")[0].patch == "Flute"
+    assert "Flute" in {inst.patch for inst, _ in library.available_patches()["Winds & Brass"]}
 
 
 def test_every_default_sound_replaces_a_computed_one():
     computed = {inst.patch: inst for entries in PATCHES.values() for inst, _ in entries}
     names = [name for sounds in default_sounds.SOUNDS.values() for name in sounds]
-    assert len(names) == len(set(names)) and set(names) | set(library.STAND_INS) == set(computed)
+    assert len(names) == len(set(names)) and set(names) == set(computed)
     assert set(default_sounds.SOUNDS) <= {*default_sounds.SOURCES, *default_sounds.MADE, *default_sounds.MODELS}
     assert all(len(version) == 40 for _, version, _, _ in default_sounds.SOURCES.values())
     zones = [Zone(sample_id="0" * 64, low=low, high=low + 11, root=low + 6, turn=turn, turns=3) for low in (36, 48, 60) for turn in range(3)]

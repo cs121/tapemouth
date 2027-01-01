@@ -1,9 +1,11 @@
 """Library: patches for instrument tracks and channel strip settings for audio tracks."""
 
+from contextlib import suppress
+import json
 from pathlib import Path
 from threading import Event
 
-from PySide6.QtCore import QSize, Qt, QThreadPool, QTimer
+from PySide6.QtCore import QSize, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QMenu, QMessageBox, QPushButton, QVBoxLayout
 
 from audio.patches import Patch
@@ -11,6 +13,7 @@ from audio.stream_cache import cache_for
 from gui.chrome import caption
 from gui.icons import icon
 from gui.plugins import SettingsStore, channel_settings
+from gui.sound_manager import SoundManager, offer_sounds
 from gui.track_icons import CATEGORY_ICONS
 from gui.worker import Worker
 from services.project_pack import sample_keys
@@ -40,6 +43,8 @@ class Download:
 
 
 class LibraryPanel(QFrame):
+    downloads_changed = Signal()
+
     def __init__(self, view, root):
         super().__init__()
         self.setObjectName("SidePanel")
@@ -48,6 +53,11 @@ class LibraryPanel(QFrame):
         self.instrument = None
         self.shown = None
         self.downloads = {}  # by the name of the pack
+        self.batch = {}  # {name of a pack: megabytes} since the queue was last empty
+        self.failed = {}  # {name of a pack: message}
+        self.quiet = False  # downloads that continue after a restart report problems without a dialog
+        self.closing = False
+        self.manager = None
         self.pool = QThreadPool(self)
         self.pool.setMaxThreadCount(1)
         self.progress_clock = QTimer(self)
@@ -92,6 +102,11 @@ class LibraryPanel(QFrame):
         buttons.addStretch()
         buttons.addWidget(save)
         layout.addLayout(buttons)
+        self.more = QPushButton("Sound Library…")
+        self.more.setIcon(icon("download"))
+        self.more.setToolTip("Download several recorded instruments at once")
+        self.more.clicked.connect(self.open_manager)
+        layout.addWidget(self.more)
 
     def show_track(self, row, track):
         instrument = track is None or track.kind == "instrument"
@@ -166,6 +181,46 @@ class LibraryPanel(QFrame):
             item = self.entries.item(index)
             if item.data(Qt.ItemDataRole.UserRole) == MISSING:
                 item.setText(self.missing_text(PACKS[item.data(Qt.ItemDataRole.UserRole + 1)]))
+        done, share = self.progress()
+        self.more.setText(f"Downloading {done + 1} of {len(self.batch)}  ·  {share:.0%}" if self.downloads else "Sound Library…")
+        self.downloads_changed.emit()
+
+    def progress(self):
+        """(finished instruments, share of all megabytes) of the running downloads."""
+        arrived = sum(megabytes * ((self.downloads[name].share or 0) if name in self.downloads else 1) for name, megabytes in self.batch.items())
+        return sum(name not in self.downloads for name in self.batch), arrived / max(1, sum(self.batch.values()))
+
+    # ------------------------------------------------------- all instruments at once
+    @property
+    def queue_file(self):
+        """What is still to be downloaded. The file also tells that the first start is over."""
+        return self.root / "sound-downloads.json"
+
+    def remember(self):
+        if not self.closing:
+            with suppress(OSError):  # then the downloads end with this session
+                atomic_write(self.queue_file, json.dumps([*self.downloads, *self.failed]).encode())
+
+    def welcome(self):
+        """Offer all recorded instruments on the first start, and later continue what was interrupted."""
+        missing = [pack for pack in PACKS if not SoundLibrary().installed(pack)]
+        try:
+            waiting = json.loads(self.queue_file.read_text("utf-8"))
+        except FileNotFoundError:
+            self.remember()
+            if missing and (answer := offer_sounds(self, missing)):
+                self.start(missing) if answer == "all" else self.open_manager(missing)
+        except (OSError, ValueError):  # damaged: nothing continues by itself
+            self.remember()
+        else:
+            self.start([pack for pack in missing if pack.name in waiting], quiet=True)
+
+    def open_manager(self, chosen=()):
+        if self.manager is None:
+            self.manager = SoundManager(self)
+        self.manager.choose(chosen or ())
+        self.manager.show()
+        self.manager.raise_()
 
     def download(self, pack):
         """Fetch an instrument in the background, or offer to stop it."""
@@ -182,25 +237,60 @@ class LibraryPanel(QFrame):
             QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel)
         if answer != QMessageBox.StandardButton.Ok:
             return
+        self.start([pack])
 
+    def start(self, packs, quiet=False):
+        """Fetch instruments one after the other in the background."""
+        packs = [pack for pack in packs if pack.name not in self.downloads]
+        if not packs:
+            return
+        if not self.downloads:
+            self.batch = {}
+        self.quiet = quiet
+        for pack in packs:
+            self.fetch(pack)
+        self.remember()
+        self.progress_clock.start()
+        self.show_progress()
+
+    def fetch(self, pack):
         running = self.downloads[pack.name] = Download(pack)
+        self.batch[pack.name] = pack.megabytes
+        self.failed.pop(pack.name, None)
         running.worker.signals.result.connect(lambda _: self.downloaded(pack), Qt.ConnectionType.QueuedConnection)
         running.worker.signals.error.connect(lambda text: self.downloaded(pack, text), Qt.ConnectionType.QueuedConnection)
         self.pool.start(running.worker)
-        self.progress_clock.start()
+
+    def stop_all(self):
+        """End every download. What was fetched stays, so that it can continue later."""
+        for running in self.downloads.values():
+            running.cancelled.set()
+        self.failed.clear()
         self.show_progress()
 
     def downloaded(self, pack, error=None):
         running = self.downloads.pop(pack.name)
+        stopped = running.cancelled.is_set()
+        if stopped:
+            self.batch.pop(pack.name, None)
+        elif error is not None:
+            self.failed[pack.name] = error
+        self.remember()
         if not self.downloads:
             self.progress_clock.stop()
         if error is None and self.instrument:
             self.content = available_patches()
         self.fill_entries()
-        if error is None or running.cancelled.is_set():
-            self.view.window.statusBar().showMessage(f"{'Installed' if error is None else 'Stopped downloading'} {pack.name}")
-        else:
-            self.view.window.fail(f"{pack.name}: {error}")
+        self.show_progress()
+        show = self.view.window.statusBar().showMessage
+        show(f"{'Installed' if error is None else 'Stopped downloading' if stopped else 'Could not download'} {pack.name}")
+        if self.failed and not self.downloads:
+            name, reason = next(iter(self.failed.items()))
+            text = f"{name}: {reason}"
+            if len(self.failed) > 1:
+                text = f"{len(self.failed)} instruments could not be downloaded. {text}"
+            text += "\n\nSound Library… continues where it stopped."
+            show(text.replace("\n\n", " ")) if self.quiet else self.view.window.fail(text)
 
     def downloaded_here(self, item):
         return bool(self.instrument) and item.data(Qt.ItemDataRole.UserRole) not in (USER, MISSING) and item.text() in SoundLibrary().names()
@@ -232,7 +322,8 @@ class LibraryPanel(QFrame):
             self.view.window.statusBar().showMessage(f"Deleted {name}")
 
     def stop_downloads(self):
-        """Before the window closes. What was fetched stays for the next time."""
+        """Before the window closes. The next start continues."""
+        self.closing = True
         for running in self.downloads.values():
             running.cancelled.set()
         self.pool.waitForDone(10_000)

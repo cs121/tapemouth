@@ -5,6 +5,8 @@ True, or anything but False that differs from the beginning of the step."""
 
 from gui.starters import DEMOS, TEMPLATES
 
+DESIGNER = 1  # the workspace of the Sound Designer
+
 
 def regions(view):
     return [clip for track in view.model.tracks for clip in track.clips]
@@ -126,12 +128,95 @@ def edit_audio(view):
     )
 
 
+def know_the_window(view):
+    return (
+        ("The tracks", "Every row is a track, every coloured block a region with a recording or notes. Click a region.",
+         lambda: view.timeline, lambda: view.selection),
+        ("The control bar", "Play, record, tempo and key are at the top. Press Space to listen, and again to stop.",
+         lambda: view.transport_bar, lambda: view.playback is not None),
+        ("The Library", "Y shows and hides the sounds. A click on one gives it to the selected track.",
+         lambda: view.library if view.library.isVisible() else view.library_toggle, lambda: (view.library.isVisible(),)),
+        ("The Inspector", "I shows and hides the settings of the selected region and track.",
+         lambda: view.inspector if view.inspector.isVisible() else view.inspector_toggle, lambda: (view.inspector.isVisible(),)),
+        ("Smart Controls", "Press B for the main knobs of the sound.", panel(view, "smart"), lambda: view.current_panel() == "smart"),
+        ("The mixer", "Press X for the volume and the effects of all tracks.", panel(view, "mixer"), lambda: view.current_panel() == "mixer"),
+        ("The editor", "Click a region and press E for its notes or its waveform.",
+         lambda: view.panels.get(view.current_panel(), view.timeline), lambda: view.current_panel() not in (None, "smart", "mixer")),
+        ("The browser", "O shows and hides loops, files and lists.",
+         lambda: view.browser if view.browser.isVisible() else view.browser_toggle, lambda: (view.browser.isVisible(),)),
+        ("Lost?", "F1 opens the manual for the area under the mouse. Ctrl+Shift+P finds every command. Ctrl+Z takes back any step.",
+         lambda: None, lambda: False),
+    )
+
+
+def write_notes(view):
+    def notes(*fields):
+        return [[tuple(getattr(note, field) for field in fields) for note in clip.notes] for clip in regions(view) if clip.is_midi]
+
+    roll = panel(view, "piano")
+    return (
+        ("An empty region", "Double-click in the row of the Keys track, right of its header. The Piano Roll opens below. P opens it later.",
+         lambda: view.timeline, lambda: len(regions(view))),
+        ("Draw notes", "Double-click the grid to add a note, double-click a note to remove it. Higher is a higher tone.", roll,
+         lambda: [len(part) for part in notes("pitch")]),
+        ("Move and stretch", "Drag a note to move it. Drag its right edge to make it longer.", roll, lambda: notes("pitch", "start", "length")),
+        ("Louder and softer", "Click a note and move the Velocity slider above the notes.", roll, lambda: notes("velocity")),
+        ("Several at once", "Ctrl+A selects all notes. Alt+Up and Alt+Down move them by a semitone, Q puts them on the grid.", roll,
+         lambda: notes("pitch", "start")),
+        ("Let it run", "Press X and click MIDI FX above the instrument of the Keys track. Arpeggiator turns a chord into a pattern.",
+         panel(view, "mixer"), lambda: [len(track.midi_fx) for track in view.model.tracks]),
+        ("Play it in", "Ctrl+K turns the computer keyboard into a piano and R records. Session Players in the Studio menu add a band.",
+         lambda: None, lambda: False),
+    )
+
+
+def shape_a_sound(view):
+    def sounds(*fields):
+        return [[getattr(track.instrument, field) for field in fields] for track in view.model.tracks if track.instrument]
+
+    knobs = panel(view, "smart")
+    return (
+        ("Choose a start", "Click the Strings track and press Y. Click patches until one comes close to what you want.",
+         lambda: view.library if view.library.isVisible() else view.library_toggle, lambda: sounds("patch")),
+        ("The main knobs", "Press B. Press Ctrl+K as well, so that you can play while you turn them.", knobs,
+         lambda: view.current_panel() == "smart"),
+        ("Dark or bright", "Turn Cutoff. It removes the high part of the sound.", knobs, lambda: sounds("cutoff")),
+        ("Hard or soft", "Turn Attack for the beginning and Release for the end of a note.", knobs, lambda: sounds("attack", "release")),
+        ("Make it move", "Click Edit Instrument…, open Filter & Modulation and click Add Modulation. LFO 1 now moves the filter.", knobs,
+         lambda: sounds("modulations")),
+        ("Add space", "Click Add Effect at the right of the Smart Controls and choose Reverb or Chorus.", knobs,
+         lambda: [len(track.effects) for track in view.model.tracks]),
+        ("Keep it", "Save… in the Library puts the sound with its effects under User. It is there in every project.", lambda: None, lambda: False),
+    )
+
+
+def game_sound(view):
+    window = view.window
+    return (
+        ("Open the Sound Designer", "Press Ctrl+2. Tracks builds music, the Sound Designer builds one sound from layers.",
+         lambda: window.workspace_bar, lambda: window.workspaces.currentIndex() == DESIGNER),
+        ("Choose a recipe", "Double-click ARPG Sound Recipes, choose for example Weapons and Sword Impact, and click Use Recipe.",
+         lambda: window.generators, lambda: window.sound.generator_type),
+        ("Listen", "Press Space. The waveform shows what you hear.", lambda: window.wave, lambda: window.render_info.text()),
+        ("Change a layer", "Click a layer and change its gain, pitch or filter in the Layer tab.", lambda: window.inspector,
+         lambda: [layer.model_dump() for layer in window.sound.layers]),
+        ("Vary it", "Sound → Randomize Sound… changes the sound a little. Ctrl+Z takes it back.", lambda: window.layers,
+         lambda: [layer.model_dump() for layer in window.sound.layers]),
+        ("Write the files", "File → Batch Export Sound Variants… writes several versions, so that a game does not repeat itself. "
+         "Ctrl+E writes one.\n\nCtrl+Shift+T places the sound in the song instead.", lambda: None, lambda: False),
+    )
+
+
 # name: (steps, the project that is opened for it or None)
 LESSONS = {
     "First Steps": (first_steps, None),
+    "Know the Window": (know_the_window, ("Neon Drive", DEMOS["Neon Drive"][1])),
     "Make a Beat": (make_a_beat, None),
+    "Write Notes": (write_notes, ("Beat", TEMPLATES["Beat"][2])),
+    "Shape a Sound": (shape_a_sound, ("Game Music", TEMPLATES["Game Music"][2])),
     "Record": (record, ("Songwriter", TEMPLATES["Songwriter"][2])),
     "Arrange a Song": (arrange, ("Neon Drive", DEMOS["Neon Drive"][1])),
     "Mix a Song": (mix_a_song, ("Open Sky", DEMOS["Open Sky"][1])),
     "Edit Audio": (edit_audio, ("Rainy Tape", DEMOS["Rainy Tape"][1])),
+    "Make a Game Sound": (game_sound, None),
 }

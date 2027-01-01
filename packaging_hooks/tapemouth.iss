@@ -3,7 +3,7 @@
 ;   iscc packaging_hooks\tapemouth.iss
 
 #define MyAppName "Tapemouth"
-#define MyAppVersion "2.5.0"
+#define MyAppVersion "2.6.0"
 #define MyAppPublisher "Tapemouth"
 #define MyAppURL "https://github.com/cs121/tapemouth"
 #define MyAppExeName "Tapemouth.exe"

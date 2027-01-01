@@ -13,7 +13,7 @@ Stand 01.01.2027. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 | Key Commands frei belegbar | Alt+K, mit Suche | ja |
 | Screensets | neun, Tasten 1 bis 9 | ja |
 | Projektauswahl mit Vorlagen und Demo-Projekten | Startseite mit fünf Vorlagen, vier Demo-Songs und letzten Projekten | ja |
-| Kurzhilfe, Handbuch, geführte Einführung | F1 je Bereich, Handbuch mit Suche, sechs Lektionen im echten Fenster, Befehlssuche. Keine Lernvideos | teilweise |
+| Kurzhilfe, Handbuch, geführte Einführung | F1 je Bereich, Handbuch mit Suche, zehn Lektionen im echten Fenster, sechs Tutorials, Befehlssuche. Keine Lernvideos | teilweise |
 | Touch Bar, Logic Remote | – | nein |
 
 ## Arrangement
@@ -58,7 +58,7 @@ Stand 01.01.2027. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 | Notensatz | Vorschau für eine MIDI-Region, Bearbeitung im Piano Roll, MusicXML und PDF | teilweise |
 | Akkordspur | Akkorde setzen, verschieben, aus MIDI erkennen, Noten anpassen | ja |
 | MIDI Transform | Auswahl nach Tonhöhe, Velocity und Position, Regeln je Eigenschaft, Voreinstellungen | ja |
-| Klangbibliothek | 176 eigene Patches, dazu 40 aufgenommene Instrumente und zwei Drum Kits zum Nachladen. Logic liefert Tausende | teilweise |
+| Klangbibliothek | 139 mitgelieferte Instrumente und Kits, dazu 57 aufgenommene zum Nachladen, einzeln oder alle auf einmal. Logic liefert Tausende | teilweise |
 | Apple Loops | 113 eigene MIDI-Loops in Tempo und Tonart des Projekts, Vorhören im laufenden Song. Eigene Regionen und Ordner mit Audio-Loops lassen sich aufnehmen. Audio-Loops liegen nicht bei | teilweise |
 
 ## Mischen und Plug-ins
@@ -87,7 +87,7 @@ Der Aufwand steht hier in keinem Verhältnis zum Nutzen für dieses Werkzeug: Vi
 
 ## Leistung
 
-Stand `2.5.0` (Protokoll 5): Die Engine nutzt ein lock-free `AudioBinding` mit epochenbasierter Freigabe, 64-Bit-`double`-Summierung, atomare `kPatch`-Updates inkl. Sends (`~7,6 ms` bei 64 Spuren inkl. Python-Diff) und dynamisches Threading bis 16 Kerne. Ein 16-Spur-Benchmark erreicht ca. `8,2×` Echtzeit; pro Spur und Bus zeigt der **Performance Monitor** (`Strg+Umschalt+M`) CPU-Last, PDC und aktive Stimmen mit 1-Klick-Freeze/Unfreeze. Frühere Messung auf einem Intel Core Ultra 7 165H bei 48 kHz mit vier Minuten langen Instrumentenspuren, jede mit Compressor, jede zweite zusätzlich mit Hall:
+Stand `2.6.0` (Protokoll 5): Die Engine nutzt ein lock-free `AudioBinding` mit epochenbasierter Freigabe, 64-Bit-`double`-Summierung, atomare `kPatch`-Updates inkl. Sends (`~7,6 ms` bei 64 Spuren inkl. Python-Diff) und dynamisches Threading bis 16 Kerne. Ein 16-Spur-Benchmark erreicht ca. `8,2×` Echtzeit; pro Spur und Bus zeigt der **Performance Monitor** (`Strg+Umschalt+M`) CPU-Last, PDC und aktive Stimmen mit 1-Klick-Freeze/Unfreeze. Frühere Messung auf einem Intel Core Ultra 7 165H bei 48 kHz mit vier Minuten langen Instrumentenspuren, jede mit Compressor, jede zweite zusätzlich mit Hall:
 
 | | vorher, 24 Spuren | jetzt, 24 Spuren | jetzt, 64 Spuren |
 | --- | --- | --- | --- |

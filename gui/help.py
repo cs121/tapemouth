@@ -6,14 +6,14 @@ import os
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt, QTimer, QUrl
-from PySide6.QtGui import QCursor, QDesktopServices, QKeySequence
+from PySide6.QtGui import QColor, QCursor, QDesktopServices, QKeySequence, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QTextBrowser,
     QVBoxLayout,
 )
 
 from app.config import APP_NAME, VERSION
-from gui.lessons import LESSONS, first_steps
+from gui.lessons import DESIGNER, LESSONS, first_steps
 from gui.starters import DEMOS, TEMPLATES
 from services import desktop_integration
 
@@ -25,8 +25,9 @@ CHAPTERS = {
     "StartPage": "erste-schritte", "RecordingPanel": "aufnahme", "LibraryPanel": "instrumente", "SmartControls": "instrumente",
     "InstrumentWindow": "instrumente", "LoopPage": "instrumente", "PianoRoll": "noten-und-midi", "StepSequencer": "noten-und-midi",
     "ArrangementMixer": "mixer-und-effekte", "ChannelStrip": "mixer-und-effekte", "PluginWindow": "mixer-und-effekte",
-    "ClipWaveformEditor": "audio-bearbeiten", "PluginManager": "plug-ins", "BounceDialog": "speichern-und-exportieren",
-    "ArrangementTimeline": "spuren-und-regionen",
+    "ClipWaveformEditor": "audio-bearbeiten", "PluginManager": "plug-ins", "SoundManager": "instrumente", "BounceDialog": "speichern-und-exportieren",
+    "ArrangementTimeline": "spuren-und-regionen", "WaveformView": "sound-designer", "SpectrumView": "sound-designer",
+    "SpectrogramView": "sound-designer",
 }
 
 
@@ -58,6 +59,7 @@ def key_table(table):
 class Manual(QDialog):
     def __init__(self, window):
         super().__init__(window)
+        self.window = window
         self.setWindowTitle(f"{APP_NAME} Manual")
         self.resize(980, 720)
         self.chapters = chapters() | {KEYS_CHAPTER: ("Tastenbefehle", key_table(window.commands))}
@@ -77,20 +79,58 @@ class Manual(QDialog):
         side.addWidget(self.list, 1)
         layout.addLayout(side, 1)
         self.page = QTextBrowser()
-        self.page.setOpenExternalLinks(True)
+        self.page.setOpenLinks(False)
+        self.page.anchorClicked.connect(self.follow)
         self.page.document().setDefaultStyleSheet("td, th { padding: 4px 10px; }")
         self.page.document().setDocumentMargin(18)
         layout.addWidget(self.page, 3)
         self.open("erste-schritte")
 
-    def open(self, key):
+    def open(self, key, heading=None):
         self.search.clear()
         self.list.setCurrentRow(list(self.chapters).index(key))
+        block = self.page.document().begin()
+        while heading and block.isValid():
+            if block.blockFormat().headingLevel() and block.text() == heading:
+                self.page.setTextCursor(QTextCursor(block))
+                self.page.verticalScrollBar().setValue(round(self.page.document().documentLayout().blockBoundingRect(block).top()) - 12)
+                break
+            block = block.next()
+
+    def follow(self, url):
+        """`chapter:key/Heading` turns to a place in the manual, `lesson:Name` starts a lesson, anything else is a web page."""
+        target = url.path(QUrl.ComponentFormattingOption.FullyDecoded)
+        if url.scheme() == "chapter":
+            self.open(*target.split("/", 1))
+        elif url.scheme() == "lesson":
+            self.window.start_tour(target)
+            if self.window.tour is not None:
+                self.close()
+        else:
+            QDesktopServices.openUrl(url)
 
     def show_chapter(self):
         if (item := self.list.currentItem()) is not None:
             self.page.setMarkdown(self.chapters[item.data(Qt.ItemDataRole.UserRole)][1])
+            self.color_links()
             self.find_next()
+
+    def color_links(self):
+        """Markdown brings the dark blue of a white page."""
+        look = QTextCharFormat()
+        look.setForeground(QColor("#6cb2ff"))
+        block = self.page.document().begin()
+        while block.isValid():
+            pieces = block.begin()
+            while not pieces.atEnd():
+                piece = pieces.fragment()
+                if piece.charFormat().isAnchor():
+                    cursor = QTextCursor(self.page.document())
+                    cursor.setPosition(piece.position())
+                    cursor.setPosition(piece.position() + piece.length(), QTextCursor.MoveMode.KeepAnchor)
+                    cursor.mergeCharFormat(look)
+                pieces += 1
+            block = block.next()
 
     def filter(self):
         needle, first = self.search.text().strip().casefold(), None
@@ -318,7 +358,7 @@ class Help:
                 if kind.__name__ in CHAPTERS:
                     return self.open_manual(CHAPTERS[kind.__name__])
             widget = widget.parentWidget()
-        self.open_manual()
+        self.open_manual("sound-designer" if self.workspaces.currentIndex() == DESIGNER else "erste-schritte")
 
     def find_command(self):
         search = CommandSearch(self)
@@ -343,6 +383,8 @@ class Help:
         for name, (_, project) in LESSONS.items():
             action = menu.addAction(name, partial(self.start_tour, name))
             action.setStatusTip(f"Opens {project[0]} and waits until each step was done" if project else "Waits until each step was done")
+        menu.addSeparator()
+        menu.addAction("All Tutorials", partial(self.open_manual, "tutorials"))
 
     def report_problem(self):
         QDesktopServices.openUrl(QUrl(f"{PROJECT_PAGE}/issues"))

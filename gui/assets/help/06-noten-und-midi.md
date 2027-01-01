@@ -10,6 +10,13 @@
 - **Note Bend**, **Note Pressure** und **Note Slide** dort gelten für jede Note einzeln. Erst die Note wählen, dann zeichnen.
 - **Q** rückt gewählte Noten auf das Raster. Der Inspector der Region macht dasselbe umkehrbar, mit Stärke und Swing.
 
+- **Alt** mit den Pfeiltasten verschiebt gewählte Noten oder ändert ihre Tonhöhe, mit **Umschalt** dazu um eine Oktave.
+- **Functions** enthält **Humanize**, **Force Legato**, **Half Speed** und weitere Helfer.
+- **Ghosts** zeigt die Noten der anderen Spuren blass im Hintergrund.
+- **Strg+4** (**MIDI Transform…**) ändert viele Noten nach einer Regel, etwa alle leisen unter Velocity 40.
+
+Geführt geht es mit der Lektion [Write Notes](lesson:Write%20Notes).
+
 ## Step Sequencer
 
 **Umschalt+P** zeigt dieselbe Region als Raster, gut für Schlagzeug und Basslinien.
@@ -36,4 +43,4 @@ Die eingebauten Instrumente folgen sofort. Bei einem VST3-Instrument, zum Beispi
 
 ## Begleitung vorschlagen lassen
 
-Akkorde in die Akkordspur schreiben (**G**, dann Doppelklick). **Studio → Session Players…** (Menü über den Spuren) erzeugt dazu Schlagzeug, Bass und Tasten als bearbeitbare Noten.
+Akkorde in die Akkordspur schreiben (**G**, dann Doppelklick). **Studio → Session Players…** (Menü über den Spuren) erzeugt dazu Schlagzeug, Bass und Tasten als bearbeitbare Noten. Mehr unter [Songs aufbauen](chapter:songaufbau).

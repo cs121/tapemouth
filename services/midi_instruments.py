@@ -2,55 +2,55 @@
 
 import re
 
-from services.sound_library import STAND_INS, available_patches
+from services.sound_library import SUBSTITUTES, available_patches
 
 DRUM_CHANNEL = 9
 DRUMS = -1  # stands for a drum kit among the program numbers
 PIANO = ("Salamander Grand Piano", "Steinway Grand Piano", "Upright Piano", "Small Upright Piano", "House Piano")
 UPRIGHT = ("Upright Piano", "Small Upright Piano", "Steinway Grand Piano", "Salamander Grand Piano", "House Piano")
-E_PIANO = ("Rhodes Piano", "Wurlitzer Piano", "Pianet", "Tine Piano")
-BASS = ("Electric Bass", "Round Finger Bass")
-E_GUITAR = ("Electric Guitar", "Twang Guitar", "Synth Clean Electric")
-VIOLIN = ("Solo Violin", "Synth Solo Violin")
-SECTION = ("Violin Section", "Viola Section", "Cello Section", "Synth Ensemble")  # the first one with all the notes
-SAXOPHONE = ("Tenor Saxophone", "Synth Saxophone")
-FLUTE = ("Flute", "Synth Flute")
+E_PIANO = ("Rhodes Piano", "Wurlitzer Piano", "Pianet")
+BASS = ("Electric Bass",)
+E_GUITAR = ("Electric Guitar", "Twang Guitar")
+VIOLIN = ("Solo Violin",)
+SECTION = ("Violin Section", "Viola Section", "Cello Section")  # the first one with all the notes
+SAXOPHONE = ("Tenor Saxophone",)
+FLUTE = ("Flute",)
 KITS = ("Virtuosity Drums", "Big Rusty Drums", "Studio Kit")
 LOUD_KITS = ("Big Rusty Drums", "Virtuosity Drums", "Rock Room Kit")
 
-# The 128 instruments of General MIDI in their order. Every line ends with a factory patch, which is always there.
+# The 128 instruments of General MIDI in their order. Every line has a factory patch, or a recording with a substitute.
 PROGRAMS = (
     # piano
     PIANO, ("Steinway Grand Piano", *PIANO), ("Electric Grand Piano", *PIANO), UPRIGHT,
-    E_PIANO, E_PIANO, ("Harpsichord", "Harpsi Wire"), ("Funk Clav",),
+    E_PIANO, E_PIANO, ("Harpsichord",), ("Funk Clav",),
     # chromatic percussion
-    ("Celeste Synth",), ("Glockenspiel", "Synth Glockenspiel"), ("Synth Music Box",), ("Vibraphone", "Synth Vibraphone"),
-    ("Marimba", "Synth Marimba"), ("Xylophone", "Synth Xylophone"), ("Tubular Bells", "Tubular Church"),
+    ("Celeste Synth",), ("Glockenspiel",), ("Synth Music Box",), ("Vibraphone",),
+    ("Marimba",), ("Xylophone",), ("Tubular Bells",),
     ("Strumstick", "Synth Twelve String"),
     # organ
-    ("Drawbar Jazz",), ("Drawbar Jazz",), ("Rock Organ",), ("Pipe Organ", "Cathedral Organ"),
-    ("Harmonium",), ("Harmonium",), ("Harmonica", "Synth Harmonica"), ("Harmonium",),
+    ("Drawbar Jazz",), ("Drawbar Jazz",), ("Rock Organ",), ("Pipe Organ",),
+    ("Button Accordion",), ("Button Accordion",), ("Harmonica",), ("Button Accordion",),
     # guitar
-    ("Synth Nylon String",), ("Synth Steel String",), E_GUITAR, E_GUITAR,
-    ("Synth Palm Mute",), ("Synth Crunch Guitar",), ("Synth Lead Guitar",), ("Synth Clean Electric",),
+    ("Synth Nylon String",), ("Steel String Guitar",), E_GUITAR, E_GUITAR,
+    ("Synth Palm Mute",), ("Distortion Guitar", "Distorted Lead"), ("Distortion Guitar", "Distorted Lead"), ("Electric Guitar",),
     # bass
-    ("Upright Bass", "Round Finger Bass"), BASS, ("Electric Bass", "Picked Bass"), BASS,
+    ("Upright Bass", "Electric Bass"), BASS, ("Electric Bass", "Picked Bass"), BASS,
     ("Slap Machine",), ("Slap Machine",), ("Analog Bass",), ("Pulse Width Bass",),
     # strings
-    VIOLIN, ("Viola Section", "Synth Solo Violin"), ("Cello Section", "Synth Solo Cello"), ("Contrabass", "Synth Solo Cello"),
-    ("Synth Tremolo Strings",), ("Synth Pizzicato",), ("Concert Harp", "Synth Harp"), ("Timpani", "Synth Marimba"),
+    VIOLIN, ("Viola Section", "Solo Violin"), ("Cello Section", "Solo Cello"), ("Contrabass", "Solo Cello"),
+    ("Tremolo Strings",), ("Pizzicato Strings",), ("Concert Harp",), ("Timpani", "Marimba"),
     # ensemble
     SECTION, SECTION, ("Synth Strings",), ("Tape Strings",),
     ("Synth Choir",), ("Boys Choir",), ("Synth Choir",), ("Synth Horn Section",),
     # brass
-    ("Trumpet", "Synth Trumpet"), ("Trombone", "Synth Low Brass"), ("Tuba", "Synth Low Brass"), ("Trumpet", "Synth Trumpet"),
-    ("French Horn", "Synth French Horns"), ("Synth Horn Section",), ("Synth Brass",), ("Synth Brass",),
+    ("Trumpet",), ("Trombone",), ("Tuba", "Trombone"), ("Trumpet",),
+    ("French Horn",), ("Synth Horn Section",), ("Synth Brass",), ("Synth Brass",),
     # reed
     SAXOPHONE, SAXOPHONE, SAXOPHONE, SAXOPHONE,
-    ("Oboe", "Synth Oboe"), ("Oboe", "Synth Oboe"), ("Bassoon", "Synth Oboe"), ("Clarinet", "Synth Clarinet"),
+    ("Oboe",), ("Oboe",), ("Bassoon", "Oboe"), ("Clarinet",),
     # pipe
-    FLUTE, FLUTE, ("Alto Recorder", "Synth Flute"), ("Synth Pan Flute",),
-    ("Synth Pan Flute",), ("Alto Recorder", "Synth Flute"), ("Whistle",), ("Synth Flute",),
+    FLUTE, FLUTE, ("Alto Recorder", "Flute"), ("Synth Pan Flute",),
+    ("Synth Pan Flute",), ("Alto Recorder", "Flute"), ("Whistle",), ("Flute",),
     # synth lead
     ("Chip Square",), ("Classic Lead",), ("Breath Lead",), ("Breath Lead",),
     ("Distorted Lead",), ("Vocal Lead",), ("Super Saw",), ("Mono Saw",),
@@ -61,11 +61,11 @@ PROGRAMS = (
     ("Water Drops",), ("Movie Swell",), ("Glass Bells",), ("Harp Cloud",),
     ("Bright Horizon",), ("Cold Void",), ("Tape Memory",), ("Space Station",),
     # ethnic
-    ("Sitar Wire",), ("Synth Banjo",), ("Synth Koto",), ("Synth Koto",),
-    ("Kalimba", "Synth Kalimba"), ("Harmonium",), VIOLIN, ("Oboe", "Synth Oboe"),
+    ("Sitar",), ("Guitar Banjo",), ("Dan Tranh",), ("Dan Tranh",),
+    ("Kalimba",), ("Button Accordion",), VIOLIN, ("Oboe",),
     # percussive
-    ("Hand Chimes", "Synth Glockenspiel"), ("Gamelan",), ("Steel Drum",), ("Wood Blocks",),
-    ("Timpani", "Impact Boom"), ("Timpani", "Synth Marimba"), ("808 Sub",), ("Riser",),
+    ("Hand Chimes", "Glockenspiel"), ("Gamelan",), ("Steel Drum",), ("Wood Blocks",),
+    ("Timpani", "Impact Boom"), ("Timpani", "Marimba"), ("808 Sub",), ("Riser",),
     # sound effects
     ("Metal Pick",), ("Wind Texture",), ("Wind Texture",), ("Whistle",),
     ("Alarm",), ("Servo Motor",), ("Wind Texture",), ("Impact Boom",),
@@ -123,7 +123,8 @@ def has_chords(notes):
 
 
 def choose(part, patches):
-    names = dict.fromkeys(name for name in wanted(part) for name in (STAND_INS.get(name), name))
+    names = wanted(part)
+    names = dict.fromkeys((*names, *(SUBSTITUTES[name] for name in names if name in SUBSTITUTES)))
     options = [patches[name] for name in names if name in patches]
     shares = [sounding(instrument, part.notes) for instrument, _ in options]
     # A single stray hit is no reason to give up a recorded kit, but a melody needs all its notes.
