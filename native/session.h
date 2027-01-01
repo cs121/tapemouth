@@ -116,8 +116,8 @@ struct PluginNode : Node, NoteSink, juce::AudioPlayHead {
             if (const Pair p = pair(false, bus); p.left >= 0) outputs.push_back(p);
         mixed = pads() ? 1 : outputs.size();
     }
-    // The Slice Sampler plays every pad on a bus of its own as well. Its main output already contains them.
-    bool pads() const { return plugin->getTotalNumOutputChannels() == 34 && plugin->getName() == "Slice Sampler"; }
+    // The Slice Sampler and the Drum Synth play every pad on a bus of its own as well. Their main output already contains them.
+    bool pads() const { return plugin->getTotalNumOutputChannels() == 34 && (plugin->getName() == "Slice Sampler" || plugin->getName() == "Drum Synth"); }
     Pair pair(bool in, int bus) const {
         if (bus >= plugin->getBusCount(in)) return {};
         const int width = plugin->getChannelCountOfBus(in, bus);

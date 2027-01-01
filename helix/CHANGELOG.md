@@ -2,6 +2,7 @@
 
 ## 0.1.0 · Entwicklungsstand
 
+- MPE: Nach der Anmeldung durch den Host folgt jede Note auf Kanal 2 bis 16 ihrem eigenen Pitchbend (±48 Halbtöne), Druck und Controller 74 (Filter, zwei Oktaven nach beiden Seiten). Kanal 1 wirkt auf alle.
 - Familie **Analog** mit vier neuen Genen: harter Sync von Oszillator B auf A, Hüllkurvenfahrt dazu, Pulsbreitenmodulation durch den LFO und Filtersteilheit von 12 bis 24 dB je Oktave. Format Version 2 mit 68 Genen, ältere Dateien erhalten neutrale Werte und klingen gleich. Die neuen Host-Parameter stehen hinter den bisherigen.
 - Bank **Vintage** mit 24 Klängen im Stil klassischer analoger Synthesizer: Brass, Strings und Pads, Keys, Leads, Bässe und ein Effekt.
 - Ab 88,2 kHz Geräterate rechnen die Stimmen intern mit der halben, einem Viertel oder einem Achtel der Rate. Der Aufwand steigt nicht mehr mit der Abtastrate, und der Klang ist bei jeder Rate derselbe.

@@ -29,7 +29,7 @@ Stand 01.01.2027. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 | Abschnitte wiederholen, Stille einfügen, Zeit ausschneiden | im Cycle-Bereich über alle Spuren, samt Automation, Markern, Akkorden, Tempo und Takt | ja |
 | Spuren ausblenden | Strg+H und H | ja |
 | Spuralternativen | bis zu 16 Fassungen je Spur | ja |
-| Track Stacks | aufklappbare Summenstapel mit eigener Hauptspur über 16 Busse, keine verschachtelten Ordner | teilweise |
+| Track Stacks | aufklappbare Summenstapel mit eigener Hauptspur über 16 Busse, auch verschachtelt; keine reinen Ordner ohne Summe | teilweise |
 | Live Loops | acht Szenen, Zellen kombinieren, Zykluswechsel und Übernahme in die Spuren | teilweise |
 
 ## Aufnahme
@@ -50,7 +50,7 @@ Stand 01.01.2027. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 | Logic Pro | Tapemouth | Stand |
 | --- | --- | --- |
 | Piano Roll, Step Sequencer, Quantisierung, Musical Typing | vorhanden | ja |
-| Spielen mit Keyboard | Anschlag, Haltepedal, Pitch Bend, Modulationsrad, Aftertouch, Expression und Breath, kein MPE | teilweise |
+| Spielen mit Keyboard | Anschlag, Haltepedal, Pitch Bend, Modulationsrad, Aftertouch, Expression und Breath, MPE mit eigenen Kurven je Note im Piano Roll. Mit einem echten MPE-Keyboard noch nicht geprüft | ja |
 | Controller Assignments | Regler und Fader per Rechtsklick lernen, Übernahme ohne Sprung; keine Tasten für Befehle, keine Rückmeldung an motorisierte Geräte | teilweise |
 | MIDI FX | sechs Effekte, bis zu acht je Spur, auch beim Live-Spiel; kein Scripter oder Modulator | teilweise |
 | Alchemy, Sampler, Drum Machine Designer | Synthesizer mit Wavetables, Saiten- und Körpermodell, zwei Filtern und freier Modulation; Sampler mit Zonen, Anschlagstufen, Wechselsamples, Schleifen, Spielweisen und SFZ-Import; Drum Kit Designer mit Mikrofonen. Additive Obertöne in vier Stufen mit Überblendung, granularer Sampler, Morphing zwischen zwei Aufnahmen | ja |
@@ -66,7 +66,7 @@ Stand 01.01.2027. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 | Logic Pro | Tapemouth | Stand |
 | --- | --- | --- |
 | Kanalzüge, Sends, Busse, Stereo-Ausgang | 16 Busse und ein gemeinsamer Hall, Sends vor oder nach dem Fader | ja |
-| Channel EQ, Compressor, Limiter, Noise Gate, Hall, Delay, Modulation | vorhanden, mit Modellen: Compressor vier, Hall vier, Vintage EQ drei, Stereo Delay drei. Dazu Multiband Compressor, De-Esser, Transient Shaper, Auto Filter, Guitar Amp und Rotor Cabinet. Als eigene VST3-Effekte Tonhöhenkorrektur, Vocoder, Beat-Effekt, Resonanzunterdrückung und spektrales Side Chain. Spektrum im EQ, Anzeige der Pegelminderung | ja |
+| Channel EQ, Compressor, Limiter, Noise Gate, Hall, Delay, Modulation | vorhanden, mit Modellen: Compressor vier, Hall vier, Vintage EQ drei, Stereo Delay drei. Dazu Multiband Compressor, De-Esser, Transient Shaper, Auto Filter, Guitar Amp und Rotor Cabinet. Als eigene VST3-Effekte Tonhöhenkorrektur, Vocoder, Beat-Effekt, Resonanzunterdrückung, spektrales Side Chain, Mastering Assistant, Vocal Rider, Phasenabgleich, Reparatur von Aufnahmen und Effekte aus eigenem Text. Hardware Insert für externe Geräte. Spektrum im EQ, Anzeige der Pegelminderung | ja |
 | Gruppen | acht Gruppen für Volume, Mute und Solo, dazu VCA-Fader | ja |
 | Drumkit mit Kanalzug je Trommel | sechs Züge für Kick, Snare, Hi-Hat, Toms, Becken und Percussion, dazu der Zug des Kits | ja |
 | Side Chain | Compressor, Noise Gate, Auto Filter und VST3-Plug-ins, Quelle ist jede andere Spur | ja |
@@ -83,7 +83,7 @@ Die Bedienung der neuen Funktionen steht im [Abschnitt Studio](README.md#studio)
 
 ## Bewusst ausgelassen
 
-Der Aufwand steht hier in keinem Verhältnis zum Nutzen für dieses Werkzeug: Video, vollständige Notenbearbeitung, ein Synthesizer im Umfang von Alchemy mit großer Sample-Bibliothek, Dolby-Encoder, MPE, verschachtelte Ordner, Regionsautomation, Varispeed, Touch Bar und Logic Remote.
+Der Aufwand steht hier in keinem Verhältnis zum Nutzen für dieses Werkzeug: Video, vollständige Notenbearbeitung, ein Synthesizer im Umfang von Alchemy mit großer Sample-Bibliothek, Dolby-Encoder, Regionsautomation, Varispeed, Touch Bar und Logic Remote.
 
 ## Leistung
 

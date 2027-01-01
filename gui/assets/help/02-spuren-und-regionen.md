@@ -29,7 +29,7 @@ Jede Zeile ist eine Spur, jeder farbige Block eine Region. Regionen enthalten ei
 ## Übersicht behalten
 
 - **Z** passt Auswahl oder Projekt ein, noch einmal **Z** springt zurück.
-- **Strg+Umschalt+D** bündelt Spuren zu einem Stack mit gemeinsamem Fader.
+- **Strg+Umschalt+D** bündelt Spuren zu einem Stack mit gemeinsamem Fader. Ein Stack darf in einem anderen liegen.
 - **Strg+H** blendet eine Spur aus, **H** zeigt ausgeblendete.
 - Die Tasten **1** bis **9** merken sich Fensteraufteilungen.
 

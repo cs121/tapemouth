@@ -429,7 +429,8 @@ class DrumChannel(Model):
     effects: list[Effect] = Field(default_factory=list, max_length=MAX_INSERTS)
 
 
-PADS = tuple(f"Pad {number}" for number in range(1, 17))  # of the Slice Sampler
+PADS = tuple(f"Pad {number}" for number in range(1, 17))  # each with an output of its own
+PAD_PLUGINS = "Slice Sampler", "Drum Synth"  # their main output holds all pads
 OUTPUTS = tuple(f"Out {number}" for number in range(1, MAX_OUTPUTS + 1))  # of other plug-in instruments
 StripGroup = Literal[(*DRUM_GROUPS, *PADS, *OUTPUTS)]
 
@@ -488,13 +489,13 @@ class AudioTrack(Model):
             self.plugin_instrument is not None and self.plugin_instrument.enabled)
 
     @property
-    def is_slice_plugin(self):
+    def has_pads(self):
         plugin = self.plugin_instrument
-        return self.kind == "instrument" and plugin is not None and plugin.enabled and plugin.name == "Slice Sampler"
+        return self.kind == "instrument" and plugin is not None and plugin.enabled and plugin.name in PAD_PLUGINS
 
     @property
     def mixer_groups(self):
-        if self.is_slice_plugin:
+        if self.has_pads:
             return PADS
         plugin = self.plugin_instrument
         if self.kind == "instrument" and plugin is not None and plugin.enabled:

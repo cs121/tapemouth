@@ -308,3 +308,19 @@ def test_blocked_bundle_does_not_get_registered(tmp_path):
     with pytest.raises(ValueError, match="blocked"):
         sound_instrument(workstation, "slice-sampler")
     assert not registered(workstation.samples)
+
+
+def test_drum_synth_pads_sound_once_and_on_their_own_strips(tmp_path):
+    """Its main output already holds every pad."""
+    ws = Workstation(tmp_path / "library")
+    model = song(sound_instrument(ws, "drum-synth"), 36)
+    track, settings = model.tracks[0], ExportSettings(tail_seconds=0)
+    track.clips[0].notes = [note(36, 0, 0.5), note(38, 0, 0.5)]
+    together = render_mix(model, ws.samples, settings)
+    parts = []
+    for pad in ("Pad 1", "Pad 3"):
+        track.drum_mix = {pad: DrumChannel(solo=True)}
+        parts.append(render_mix(model, ws.samples, settings))
+    assert all(np.abs(part).max() > 0.02 for part in parts)
+    first = slice(2 * RATE)  # a rendering ends when nothing rings any more
+    np.testing.assert_allclose(parts[0][first] + parts[1][first], together[first], atol=1e-5)

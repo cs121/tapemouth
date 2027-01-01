@@ -1,5 +1,21 @@
 # Changelog
 
+## Unveröffentlicht
+
+- **Zwei neue Instrumente** unter **Sound**, auch in anderen Hosts:
+  - **Vintage Keys**: Orgel mit drehendem Cabinet, zwei E-Pianos und Clav, berechnet statt gesampelt.
+  - **Drum Synth**: 16 berechnete Trommeln mit eigenen Reglern und einzelnen Ausgängen je Pad.
+- **Sechs neue Effekte** unter **Tapemouth VST3**:
+  - **Audio Repair** entfernt Brummen, Knackser, Rauschen und Raumklang.
+  - **Vocal Rider** hält eine Stimme auf gleicher Lautstärke, ohne sie zu verdichten.
+  - **Mastering Assistant** hört eine Mischung an und stellt Klang, Breite und Lautheit ein.
+  - **Phase Align** bringt zwei Mikrofone derselben Quelle in Deckung.
+  - **Motion FX** steuert zwei Effekte mit einem Finger oder auf einer Bahn im Songtempo.
+  - **Script FX** macht aus wenigen Zeilen Text einen eigenen Effekt.
+- **MPE**: Jede Note hat ihre eigene Tonhöhe, ihren eigenen Druck und ihr eigenes Gleiten, beim Spielen, in der Aufnahme, im Piano Roll und in MIDI-Dateien. Einschalten unter **Settings → MIDI Devices… → Keyboard sends MPE**. Die eingebauten Instrumente und HELIX folgen, VST3-Instrumente mit **Send MPE**.
+- **Hardware Insert** (**Utility**) schickt eine Spur durch ein externes Gerät und gleicht die gemessene Laufzeit aus.
+- **Verschachtelte Track Stacks**: Ein Stack kann in einem anderen liegen, ein Bus in einen anderen Bus führen.
+
 ## 2.3.0 (2027-01-01)
 
 - **MIDI-Controller zuweisen**: Rechtsklick auf einen Regler oder Fader → **Assign MIDI Controller…**, am Keyboard drehen, fertig. **Settings → MIDI Controllers…** (Strg+L) zeigt alle Zuweisungen. Sie gelten in jedem Projekt, Klangregler folgen der gewählten Spur. Ein Regler übernimmt ohne Sprung.

@@ -27,6 +27,8 @@ Ziehen oder Doppelklick fügt ihn ein. Auf einer passenden Instrumentenspur wird
 | Orgel oder eigenes Obertonspektrum | Oszillator auf **Wavetable**, dann **Draw Harmonics** |
 | Klangfläche aus einer Aufnahme | Sampler, Tab **Filter & Modulation**, **Granular** |
 | eine Aufnahme in eine andere verwandeln | Sampler, **Morph With…**, dann den Regler **Morph** drehen |
+| Orgel, E-Piano oder Clav | **Sound → Vintage Keys…** |
+| Trommeln von Grund auf bauen | **Sound → Drum Synth…** |
 | eigene Aufnahme spielen | Audioregion → **Convert to Sampler Track** |
 | fertige Sample-Instrumente | **Sound → Import SFZ Instrument…** |
 | eigenes Schlagzeug | **Edit Drum Kit…** in den Smart Controls |
