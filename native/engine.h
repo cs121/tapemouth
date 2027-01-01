@@ -92,8 +92,20 @@ struct Strip {
     std::atomic<uint64_t> live_gain_seq{0};
     std::atomic<double> live_left{1.0}, live_right{1.0};
     std::atomic<bool> live_gain_on{false};
+    std::atomic<double> live_send[kMaxBuses]{};
+    std::atomic<uint32_t> live_send_mask{0};
     float level = 1;  // fades the chain out and in when its effects are exchanged
     bool fresh = true;
+
+    void set_live_send(int bus, double value) {
+        if (bus < 0 || bus >= kMaxBuses) return;
+        live_send[bus].store(value, std::memory_order_relaxed);
+        live_send_mask.fetch_or(uint32_t(1) << bus, std::memory_order_release);
+    }
+
+    void clear_live_sends() {
+        live_send_mask.store(0, std::memory_order_release);
+    }
 
     void set_live_gain(double l, double r) {
         const auto seq = live_gain_seq.load(std::memory_order_relaxed);
@@ -197,7 +209,7 @@ struct Engine {
     std::atomic<uint64_t> underruns{0};
     std::atomic<float> load{0};
     float levels[kLevels]{}, peaks[kLevels]{};
-    std::vector<std::array<float, 2 * kQuantum>> mixes = std::vector<std::array<float, 2 * kQuantum>>(kMaxBuses);
+    std::vector<std::array<double, 2 * kQuantum>> mixes = std::vector<std::array<double, 2 * kQuantum>>(kMaxBuses);
     Pool* pool = nullptr;      // helps with the channels
     float demand = 0;          // the work of all channels as a share of the time there is
     std::atomic<int64_t> busy{0};
@@ -357,6 +369,7 @@ private:
         };
         for (const auto& t : g.tracks) {
             t.strip->clear_live_gain();
+            t.strip->clear_live_sends();
             clear_effects(clear_effects, t.effects);
             const Channel* was = channel_of(old, t.strip);
             if (!was || was->structure != t.structure) t.strip->fresh = true;
@@ -370,6 +383,7 @@ private:
         }
         for (const auto& b : g.buses) {
             b.strip->clear_live_gain();
+            b.strip->clear_live_sends();
             clear_effects(clear_effects, b.effects);
             if (const Channel* was = channel_of(old, b.strip); !was || was->structure != b.structure) b.strip->fresh = true;
         }
@@ -422,7 +436,7 @@ private:
         const int64_t position = cursor.position;
         if (transport_end > position && rolling)
             n = static_cast<int>(std::min<int64_t>(n, transport_end - position));
-        for (size_t b = 0; b < g.buses.size(); ++b) std::fill_n(mixes[b].data(), 2 * n, 0.f);
+        for (size_t b = 0; b < g.buses.size(); ++b) std::fill_n(mixes[b].data(), 2 * n, 0.0);
 
         // Channels of a stage may run side by side. They are always added up in the same order.
         // Render a multi-output instrument exactly once before the individual strips read its buses.
@@ -452,8 +466,11 @@ private:
         for (const auto& stage : g.bus_stages) {
             each(stage, [&](int b) {
                 const auto at = static_cast<size_t>(b);
-                strip(g, g.buses[at], mixes[at].data(), n, position, true,
+                float bus_work[2 * kQuantum];
+                for (int i = 0; i < 2 * n; ++i) bus_work[i] = static_cast<float>(mixes[at][static_cast<size_t>(i)]);
+                strip(g, g.buses[at], bus_work, n, position, true,
                       at + 1 == g.buses.size() ? static_cast<int>(g.tracks.size()) : kMaxTracks + 1 + b);
+                for (int i = 0; i < 2 * n; ++i) mixes[at][static_cast<size_t>(i)] = static_cast<double>(bus_work[i]);
             });
             for (const int b : stage) route(g.buses[static_cast<size_t>(b)], n);
         }
@@ -466,10 +483,10 @@ private:
                 for (size_t bi = 0; bi + 1 < g.buses.size(); ++bi) {
                     const int pair = g.buses[bi].output_pair;
                     if (pair >= 0 && pair + 1 < aux_channels && aux_outputs[pair] && aux_outputs[pair + 1]) {
-                        const float* mix = mixes[bi].data();
+                        const double* mix = mixes[bi].data();
                         for (int i = 0; i < n; ++i) {
-                            aux_outputs[pair][aux_offset + i] += mix[2 * i];
-                            aux_outputs[pair + 1][aux_offset + i] += mix[2 * i + 1];
+                            aux_outputs[pair][aux_offset + i] += static_cast<float>(mix[2 * i]);
+                            aux_outputs[pair + 1][aux_offset + i] += static_cast<float>(mix[2 * i + 1]);
                         }
                     }
                 }
@@ -1062,12 +1079,15 @@ private:
 
     void route(const Channel& t, int n) {
         const Strip& s = *t.strip;
+        const uint32_t send_mask = s.live_send_mask.load(std::memory_order_acquire);
         for (const Route& r : t.routes) {
-            float* mix = mixes[r.bus].data();
-            const auto level = static_cast<float>(r.level);
+            double* mix = mixes[r.bus].data();
+            const double level = (send_mask & (uint32_t(1) << r.bus))
+                ? s.live_send[r.bus].load(std::memory_order_relaxed) : r.level;
             for (int i = 0; i < n; ++i) {
                 const float* x = (r.early ? s.key : s.output).back(r.delay + n - 1 - i);
-                mix[2 * i] += x[0] * level, mix[2 * i + 1] += x[1] * level;
+                mix[2 * i] += static_cast<double>(x[0]) * level;
+                mix[2 * i + 1] += static_cast<double>(x[1]) * level;
             }
         }
     }
@@ -1087,7 +1107,7 @@ private:
     }
 
     void finish(const Graph& g, float* output, int n, int64_t position, bool rolling) {
-        const float* mix = mixes[g.buses.size() - 1].data();
+        const double* mix = mixes[g.buses.size() - 1].data();
         const int64_t start = position - g.latency;
         for (int i = 0; i < n; ++i) {
             const int64_t frame = start + i;

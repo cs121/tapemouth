@@ -214,10 +214,20 @@ def test_realtime_16_track_dsp_headroom_benchmark(tmp_path):
         tracks=tracks,
         groups={"A": GroupBus(name="Bus A", effects=[Effect(kind="compressor")])},
     )
+    from audio.engine_graph import Compiler
+    from audio.engine_session import EngineSession
+
     settings = ExportSettings(sample_rate=RATE, tail_seconds=0.0)
-    started = perf_counter()
-    out = render_arrangement(arr, ws.samples, settings)
-    elapsed = perf_counter() - started
+    session = EngineSession(ws.samples, RATE)
+    try:
+        mix = Compiler(ws.samples, RATE).compile(arr, settings)
+        session.playing = True
+        session.update(mix)
+        started = perf_counter()
+        out = session.render()
+        elapsed = perf_counter() - started
+    finally:
+        session.close()
     audio_seconds = len(out) / RATE
     speed = audio_seconds / max(elapsed, 1e-6)
 

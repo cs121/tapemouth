@@ -99,6 +99,7 @@ def _snapshot(model, rate):
     controls, master = mix_controls(model, rate)
     track_topos = []
     strip_gains = {}
+    send_levels = {}  # (strip_id, bus_name) -> level
     effect_map = {}  # place_key -> (owner, effect_fast_key, effect)
     has_pre_send_mute = []
     for row, (track, ctrl) in enumerate(zip(model.tracks, controls)):
@@ -115,9 +116,17 @@ def _snapshot(model, rate):
         d_gains = drum_gains(track.drum_channels) if track.drum_channels else {}
         for group, (l, r) in d_gains.items():
             strip_gains[drum_strip(track, row, group)] = (float(l), float(r))
+        # Record non-structural send levels so dragging sends stays on the lock-free kPatch path.
+        for bus_name, lvl in track.sends.items():
+            if bus_name not in track.pre_sends and bus_name != track.group:
+                send_levels[(strip_id, bus_name)] = float(lvl)
+        if track.reverb_send:
+            send_levels[(strip_id, None)] = float(track.reverb_send)
         track_topos.append((
-            track.uid, track.kind, track.midi_channel, track.group, tuple(sorted(track.sends.items())),
-            tuple(sorted(track.pre_sends)), track.reverb_send, track.automation,
+            track.uid, track.kind, track.midi_channel, track.group,
+            tuple(sorted(b for b, lvl in track.sends.items() if lvl and b not in track.pre_sends and b != track.group)),
+            tuple(sorted((b, float(track.sends.get(b, 0.0))) for b in track.pre_sends)),
+            bool(track.reverb_send), track.automation,
             tuple((p.beat, p.gain_db) for p in track.volume),
             tuple((p.beat, p.pan) for p in track.pan_points),
             inst_key,
@@ -168,7 +177,7 @@ def _snapshot(model, rate):
         tuple((t.beat, t.bpm) for t in model.tempos),
         model.bpm,
     )
-    return topo, strip_gains, effect_map
+    return topo, strip_gains, effect_map, send_levels
 
 
 class ProjectSound:
@@ -212,28 +221,33 @@ class ProjectSound:
             self.settings, self.order = settings, [track_strip(track, row) for row, track in enumerate(model.tracks)]
             self._patch_state = None
             if not drafts:
-                topo, gains, effects = _snapshot(model, settings.sample_rate)
-                self._patch_state = (topo, gains, effects, {})
+                topo, gains, effects, sends = _snapshot(model, settings.sample_rate)
+                self._patch_state = (topo, gains, effects, sends, {})
             return session
 
     def update_controls(self, model):
-        """Apply faders and effects at once. Uses lock-free kPatch deltas when topology is unchanged."""
+        """Apply faders, sends and effects at once. Uses lock-free kPatch deltas when topology is unchanged."""
         if not self.active or not self.lock.acquire(blocking=False):
             return False
         try:
             if self.order != [track_strip(track, row) for row, track in enumerate(model.tracks)]:
                 return False
-            # Fast path: only strip gains/pans/mutes/solos/VCAs or built-in insert scalars changed.
+            # Fast path: only strip gains/pans/mutes/solos/VCAs, send levels, or built-in insert scalars changed.
             if self._patch_state is not None:
-                prev_topo, prev_gains, prev_effects, node_cache = self._patch_state
+                prev_topo, prev_gains, prev_effects, prev_sends, node_cache = self._patch_state
                 rate = self.settings.sample_rate
-                topo, gains, effects = _snapshot(model, rate)
+                topo, gains, effects, sends = _snapshot(model, rate)
                 if topo == prev_topo:
                     changed_strips = [
                         (sid, lr[0], lr[1])
                         for sid, lr in gains.items()
                         if prev_gains.get(sid) != lr
                     ]
+                    changed_sends = []
+                    bus_names = self.session.mix.names if self.session.mix is not None else {}
+                    for (sid, bus_name), lvl in sends.items():
+                        if prev_sends.get((sid, bus_name)) != lvl and bus_name in bus_names:
+                            changed_sends.append((sid, bus_names[bus_name], lvl))
                     changed_nodes = []
                     clock = model.clock
                     for place, (fast_key, effect) in effects.items():
@@ -251,14 +265,14 @@ class ProjectSound:
                                 if diff_mix is not None or diff_params:
                                     changed_nodes.append((node_id, diff_mix, diff_params))
                             node_cache[place] = (mix_val, params)
-                    if changed_strips or changed_nodes:
-                        self.session.patch(changed_strips, changed_nodes)
-                    self._patch_state = (topo, gains, effects, node_cache)
+                    if changed_strips or changed_nodes or changed_sends:
+                        self.session.patch(changed_strips, changed_nodes, changed_sends)
+                    self._patch_state = (topo, gains, effects, sends, node_cache)
                     return True
             self.compiler.plugins.may_start = False  # that takes seconds, so the complete update does it in the background
             self.session.update(self.compiler.compile(model, self.settings, keep=True))
-            topo, gains, effects = _snapshot(model, self.settings.sample_rate)
-            self._patch_state = (topo, gains, effects, {})
+            topo, gains, effects, sends = _snapshot(model, self.settings.sample_rate)
+            self._patch_state = (topo, gains, effects, sends, {})
             return True
         except ValueError:  # such as a blocked plug-in: the complete update reports it
             return False

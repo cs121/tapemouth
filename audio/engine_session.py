@@ -160,9 +160,9 @@ class EngineSession:
         answer.whole()
         return reduction, np.frombuffer(answer.view, "<f4", answer.whole(), answer.at)
 
-    def patch(self, strip_gains=(), node_params=()):
-        """Send lock-free gain and insert scalar parameter updates without rebuilding the graph."""
-        if not strip_gains and not node_params:
+    def patch(self, strip_gains=(), node_params=(), send_gains=()):
+        """Send lock-free gain, insert scalar parameter, and send-level updates without rebuilding the graph."""
+        if not strip_gains and not node_params and not send_gains:
             return
         message = Message().key(self.key).whole(len(strip_gains))
         for strip_id, left, right in strip_gains:
@@ -173,6 +173,10 @@ class EngineSession:
             message.key(node_id).whole(int(has_mix)).real(0.0 if not has_mix else float(mix)).whole(len(params))
             for idx, val in params:
                 message.whole(idx).real(val)
+        if send_gains:
+            message.whole(len(send_gains))
+            for strip_id, bus_index, level in send_gains:
+                message.key(strip_id).whole(bus_index).real(float(level))
         self.process.send(PATCH, message)
 
     def command(self, kind, strip, *, pitch=0, key=0, frames=0, wait=0, velocity=0.0, gain=1.0, right=None, release=-1.0,
@@ -185,9 +189,13 @@ class EngineSession:
         """Render the current mix from its first frame, faster than real time, and return it."""
         with TemporaryDirectory() as folder:
             path = Path(folder) / "mix.f32"
-            self.process.ask(RENDER, Message().key(self.key).text(path)
-                             .whole(self.mix.latency, self.mix.frames, solo, self.mix.transport_end), OFFLINE_TIMEOUT)
+            self.render_path(path, solo)
             return np.fromfile(path, "<f4").reshape(-1, 2)
+
+    def render_path(self, path, solo=-1):
+        """Render the current mix directly to an interleaved stereo float32 file on disk."""
+        self.process.ask(RENDER, Message().key(self.key).text(path)
+                         .whole(self.mix.latency, self.mix.frames, solo, self.mix.transport_end), OFFLINE_TIMEOUT)
 
     def close(self):
         self.closed = True
@@ -215,3 +223,164 @@ def render_mix(arrangement, samples, settings, track_index=None, *, process=None
 
 def render_arrangement(arrangement, samples, settings, track_index=None, **options):
     return finalize(render_mix(arrangement, samples, settings, track_index, **options), settings)
+
+
+def _stream_frames(raw_path, first, count):
+    """Yield interleaved stereo float32 chunks without loading the whole file into RAM."""
+    chunk = 65536
+    with open(raw_path, "rb") as handle:
+        handle.seek(first * 8)
+        remaining = count
+        while remaining > 0:
+            take = min(chunk, remaining)
+            data = np.fromfile(handle, "<f4", 2 * take)
+            if not len(data):
+                break
+            yield data.reshape(-1, 2)
+            remaining -= len(data) // 2
+
+
+def _measure_stream_gain(raw_path, first, count, settings):
+    """Compute scalar gain from streaming 2-pass peak (and optional LUFS) measurement."""
+    fade_in = min(count, round(settings.fade_in * settings.sample_rate))
+    fade_out = min(count, round(settings.fade_out * settings.sample_rate))
+    peak = 0.0
+    pos = 0
+    for block in _stream_frames(raw_path, first, count):
+        if settings.channels == 1:
+            block = block.mean(axis=1, keepdims=True)
+        n = len(block)
+        if fade_in and pos < fade_in:
+            block = block.copy()
+            end = min(n, fade_in - pos)
+            block[:end] *= (np.arange(pos, pos + end, dtype=np.float32) / fade_in)[:, None]
+        if fade_out and pos + n > count - fade_out:
+            block = block.copy()
+            start = max(0, count - fade_out - pos)
+            idx = np.arange(pos + start, pos + n, dtype=np.float32)
+            block[start:] *= ((count - 1 - idx) / fade_out)[:, None]
+        local = float(np.max(np.abs(block))) if len(block) else 0.0
+        if local > peak:
+            peak = local
+        pos += n
+    gain = 1.0
+    if settings.lufs:
+        try:
+            import pyloudnorm as pyln
+        except ImportError as exc:
+            raise ValueError("LUFS normalization requires pyloudnorm. Install requirements-loudness.txt.") from exc
+        if count <= settings.sample_rate * 300:
+            data = np.fromfile(raw_path, "<f4", 2 * count, offset=first * 8).reshape(-1, 2)
+            if settings.channels == 1:
+                data = data.mean(axis=1, keepdims=True)
+            if fade_in:
+                data = data.copy()
+                data[:fade_in] *= np.linspace(0, 1, fade_in, endpoint=False)[:, None]
+            if fade_out:
+                if not fade_in:
+                    data = data.copy()
+                data[-fade_out:] *= np.linspace(0, 1, fade_out, endpoint=False)[::-1, None]
+            frames = max(len(data), int(settings.sample_rate * 0.4))
+            measurement = np.pad(data, ((0, frames - len(data)), (0, 0)))
+            loudness = pyln.Meter(settings.sample_rate).integrated_loudness(measurement)
+            if np.isfinite(loudness):
+                gain = 10 ** ((settings.lufs_target - loudness) / 20)
+                peak *= gain
+        else:
+            # Streaming approximate RMS-based fallback for extremely long (>5 min) renders to stay bounded in RAM.
+            sq_sum, total = 0.0, 0
+            for block in _stream_frames(raw_path, first, count):
+                if settings.channels == 1:
+                    block = block.mean(axis=1, keepdims=True)
+                sq_sum += float(np.sum(np.square(block, dtype=np.float64)))
+                total += block.size
+            if total > 0 and sq_sum > 0:
+                rms_db = 10.0 * np.log10(sq_sum / total) - 0.691
+                gain = 10 ** ((settings.lufs_target - rms_db) / 20)
+                peak *= gain
+    ceiling = 10 ** ((-1 if settings.normalize else -3) / 20)
+    if peak and (settings.normalize or peak > ceiling):
+        gain *= ceiling / peak
+    return gain
+
+
+def render_to_file(arrangement, samples, settings, path, track_index=None, *, bounds=None, process=None,
+                   drafts=None, cancelled=None, separate=()):
+    """Stream-render an arrangement directly to WAV/FLAC/MP3/OGG without loading the full mix into RAM."""
+    import soundfile as sf
+    from math import gcd
+    from scipy.signal import resample_poly
+    from services.storage import replace_file
+
+    if not arrangement.duration:
+        raise ValueError("Import audio into the arrangement first.")
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    session = EngineSession(samples, settings.sample_rate, process)
+    rack = PluginRack(samples, session.process, offline=True)
+    with TemporaryDirectory() as folder:
+        raw_path = Path(folder) / "mix.f32"
+        tmp_out = path.with_name(f".{path.name}.tmp")
+        try:
+            mix = Compiler(samples, settings.sample_rate, rack).compile(
+                arrangement, settings, track_index, drafts, cancelled, separate=separate)
+            session.playing = True
+            session.update(mix)
+            session.render_path(raw_path)
+            total_frames = raw_path.stat().st_size // 8
+            if bounds is not None:
+                first, last = (min(total_frames, max(0, round(arrangement.clock.seconds(b) * settings.sample_rate)))
+                               for b in bounds)
+                if last <= first:
+                    raise ValueError("Select a range within the arrangement.")
+            else:
+                first, last = 0, total_frames
+            count = last - first
+            gain = _measure_stream_gain(raw_path, first, count, settings)
+            fade_in = min(count, round(settings.fade_in * settings.sample_rate))
+            fade_out = min(count, round(settings.fade_out * settings.sample_rate))
+            suffix = path.suffix.lower()
+            out_rate = settings.sample_rate
+            if suffix == ".flac":
+                fmt, subtype = "FLAC", ("PCM_16" if settings.bit_depth == 16 else "PCM_24")
+            elif suffix == ".mp3":
+                fmt, subtype = "MP3", "MPEG_LAYER_III"
+                if out_rate > 48000:
+                    out_rate = 48000
+            elif suffix == ".ogg":
+                fmt, subtype = "OGG", "VORBIS"
+            else:
+                fmt = "WAV"
+                subtype = {16: "PCM_16", 24: "PCM_24", 32: "FLOAT"}[settings.bit_depth]
+            extra = {"bitrate_mode": "CONSTANT", "compression_level": 0.0} if suffix == ".mp3" else {}
+            rng = np.random.default_rng(0) if settings.dither and settings.bit_depth in (16, 24) and fmt in ("WAV", "FLAC") else None
+            lsb = 1.0 / (2 ** (settings.bit_depth - 1))
+            with sf.SoundFile(tmp_out, "w", out_rate, settings.channels, format=fmt, subtype=subtype, **extra) as out:
+                pos = 0
+                for block in _stream_frames(raw_path, first, count):
+                    if settings.channels == 1:
+                        block = block.mean(axis=1, keepdims=True)
+                    n = len(block)
+                    block = block * gain
+                    if fade_in and pos < fade_in:
+                        end = min(n, fade_in - pos)
+                        block[:end] *= (np.arange(pos, pos + end, dtype=np.float32) / fade_in)[:, None]
+                    if fade_out and pos + n > count - fade_out:
+                        start = max(0, count - fade_out - pos)
+                        idx = np.arange(pos + start, pos + n, dtype=np.float32)
+                        block[start:] *= ((count - 1 - idx) / fade_out)[:, None]
+                    if suffix == ".mp3" and settings.sample_rate > 48000:
+                        common = gcd(48000, settings.sample_rate)
+                        block = resample_poly(block, 48000 // common, settings.sample_rate // common, axis=0)
+                    if rng is not None:
+                        block = block + (rng.random(block.shape) - rng.random(block.shape)) * lsb
+                    out.write(np.clip(block, -1.0, 1.0).astype(np.float32, copy=False))
+                    pos += n
+            replace_file(tmp_out, path)
+            return count
+        except BaseException:
+            tmp_out.unlink(missing_ok=True)
+            raise
+        finally:
+            rack.close()
+            session.close()

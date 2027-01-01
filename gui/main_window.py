@@ -952,10 +952,63 @@ class MainWindow(Help, ProjectSession, QMainWindow):
         except (OSError, ValueError) as exc:
             self.fail(str(exc))
 
-    def checkpoint(self):
+    def _intern_plugin_states(self, project):
+        """Deduplicate identical Base64 VST3 state strings across undo snapshots to keep RAM lean."""
+        pool = getattr(self, "_state_pool", None)
+        if pool is None:
+            pool = self._state_pool = {}
+
+        def intern(spec):
+            if spec is not None and spec.state:
+                key = hash(spec.state)
+                cached = pool.get(key)
+                if cached == spec.state:
+                    spec.state = cached
+                else:
+                    pool[key] = spec.state
+
+        for track in project.arrangement.tracks:
+            intern(track.plugin_instrument)
+            for effect in track.every_effect:
+                intern(effect.plugin)
+        for bus in project.arrangement.groups.values():
+            for effect in bus.effects:
+                intern(effect.plugin)
+        for effect in project.arrangement.master_effects:
+            intern(effect.plugin)
+
+    def _snapshot_project(self):
         sound, settings = self.current()
-        snapshot = Project(sound=sound, export_settings=settings,
-                           arrangement=self.arrangement.model).model_copy(deep=True)
+        arr = self.arrangement.model
+        # Reuse already-copied immutable tracks when unchanged from the previous history entry.
+        prev = self.history[-1][0] if self.history else None
+        if prev is not None and prev.arrangement == arr:
+            arr_copy = prev.arrangement
+        else:
+            prev_tracks = prev.arrangement.tracks if prev is not None else ()
+            tracks = []
+            for i, track in enumerate(arr.tracks):
+                if i < len(prev_tracks) and prev_tracks[i] == track:
+                    tracks.append(prev_tracks[i])
+                else:
+                    tracks.append(track.model_copy(deep=True))
+            arr_copy = arr.model_copy(deep=True, update={"tracks": tracks}) if len(tracks) != len(arr.tracks) else (
+                arr.model_copy(update={"tracks": tracks,
+                                       "groups": {k: v.model_copy(deep=True) for k, v in arr.groups.items()},
+                                       "vcas": {k: v.model_copy(deep=True) for k, v in arr.vcas.items()},
+                                       "master_effects": [e.model_copy(deep=True) for e in arr.master_effects],
+                                       "markers": [m.model_copy(deep=True) for m in arr.markers],
+                                       "chords": [c.model_copy(deep=True) for c in arr.chords],
+                                       "tempos": [t.model_copy(deep=True) for t in arr.tempos],
+                                       "meters": [m.model_copy(deep=True) for m in arr.meters]}))
+        sound_copy = prev.sound if prev is not None and prev.sound == sound else sound.model_copy(deep=True)
+        settings_copy = prev.export_settings if prev is not None and prev.export_settings == settings else settings.model_copy(deep=True)
+        snapshot = Project(sound=sound_copy, export_settings=settings_copy, arrangement=arr_copy)
+        self._intern_plugin_states(snapshot)
+        return snapshot
+
+    def checkpoint(self):
+        snapshot = self._snapshot_project()
         state = snapshot, self.parent_preset
         if not self.history or state != self.history[-1]:
             self.history.append(state)

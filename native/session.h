@@ -590,6 +590,16 @@ struct Instance {
                 }
             }
         }
+        if (in.left) {
+            for (auto n = in.count(24); n--;) {
+                const auto strip_id = in.id();
+                const int bus = in.integer();
+                const double level = in.real();
+                if (const auto found = strips.find(strip_id); found != strips.end()) {
+                    if (auto strip = found->second.lock()) strip->set_live_send(bus, level);
+                }
+            }
+        }
     }
 
     void command(Reader& in) {

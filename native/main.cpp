@@ -333,9 +333,19 @@ struct NativeTake {
     }
 };
 
+// Immutable snapshot read lock-free by the audio thread. Old snapshots are reclaimed outside the audio thread
+// once no callback active during the swap is still executing.
+struct AudioBinding {
+    std::shared_ptr<Instance> playing;
+    std::vector<int> input_channels;
+    std::vector<Monitor> monitors;
+    std::shared_ptr<NativeTake> active_take;
+    int first_output = 0;
+};
+
 struct Host : juce::AudioIODeviceCallback {
     juce::StreamingSocket socket;
-    std::mutex writing, state;
+    std::mutex writing, state, binding_lock;
     std::unique_ptr<Pool> pool;  // outlives the device
     juce::AudioDeviceManager devices;
     juce::VST3PluginFormat vst3;
@@ -345,22 +355,24 @@ struct Host : juce::AudioIODeviceCallback {
     std::map<uint64_t, std::shared_ptr<Instance>> instances;
     std::atomic<bool> running{true}, stopped{true};
     std::atomic<int> xruns{0};
-    // Exchanged under `swap`, which the audio thread only tries to take.
-    juce::SpinLock swap;
-    std::shared_ptr<Instance> playing;
+    // Lock-free published binding for the audio thread (zero locks, zero silent drops in exchange()).
+    std::atomic<const AudioBinding*> live_binding{nullptr};
+    std::atomic<uint64_t> audio_active{0}, audio_epoch{0};
+    struct Retired { std::unique_ptr<AudioBinding> binding; uint64_t epoch; };
+    std::vector<Retired> retired;
+    std::unique_ptr<AudioBinding> current_binding;
     uint64_t playing_id = 0, reported_id = 0;
     std::shared_ptr<Instance> reported;  // the same for the other threads, under `state`
     // Sound that the application computes while it plays, such as the instruments of the sound designer.
     std::vector<float> feed = std::vector<float>(2 * kFeedFrames);
     std::atomic<int64_t> feed_head{0}, feed_tail{0};
+    std::atomic<bool> feed_reset{false};
     float feed_last[2]{};
     // Recording: the chosen inputs on their way to the application, which writes the files.
-    std::vector<float> take;
+    std::vector<float> take = std::vector<float>(kInputFloats, 0.f);
     std::atomic<int64_t> take_head{0}, take_tail{0}, input_width{0};
     std::atomic<int> lost{0};
-    std::vector<int> input_channels;
-    std::vector<Monitor> monitors;
-    std::shared_ptr<NativeTake> active_take;
+    std::shared_ptr<NativeTake> active_take;  // control/report thread mirror under binding_lock
     std::atomic<bool> recording_native{false};
     int64_t input_frames = 0;
     Fifo<Stamp, 1024> stamps;
@@ -375,6 +387,39 @@ struct Host : juce::AudioIODeviceCallback {
     std::atomic<double> device_rate{0};  // of the open device, 0 without one
     std::atomic<bool> rate_changed{false}, device_lost{false};
 
+    template <typename Mutate>
+    void update_binding(Mutate&& mutate, bool wait_drain = false) {
+        std::vector<std::unique_ptr<AudioBinding>> garbage;
+        {
+            const std::scoped_lock guard(binding_lock);
+            auto next = current_binding ? std::make_unique<AudioBinding>(*current_binding)
+                                        : std::make_unique<AudioBinding>();
+            mutate(*next);
+            const AudioBinding* published = next.get();
+            auto previous = std::move(current_binding);
+            current_binding = std::move(next);
+            live_binding.store(published, std::memory_order_release);
+            const uint64_t snap = audio_epoch.load(std::memory_order_seq_cst);
+            if (previous) retired.push_back({std::move(previous), snap});
+            if (wait_drain) {
+                for (int tries = 0; tries < 200; ++tries) {
+                    if (audio_active.load(std::memory_order_seq_cst) == 0
+                        || audio_epoch.load(std::memory_order_acquire) >= snap + 1) break;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+            }
+            const bool idle = audio_active.load(std::memory_order_seq_cst) == 0;
+            const uint64_t now_epoch = audio_epoch.load(std::memory_order_acquire);
+            for (auto it = retired.begin(); it != retired.end();) {
+                if (idle || now_epoch >= it->epoch + 2) {
+                    garbage.push_back(std::move(it->binding));
+                    it = retired.erase(it);
+                } else ++it;
+            }
+        }
+        garbage.clear();  // destroy outside binding_lock
+    }
+
     // ------------------------------------------------------------------ audio thread
     void audioDeviceIOCallbackWithContext(const float* const* inputs, int input_count, float* const* outputs, int channels,
                                           int frames, const juce::AudioIODeviceCallbackContext&) override {
@@ -384,20 +429,22 @@ struct Host : juce::AudioIODeviceCallback {
         const auto begun = juce::Time::getHighResolutionTicks();
         turns.fetch_add(1, std::memory_order_relaxed);
         for (int c = 0; c < channels; ++c) if (outputs[c]) std::fill_n(outputs[c], frames, 0.f);
-        const juce::SpinLock::ScopedTryLockType guard(swap);
-        if (!guard.isLocked()) return;  // never block the audio thread; outputs are already zeroed
-        if (!input_channels.empty()) store_input(inputs, input_count, frames);
-        const int main_l = (first_output + 1 < channels) ? first_output : 0;
-        const int main_r = (first_output + 1 < channels) ? first_output + 1 : (channels > 1 ? 1 : 0);
+        audio_active.fetch_add(1, std::memory_order_seq_cst);
+        const AudioBinding* binding = live_binding.load(std::memory_order_acquire);
+        const std::shared_ptr<Instance>* playing_ptr = binding ? &binding->playing : nullptr;
+        const int out_first = binding ? binding->first_output : 0;
+        if (binding && !binding->input_channels.empty()) store_input(*binding, inputs, input_count, frames);
+        const int main_l = (out_first + 1 < channels) ? out_first : 0;
+        const int main_r = (out_first + 1 < channels) ? out_first + 1 : (channels > 1 ? 1 : 0);
         for (int done = 0; done < frames;) {
             const int n = std::min(frames - done, 16384);
             std::fill_n(mix.data(), 2 * n, 0.f);
-            if (playing && playing->engine) {
-                Engine& engine = *playing->engine;
+            if (playing_ptr && *playing_ptr && (*playing_ptr)->engine) {
+                Engine& engine = *(*playing_ptr)->engine;
                 const float* from[256];
                 const int count = std::min(input_count, 256);
                 for (int c = 0; c < count; ++c) from[c] = inputs[c] + done;
-                engine.inputs = from, engine.input_count = count, engine.monitors = &monitors, engine.pool = pool.get();
+                engine.inputs = from, engine.input_count = count, engine.monitors = &binding->monitors, engine.pool = pool.get();
                 engine.aux_outputs = outputs, engine.aux_channels = channels, engine.aux_offset = done;
                 stopped = engine.process(mix.data(), n) || stopped;
                 engine.inputs = nullptr, engine.aux_outputs = nullptr;
@@ -414,14 +461,20 @@ struct Host : juce::AudioIODeviceCallback {
                         outputs[c][done + i] = std::clamp(outputs[c][done + i], -1.f, 1.f);
             done += n;
         }
-        if (playing && playing->engine) {
+        if (playing_ptr && *playing_ptr && (*playing_ptr)->engine) {
             const double seconds = juce::Time::highResolutionTicksToSeconds(juce::Time::getHighResolutionTicks() - begun);
-            const auto now = static_cast<float>(seconds * playing->rate / frames);
-            auto& load = playing->engine->load;
+            const auto now = static_cast<float>(seconds * (*playing_ptr)->rate / frames);
+            auto& load = (*playing_ptr)->engine->load;
             load.store(std::max(now, load.load(std::memory_order_relaxed) * 0.98f), std::memory_order_relaxed);
         }
+        audio_active.fetch_sub(1, std::memory_order_acq_rel);
+        audio_epoch.fetch_add(1, std::memory_order_release);
     }
     void add_feed(int n) {
+        if (feed_reset.exchange(false, std::memory_order_acq_rel)) {
+            feed_tail.store(feed_head.load(std::memory_order_acquire), std::memory_order_release);
+            feed_last[0] = feed_last[1] = 0.f;
+        }
         const int64_t tail = feed_tail.load(std::memory_order_relaxed);
         const int64_t ready = feed_head.load(std::memory_order_acquire) - tail;
         for (int i = 0; i < n; ++i)
@@ -432,12 +485,13 @@ struct Host : juce::AudioIODeviceCallback {
             }
         feed_tail.store(tail + std::min<int64_t>(n, std::max<int64_t>(0, ready)), std::memory_order_release);
     }
-    void store_input(const float* const* inputs, int count, int frames) {
-        if (active_take) {
+    void store_input(const AudioBinding& binding, const float* const* inputs, int count, int frames) {
+        const auto& channels = binding.input_channels;
+        if (binding.active_take) {
             int64_t song_frame = 0;
             bool rolling = false;
-            if (playing && playing->engine) {
-                const auto& e = *playing->engine;
+            if (binding.playing && binding.playing->engine) {
+                const auto& e = *binding.playing->engine;
                 const Graph* upcoming = e.next ? e.next : e.pending.load(std::memory_order_acquire);
                 if (upcoming && upcoming->playing && !e.cursor.playing) {
                     const int64_t start = upcoming->seek != e.current->seek ? upcoming->target : e.cursor.position;
@@ -449,22 +503,22 @@ struct Host : juce::AudioIODeviceCallback {
                     rolling = e.cursor.playing;
                 }
             }
-            active_take->push_rt(inputs, count, input_channels, frames, song_frame, rolling);
+            binding.active_take->push_rt(inputs, count, channels, frames, song_frame, rolling);
             return;
         }
         if (take.empty()) return;
-        const auto width = static_cast<int64_t>(input_channels.size());
+        const auto width = static_cast<int64_t>(channels.size());
         const int64_t head = take_head.load(std::memory_order_relaxed);
         Stamp stamp{input_frames, 0, 0};
-        if (playing && playing->engine) {
-            const auto& e = *playing->engine;
+        if (binding.playing && binding.playing->engine) {
+            const auto& e = *binding.playing->engine;
             stamp = {input_frames, e.cursor.position - std::max<int64_t>(0, e.cursor.preroll) - e.current->latency, e.cursor.playing};
         }
         input_frames += frames;
         if (head + width * frames - take_tail.load(std::memory_order_acquire) > kInputFloats) { ++lost; return; }
         for (int i = 0; i < frames; ++i)
             for (int64_t c = 0; c < width; ++c) {
-                const int from = input_channels[static_cast<size_t>(c)];
+                const int from = channels[static_cast<size_t>(c)];
                 take[static_cast<size_t>((head + i * width + c) % kInputFloats)] = from < count ? inputs[from][i] : 0.f;
             }
         take_head.store(head + width * frames, std::memory_order_release);
@@ -514,8 +568,7 @@ struct Host : juce::AudioIODeviceCallback {
             const std::scoped_lock guard(state);
             reported = next, reported_id = id;
         }
-        const juce::SpinLock::ScopedLockType guard(swap);
-        std::swap(playing, next);
+        update_binding([&](AudioBinding& b) { b.playing = std::move(next); });
         playing_id = id, stopped = false;
     }
 
@@ -561,8 +614,7 @@ struct Host : juce::AudioIODeviceCallback {
                 break;
             }
             case kFeedStop: {
-                const juce::SpinLock::ScopedLockType guard(swap);
-                feed_tail.store(feed_head.load());
+                feed_reset.store(true, std::memory_order_release);
                 break;
             }
             case kInput: {
@@ -580,13 +632,14 @@ struct Host : juce::AudioIODeviceCallback {
                     if (auto owned = target->strips[strip].lock()) heard.push_back({owned, left, right, gain});
                 }
                 if (channels.size() > 64) throw std::runtime_error("Too many inputs");
-                std::vector<float> backing;
-                if (!channels.empty() && take.empty()) backing.assign(kInputFloats, 0.f);
-                const juce::SpinLock::ScopedLockType guard(swap);
-                if (!backing.empty()) take.swap(backing);
-                std::swap(input_channels, channels), std::swap(monitors, heard);
-                input_width.store(static_cast<int64_t>(input_channels.size()), std::memory_order_release);
-                take_tail.store(take_head.load()), lost = 0, input_frames = 0;
+                const int64_t width = static_cast<int64_t>(channels.size());
+                update_binding([&](AudioBinding& b) {
+                    b.input_channels = std::move(channels);
+                    b.monitors = std::move(heard);
+                }, true);
+                input_width.store(width, std::memory_order_release);
+                take_tail.store(take_head.load(std::memory_order_acquire), std::memory_order_release);
+                lost = 0, input_frames = 0;
                 break;
             }
             case kDevices: out.text(on_message_thread([&] { return list_devices(); })); break;
@@ -689,22 +742,22 @@ struct Host : juce::AudioIODeviceCallback {
                 const auto preroll = in.list<float>();
                 auto created = std::make_shared<NativeTake>(hz, limit, song, std::move(paths), std::move(widths), preroll, preroll_begin);
                 std::shared_ptr<NativeTake> previous;
-                {
-                    const juce::SpinLock::ScopedLockType guard(swap);
+                update_binding([&](AudioBinding& b) {
                     previous = std::move(active_take);
                     active_take = created;
-                    recording_native.store(true, std::memory_order_release);
-                }
+                    b.active_take = created;
+                }, true);
+                recording_native.store(true, std::memory_order_release);
                 if (previous) previous->finish();
                 break;
             }
             case kRecordStop: {
                 std::shared_ptr<NativeTake> finished_take;
-                {
-                    const juce::SpinLock::ScopedLockType guard(swap);
+                update_binding([&](AudioBinding& b) {
                     finished_take = std::move(active_take);
-                    recording_native.store(false, std::memory_order_release);
-                }
+                    b.active_take.reset();
+                }, true);
+                recording_native.store(false, std::memory_order_release);
                 if (!finished_take) {
                     out.put<int64_t>(0).put<int64_t>(0).put<double>(0.0).text("");
                 } else {
@@ -886,6 +939,7 @@ struct Host : juce::AudioIODeviceCallback {
             current = devices.getCurrentAudioDevice();
             if (error.isNotEmpty() || !current) throw std::runtime_error(error.isNotEmpty() ? error.toStdString() : "No audio output found");
             first_output = first;
+            update_binding([&](AudioBinding& b) { b.first_output = first; });
             devices.addAudioCallback(this);
         }
         if (rate != 0) {
@@ -1077,7 +1131,7 @@ struct Host : juce::AudioIODeviceCallback {
     void send_record_status() {
         std::shared_ptr<NativeTake> take_copy;
         {
-            const juce::SpinLock::ScopedLockType guard(swap);
+            const std::scoped_lock guard(binding_lock);
             take_copy = active_take;
         }
         if (!take_copy) return;

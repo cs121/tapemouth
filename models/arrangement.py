@@ -13,8 +13,8 @@ from models.processing import MAX_OUTPUTS, Effect, ExternalPlugin
 from models.slice_kit import SliceKit
 
 MAX_TRACKS = 128
-MAX_CLIPS = 256
-MAX_NOTES = 8192
+MAX_CLIPS = 1024
+MAX_NOTES = 65536
 MAX_CONTROL_POINTS = 20000
 CONTROLS = ("pitch_bend", "modulation", "aftertouch", "expression", "breath")
 NEUTRAL = {"expression": 1.0}  # where a controller rests, 0 for all others
@@ -22,7 +22,7 @@ MAX_MARKERS = 128
 MAX_ARRANGEMENT_SECONDS = 7200
 MAX_START_BEAT = 16000  # 4000 bars of 4/4
 MIN_EDIT_LENGTH = 0.001
-MAX_AUTOMATION_POINTS = 1024
+MAX_AUTOMATION_POINTS = 16384
 MAX_AUTOMATION_BEAT = MAX_START_BEAT + (MAX_ARRANGEMENT_SECONDS + 5) * 5
 MAX_SAMPLE_EDITS = 64
 MAX_TAKES = 32

@@ -16,7 +16,7 @@ from audio.engine_playback import EnginePlayback, ProjectSound
 from audio.engine_plugins import culprit
 from audio.engine_process import EngineError, device_loss, last_crash, transport_toggle_requested
 from audio.plugin_catalog import PluginCatalog
-from audio.engine_session import render_arrangement
+from audio.engine_session import render_arrangement, render_to_file
 from audio.flex_time import warp_peaks
 from audio.live_instrument import LiveInstrument
 from audio.midi_file import read_midi, write_midi
@@ -1791,7 +1791,7 @@ class ArrangementView(RegionEditing, ChannelEditing, PluginHosting,
 
         def write(model, current):
             chosen = settings or current
-            write_audio(path, self.render_part(model, chosen, row, bounds), chosen)
+            render_to_file(model, self.window.workstation.samples, chosen, path, row, bounds=bounds)
 
         self.run_render("Bouncing…", write, lambda _: self.window.statusBar().showMessage(f"Exported {path}"))
 
@@ -1805,7 +1805,8 @@ class ArrangementView(RegionEditing, ChannelEditing, PluginHosting,
             rows = [row for row, track in enumerate(model.tracks) if track.clips]
             for row in rows:
                 name = SettingsStore.file_name(f"{row + 1:02} {model.tracks[row].name}")
-                write_audio(folder / f"{name}{suffix}", self.render_part(model, settings, row, bounds), settings)
+                render_to_file(model, self.window.workstation.samples, settings,
+                               folder / f"{name}{suffix}", row, bounds=bounds)
             return len(rows)
 
         self.run_render("Exporting tracks…", write,
