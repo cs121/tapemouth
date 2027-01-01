@@ -2,10 +2,20 @@
 
 from typing import Literal
 
-from pydantic import Field, model_serializer, model_validator
+from pydantic import ConfigDict, Field, model_serializer, model_validator
 
 from models.base import Model
 from models.drum_kit import Pitch, SampleID
+
+
+class Partner(Model):
+    """A second recording that a zone can turn into."""
+
+    model_config = ConfigDict(frozen=True)
+
+    sample_id: SampleID
+    name: str = Field("", max_length=80)
+    shift: float = Field(0, ge=-120, le=120, description="Semitones that bring it to the pitch of the first recording")
 
 
 class Zone(Model):
@@ -39,6 +49,7 @@ class Zone(Model):
     release: float = Field(1, gt=0, le=50, description="Factor of the instrument's release time")
     fade_in: tuple[int, int] = Field((0, 0), description="Velocities between which the layer fades in")
     fade_out: tuple[int, int] = (0, 0)
+    morph: Partner | None = None
 
     @model_validator(mode="after")
     def check_ranges(self):

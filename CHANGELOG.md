@@ -1,5 +1,12 @@
 # Changelog
 
+## Unveröffentlicht
+
+- **MIDI-Controller zuweisen**: Rechtsklick auf einen Regler oder Fader → **Assign MIDI Controller…**, am Keyboard drehen, fertig. **Settings → MIDI Controllers…** (Strg+L) zeigt alle Zuweisungen. Sie gelten in jedem Projekt, Klangregler folgen der gewählten Spur. Ein Regler übernimmt ohne Sprung.
+- **Einzelausgänge**: Hat ein VST3-Instrument mehrere Ausgänge, öffnet der Pfeil im Kanalzug für jeden einen eigenen Zug mit Fader, Panorama, Mute, Solo und Effekten.
+- **Morphen im Sampler**: **Morph With…** verbindet eine Aufnahme mit einer zweiten. Der Regler **Morph** führt stufenlos von der einen zur anderen, auch per LFO, Hüllkurve, Anschlag oder Modulationsrad. Die zweite Aufnahme wird automatisch auf die Tonhöhe der ersten gestimmt.
+- VST3-Plug-ins mit Umlauten im Namen laden jetzt auch dann, wenn ihre Datei den Namen in einer älteren Kodierung enthält.
+
 ## 2.2.0 (2027-01-01)
 
 - Zehn neue Effekte unter **Tapemouth VST3**, alle auch in anderen Hosts. Das Menü ist jetzt nach Aufgabe sortiert.

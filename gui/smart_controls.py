@@ -22,17 +22,18 @@ INSTRUMENT_GROUPS = {
     ),
     "sampler": ((("Sample", ("root", "one_shot")), ENVELOPE, ("Output", ("volume_db",))), ()),
     "map": ((FILTER, ENVELOPE, ("Output", ("volume_db",))), ()),
+    "morph": ((("Morph", ("morph",)), FILTER, ENVELOPE, ("Output", ("volume_db",))), ()),
     "articulations": ((("Sample", ("articulation",)), FILTER, ENVELOPE, ("Output", ("volume_db",))), ()),
     "drums": ((("Drum Kit", ("kit", "tune", "kit_decay")), ("Output", ("volume_db",))), ()),
     "recorded": ((("Drum Kit", ("tune",)), ("Output", ("volume_db",))), ()),
 }
 GROUP_COLORS = {"Oscillators": "#4fb0e8", "Filter": "#e8a33d", "Envelope": "#57b85a", "Color": "#e2637f",
-                "Voice": "#a678e2", "Output": "#d2d2d5", "Sample": "#4fb0e8", "Drum Kit": "#e8a33d"}
+                "Voice": "#a678e2", "Output": "#d2d2d5", "Sample": "#4fb0e8", "Morph": "#a678e2", "Drum Kit": "#e8a33d"}
 
 
 def instrument_kind(instrument):
     if instrument.kind == "sampler" and instrument.sample_map is not None:
-        return "articulations" if instrument.sample_map.articulations else "map"
+        return "articulations" if instrument.sample_map.articulations else "morph" if instrument.morphs else "map"
     return "recorded" if instrument.recorded else instrument.kind
 
 
@@ -137,6 +138,7 @@ class SmartControls(QFrame):
                 for title, fields in groups:
                     group = self.group(title, track.instrument, fields, GROUP_COLORS[title])
                     group.edited.connect(lambda update: self.view.edit_instrument(self.row, update, self))
+                    group.offer_assignment(self.view.assign_instrument)
                     self.instrument_groups.append(group)
                     line.append(group)
         for index, effect in enumerate(track.midi_fx):
@@ -149,6 +151,7 @@ class SmartControls(QFrame):
                       if field not in ("bands", "ir_sample_id", "style", "sync", "sync_right")]
             group = self.group(effect_name(effect), effect, (*fields[:4], "mix"), "#6f9be8")
             group.edited.connect(lambda update, index=index: self.edit_effect(index, update))
+            group.offer_assignment(lambda name, index=index: self.view.assign_insert(("track", self.row), index, name))
             self.effect_groups.append(group)
             lines[1 if lines[0] and (lines[1] or index % 2) else 0].append(group)
         for line in lines:

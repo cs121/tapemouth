@@ -26,6 +26,7 @@ Ziehen oder Doppelklick fügt ihn ein. Auf einer passenden Instrumentenspur wird
 | eigener Synthesizer-Klang | Instrument-Fenster: zwei Oszillatoren, zwei Filter, Hüllkurven, LFOs |
 | Orgel oder eigenes Obertonspektrum | Oszillator auf **Wavetable**, dann **Draw Harmonics** |
 | Klangfläche aus einer Aufnahme | Sampler, Tab **Filter & Modulation**, **Granular** |
+| eine Aufnahme in eine andere verwandeln | Sampler, **Morph With…**, dann den Regler **Morph** drehen |
 | eigene Aufnahme spielen | Audioregion → **Convert to Sampler Track** |
 | fertige Sample-Instrumente | **Sound → Import SFZ Instrument…** |
 | eigenes Schlagzeug | **Edit Drum Kit…** in den Smart Controls |

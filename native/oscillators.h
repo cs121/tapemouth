@@ -387,7 +387,7 @@ struct Zone {
     const float* audio;  // travels as the number of the file
     double frames, rate, root, key_track, left, right, start, end, loop, loop_start, loop_end, loop_fade;
     double low_key, high_key, low_velocity, high_velocity, in_low, in_high, out_low, out_high;
-    double turn, turns, on_release, fall, group, stopped_by, articulation, track, shape, full, release;
+    double turn, turns, on_release, fall, group, stopped_by, articulation, track, shape, full, release, steps;  // `steps` recordings of one length lie behind each other
 
     bool plays(int pitch, int velocity, int64_t count, int64_t style, bool released) const {
         return pitch >= low_key && pitch <= high_key && velocity >= low_velocity && velocity <= high_velocity &&
@@ -402,7 +402,7 @@ struct Zone {
         return gain;
     }
 };
-static_assert(sizeof(Zone) == 32 * 8);
+static_assert(sizeof(Zone) == 33 * 8);
 
 struct SampleMap {
     std::vector<Zone> zones;
@@ -423,33 +423,44 @@ struct Reader32 {  // reads a zone
         if (at >= z.loop_end) at = z.loop_start + std::fmod(at - z.loop_start, length);
     }
 
-    static void frame(const Zone& z, const float* band, double at, bool loops, float* out) {
+    // `place` lies between the first and the last step of a morph.
+    static void frame(const Zone& z, const float* band, double at, bool loops, double place, float* out) {
+        const auto step = static_cast<int64_t>(place), size = 2 * static_cast<int64_t>(z.frames);
+        const auto part = static_cast<float>(place - static_cast<double>(step));
+        frame(z, z.audio + step * size, band, at, loops, out);
+        if (part <= 0) return;
+        float other[2];
+        frame(z, z.audio + (step + 1) * size, band, at, loops, other);
+        out[0] += part * (other[0] - out[0]), out[1] += part * (other[1] - out[1]);
+    }
+
+    static void frame(const Zone& z, const float* audio, const float* band, double at, bool loops, float* out) {
         constexpr int before = Sinc::kTaps / 2 - 1;
         const auto place = static_cast<int64_t>(at), first = place - before;
         const double part = at - static_cast<double>(place);
         const auto last = static_cast<int64_t>(loops ? z.loop_end : z.end);
-        if (first >= 0 && first + Sinc::kTaps <= last) return Sinc::read(band, z.audio + 2 * first, part, out);
+        if (first >= 0 && first + Sinc::kTaps <= last) return Sinc::read(band, audio + 2 * first, part, out);
         float near[2 * Sinc::kTaps];  // around the ends of the file and of the loop
         const auto length = static_cast<int64_t>(z.loop_end - z.loop_start);
         for (int k = 0; k < Sinc::kTaps; ++k) {
             int64_t i = first + k;
             if (loops && i >= last) i = static_cast<int64_t>(z.loop_start) + (i - last) % length;
             const bool inside = i >= 0 && i < static_cast<int64_t>(z.frames);
-            near[2 * k] = inside ? z.audio[2 * i] : 0, near[2 * k + 1] = inside ? z.audio[2 * i + 1] : 0;
+            near[2 * k] = inside ? audio[2 * i] : 0, near[2 * k + 1] = inside ? audio[2 * i + 1] : 0;
         }
         Sinc::read(band, near, part, out);
     }
 
     // Returns false behind the end of the recording.
-    bool next(const Zone& z, const float* band, double step, bool held, double fade, float* out) {
+    bool next(const Zone& z, const float* band, double step, bool held, double fade, double place, float* out) {
         const bool loops = looped(z, held);
         if (loops) wrap(z);
         else if (at >= z.end - 1) return false;
-        frame(z, band, at, loops, out);
+        frame(z, band, at, loops, place, out);
         if (loops && z.loop_fade > 0 && at > z.loop_end - z.loop_fade) {  // the end of the loop turns into what precedes it
             const double p = (at - z.loop_end + z.loop_fade) / z.loop_fade, back = at - (z.loop_end - z.loop_start);
             float other[2];
-            frame(z, band, std::max(0.0, back), false, other);
+            frame(z, band, std::max(0.0, back), false, place, other);
             const auto x = static_cast<float>(1 - p), y = static_cast<float>(p);
             out[0] = out[0] * x + other[0] * y, out[1] = out[1] * x + other[1] * y;
         }

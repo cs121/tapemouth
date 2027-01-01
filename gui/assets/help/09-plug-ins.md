@@ -32,6 +32,10 @@ Der **Master Limiter** gehört als letzter Effekt auf den Stereo Out: **Target**
 
 Im Kanalzug steht jedes geprüfte Plug-in unter **VST3 / AU** im Menü des Slots. Es verhält sich dort wie ein eingebauter Effekt: verschieben, kopieren, umgehen, automatisieren.
 
+## Ausgänge einzeln mischen
+
+Manche Instrumente, vor allem Schlagzeug, haben mehrere Ausgänge. Der Pfeil neben dem Spurnamen im Mixer (**X**) öffnet für jeden einen eigenen Kanalzug. Im Plug-in selbst wählen, was auf welchem Ausgang liegt.
+
 ## Wenn ein Plug-in Ärger macht
 
 - Stürzt die Audio-Engine ab, bleibt das Projekt offen. **Play** startet sie neu.

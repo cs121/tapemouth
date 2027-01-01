@@ -208,7 +208,7 @@ def needed(pack, files, folder):
 def recordings(instrument):
     if instrument.kind == "drums":
         return {name for piece in instrument.drum_kit.pieces for layer in piece.layers for hit in layer.hits for name in hit.samples}
-    return {zone.sample_id for zone in instrument.zones.zones}
+    return {source.sample_id for zone in instrument.zones.zones for source in (zone, zone.morph) if source is not None}
 
 
 @lru_cache(maxsize=256)

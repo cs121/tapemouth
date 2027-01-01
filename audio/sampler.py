@@ -13,13 +13,14 @@ import soundfile as sf
 
 from audio.engine_effects import identity
 from audio.engine_process import Message
-from audio.stream_cache import cache_for
-from models.sample_map import SampleMap, Zone
+from audio.morph import MAX_SECONDS, STEPS as MORPH_STEPS, morph_steps
+from audio.stream_cache import as_stereo, cache_for
+from models.sample_map import Partner, SampleMap, Zone
 
 ZONE = np.dtype([("file", "<i8")] + [(name, "<f8") for name in (  # native/oscillators.h: Zone
     "frames", "rate", "root", "key_track", "left", "right", "start", "end", "loop", "loop_start", "loop_end", "loop_fade",
     "low_key", "high_key", "low_velocity", "high_velocity", "in_low", "in_high", "out_low", "out_high", "turn", "turns",
-    "on_release", "fall", "group", "stopped_by", "articulation", "track", "shape", "full", "release")])
+    "on_release", "fall", "group", "stopped_by", "articulation", "track", "shape", "full", "release", "steps")])
 LOOPS = {"off": 0, "on": 1, "held": 2, "one_shot": 3}
 KEPT = 16  # maps whose files are known
 
@@ -62,6 +63,27 @@ def zone_file(samples, sample_id):
     return cache_for(samples).file(("zone", sample_id), render)
 
 
+def morph_file(samples, zone):
+    """The steps from the recording of a zone to its second one, one behind the other."""
+    def render(write):
+        (first, rate), (second, other_rate) = (samples.load_arrangement(name) for name in (zone.sample_id, zone.morph.sample_id))
+        for step in morph_steps(as_stereo(first), as_stereo(second), rate, 2 ** (zone.morph.shift / 12) * other_rate / rate):
+            write(step)
+
+    return cache_for(samples).file(("morph", 1, zone.sample_id, zone.morph.sample_id, zone.morph.shift), render)
+
+
+def partner(file, zone, samples):
+    """The second recording for a morph, tuned to the one of the zone."""
+    sample_id = samples.import_arrangement_file(file, file.stem)
+    sounds = [samples.load_arrangement(name) for name in (zone.sample_id, sample_id)]
+    if any(len(audio) > MAX_SECONDS * rate for audio, rate in sounds):
+        raise ValueError(f"A morph takes recordings of up to {MAX_SECONDS} seconds.")
+    notes = [detect_note(audio, rate) for audio, rate in sounds]
+    shift = 0 if None in notes else round(notes[0] - notes[1], 3)
+    return Partner(sample_id=sample_id, name=file.stem[:80], shift=shift)
+
+
 class Maps:
     """Remembers prepared maps. Compilers, live playing and dialogs share them."""
 
@@ -101,7 +123,7 @@ MAPS = Maps()
 
 
 def prepare(source, samples, progress=None):
-    names = list(dict.fromkeys(zone.sample_id for zone in source.zones))
+    names = list(dict.fromkeys((zone.sample_id, zone.morph) if zone.morph else zone.sample_id for zone in source.zones))
     files, done = {}, 0
     with ThreadPoolExecutor(6) as pool:
         for name, path, rate in pool.map(lambda name: (name, *unpacked(samples, name)), names):
@@ -110,7 +132,7 @@ def prepare(source, samples, progress=None):
                 progress(done, len(names))
     rows = []
     for zone in source.zones:
-        number, _, frames, rate = files[zone.sample_id]
+        number, _, frames, rate = files[(zone.sample_id, zone.morph) if zone.morph else zone.sample_id]
         end = min(zone.end or frames, frames)
         if zone.start >= end - 1:
             continue
@@ -119,7 +141,7 @@ def prepare(source, samples, progress=None):
         rows.append((number, frames, rate, zone.root, zone.key_track, gain * min(1, 1 - zone.pan), gain * min(1, 1 + zone.pan),
                      zone.start, end, LOOPS[loop], zone.loop_start, min(zone.loop_end, end), zone.loop_fade,
                      zone.low, zone.high, zone.low_velocity, zone.high_velocity, *zone.fade_in, *zone.fade_out, zone.turn, zone.turns,
-                     zone.on_release, zone.fall, zone.group, zone.stopped_by, zone.articulation, zone.track, zone.shape, zone.full, zone.release))
+                     zone.on_release, zone.fall, zone.group, zone.stopped_by, zone.articulation, zone.track, zone.shape, zone.full, zone.release, MORPH_STEPS if zone.morph else 1))
         if loop not in ("on", "held"):
             rows[-1] = (*rows[-1][:10], 0, 0, 0, *rows[-1][13:])
     if not rows:
@@ -149,8 +171,13 @@ def playing_level(source, articulation, samples, velocity=100):
     return float(np.median(levels)) if levels else None
 
 
-def unpacked(samples, sample_id):
+def unpacked(samples, recording):
+    """((file, frames), sample rate) of a recording, or of the steps to its partner."""
+    sample_id, morph = (recording, None) if isinstance(recording, str) else recording
     path = samples.path_for(sample_id)
+    if morph is not None:
+        file, frames = morph_file(samples, Zone(sample_id=sample_id, morph=morph))
+        return (file, frames // MORPH_STEPS), sf.info(path).samplerate
     return zone_file(samples, sample_id), sf.info(path).samplerate
 
 

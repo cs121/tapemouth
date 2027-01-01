@@ -121,6 +121,25 @@ class PluginHosting:
                     self.show_window(loaded)
         if touches := plugin_touches():
             self.take_touches(touches)
+        self.note_outputs()
+
+    def note_outputs(self):
+        """An instrument tells the names of its outputs once it is loaded. Each can have a strip of its own."""
+        for row, track in enumerate(self.model.tracks):
+            spec = track.plugin_instrument
+            if spec is None:
+                continue
+            loaded = self.project_sound.plugin(spec, (("track", track.uid or row), "instrument"))
+            if loaded is None or loaded.outputs == spec.outputs:
+                continue
+
+            def note(model, key=spec.plugin_id, outputs=loaded.outputs):
+                for other in model.tracks:
+                    if other.plugin_instrument is not None and other.plugin_instrument.plugin_id == key:
+                        other.plugin_instrument.outputs = list(outputs)
+
+            self.window.note_fact(note)
+            self.show_channels()
 
     # ------------------------------------------------------------- controls
     def take_touches(self, touches):
@@ -141,6 +160,8 @@ class PluginHosting:
             track = self.model.tracks[target[1]] if target[0] == "track" else None
             if track is not None:
                 self.last_touched = track, (slot, name)
+                if what == BEGIN:
+                    self.touched_hosted(track, slot, name)
             writes = track is not None and self.playback is not None and automation_mode(track) in ("touch", "latch")
             if what == BEGIN:
                 self.begin_mix_gesture(spec)

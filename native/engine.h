@@ -28,7 +28,7 @@ struct NoteSink {  // a hosted plug-in
     virtual void wheel(int offset, double bend) = 0;
     virtual void control(int offset, int number, double value) = 0;  // a MIDI controller, 128 is the pressure of the channel
     virtual void silence() = 0;
-    virtual void readPad(int, float*, int) const {}
+    virtual void read_output(int, int, float*, int) const {}
     virtual void clock(double /*bpm*/, double /*beat*/, const Meter&, double /*seconds*/, bool /*rolling*/) {}  // before each run
     virtual void turn(int /*control*/, double /*value*/) {}
 };
@@ -479,7 +479,7 @@ private:
 
     bool source(const Channel& t, const Channel* old, int64_t position, int n, bool rolling, float* out) {
         if (t.pad_source) {
-            if (auto* source = dynamic_cast<const NoteSink*>(t.pad_source)) source->readPad(t.pad_bus, out, n);
+            if (auto* source = dynamic_cast<const NoteSink*>(t.pad_source)) source->read_output(t.pad_bus, t.pad_rest, out, n);
             return true;
         }
         bool heard = false;

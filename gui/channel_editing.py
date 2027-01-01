@@ -394,6 +394,7 @@ class ChannelEditing:
 
     def set_channel_value(self, target, field, value, token):
         kind, key = target
+        self.touched_channel(target, field)
         if kind == "track":
             self.set_mix_value(key, field, value, token)
         elif kind == "master":
@@ -507,6 +508,7 @@ class ChannelEditing:
 
     def set_send_level(self, row, bus, level, token):
         track = self.model.tracks[row]
+        self.touched_send(row, bus)
         level = max(0.001, round(level, 3))
         if bus == "hall":
             self.gesture_change(lambda: setattr(track, "reverb_send", level), token, live=False)
@@ -557,6 +559,9 @@ class ChannelEditing:
 
     def set_effect(self, target, index, effect, token):
         effects = list(self.effects_of(target))
+        for name in effect.parameters if self.learns() else ():
+            if effect.parameter(name) != effects[index].parameter(name):
+                self.touched_insert(target, effect, name)
         if token is not None and token is self.mix_gesture and self.write_effect(target, index, effect):
             self.refresh_plugins()
             return
@@ -719,7 +724,8 @@ class ChannelEditing:
         if kind == "master":
             return "Stereo Out"
         if kind == "drum":
-            return f"{self.model.tracks[place[0][0]].name} · {place[0][1]}"
+            track = self.model.tracks[place[0][0]]
+            return f"{track.name} · {track.group_name(place[0][1])}"
         return self.effect_owner(target).name
 
     def setting_menu(self, target, position):
@@ -861,6 +867,7 @@ class ChannelEditing:
         track = self.model.tracks[row]
         instrument = track.instrument.model_copy(update=update)
         if instrument != track.instrument:
+            self.touched_instrument(instrument, update)
             self.gesture_change(lambda: setattr(track, "instrument", instrument), token, live=False)
 
     def choose_instrument_sample(self, row):

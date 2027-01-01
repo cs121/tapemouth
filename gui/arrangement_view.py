@@ -38,6 +38,7 @@ from gui.list_editor import edit_model
 from gui.loop_browser import LOOP, LoopEditing
 from gui.live_render import LiveRender
 from gui.meters import MeterWindow, TunerWindow
+from gui.midi_controllers import MidiControllers
 from gui.midi_recording import MidiRecording
 from gui.new_tracks import NewTracksDialog
 from gui.piano_roll import PianoRoll
@@ -78,9 +79,10 @@ def range_frames(model, settings, bounds, frame_count):
 
 
 class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing, SectionEditing, RegionStretching, RegionEditing, ChannelEditing, PluginHosting,
-                      AutomationWriting, GeneratorClips, MidiRecording, QWidget):
+                      AutomationWriting, GeneratorClips, MidiRecording, MidiControllers, QWidget):
     plugin_offset = QPoint(28, 28)
     stepped = Signal(object, int, int)  # a played key for step input, possibly from the MIDI thread
+    controller_turned = Signal(int, int)  # from the MIDI thread
 
     def __init__(self, window):
         super().__init__()
@@ -105,6 +107,7 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
         self.clipboard, self.clipboard_curves = [], []
         self.midi_editor = "piano"
         self.init_midi()
+        self.init_controllers()
         self.build()
         self.set_model(self.model)
 
@@ -273,7 +276,7 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
         token = self.master_volume
         token.sliderPressed.connect(partial(self.begin_mix_gesture, token))
         token.sliderReleased.connect(partial(self.end_mix_gesture, token))
-        token.valueChanged.connect(lambda value: self.set_mix_value(None, "master_db", value / 10, token))
+        token.valueChanged.connect(lambda value: self.set_channel_value(("master", None), "gain_db", value / 10, token))
         self.view_bar = bar_row(self.master_volume, segmented(self.browser_toggle))
 
     def build_local_menu(self):

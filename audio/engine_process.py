@@ -287,6 +287,11 @@ class Unpacked:
         self.at += 8
         return value
 
+    def real(self):
+        value, = struct.unpack_from("<d", self.view, self.at)
+        self.at += 8
+        return value
+
     def data(self):
         size = self.whole()
         self.at += size

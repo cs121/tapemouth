@@ -365,8 +365,10 @@ struct Host : juce::AudioIODeviceCallback {
                 const auto wanted = in.count(16);
                 for (size_t i = 0; i < wanted; ++i) {
                     const auto index = in.integer();
-                    const auto value = static_cast<float>(std::clamp(in.real(), 0.0, 1.0));
-                    if (auto* p = plugin->getParameters()[index]) p->setValue(value);
+                    const double value = in.real();  // a negative one only asks
+                    auto* p = plugin->getParameters()[index];
+                    if (p && value >= 0) p->setValue(static_cast<float>(std::min(value, 1.0)));
+                    out.put<double>(p ? p->getValue() : 0.0);
                 }
                 break;
             }
@@ -621,12 +623,19 @@ struct Host : juce::AudioIODeviceCallback {
         const double rate = in.real();
         const bool offline = in.flag();
         juce::OwnedArray<juce::PluginDescription> found;
-        vst3.findAllTypesForFile(found, path);
         juce::PluginDescription* wanted = nullptr;
-        for (auto* d : found) if (!wanted || juce::String::toHexString(d->uniqueId) == uid) wanted = d;
-        if (!wanted) throw std::runtime_error("No VST3 plug-in in " + path.toStdString());
         juce::String error;
-        auto made = vst3.createInstanceFromDescription(*wanted, rate, kQuantum, error);
+        const auto create = [&](const juce::String& file) {
+            found.clear(), wanted = nullptr;
+            vst3.findAllTypesForFile(found, file);
+            for (auto* d : found) if (!wanted || juce::String::toHexString(d->uniqueId) == uid) wanted = d;
+            return wanted ? vst3.createInstanceFromDescription(*wanted, rate, kQuantum, error) : nullptr;
+        };
+        auto made = create(path);
+        if (!found.isEmpty() && !made)  // The binary may write the name in another way than the description in its bundle.
+            for (const auto& file : juce::File(path).getChildFile("Contents").findChildFiles(juce::File::findFiles, true, "*.vst3"))
+                if (!made) made = create(file.getFullPathName());
+        if (!wanted) throw std::runtime_error("No VST3 plug-in in " + path.toStdString());
         if (!made) throw std::runtime_error(error.toStdString());
         // The last graph that contains a plug-in may go on any thread, the plug-in itself only on this one.
         std::shared_ptr<juce::AudioPluginInstance> plugin(made.release(), [](juce::AudioPluginInstance* p) {
@@ -648,6 +657,10 @@ struct Host : juce::AudioIODeviceCallback {
         juce::Array<juce::var> programs;
         for (int i = 0, n = std::min(1024, plugin->getNumPrograms()); n > 1 && i < n; ++i) programs.add(plugin->getProgramName(i));
         result->setProperty("programs", programs);
+        juce::Array<juce::var> outputs;  // as PluginNode counts them
+        for (int i = 0; wanted->isInstrument && i < plugin->getBusCount(false); ++i)
+            if (plugin->getChannelCountOfBus(false, i) > 0) outputs.add(plugin->getBus(false, i)->getName());
+        result->setProperty("outputs", outputs);
         juce::Array<juce::var> parameters;
         for (auto* p : plugin->getParameters()) {
             auto* entry = new juce::DynamicObject;

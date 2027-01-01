@@ -15,7 +15,7 @@ LfoShape = Literal["sine", "triangle", "saw", "square", "random"]
 LfoSync = Literal["off", "4", "2", "1", "3/4", "2/3", "1/2", "3/8", "1/3", "1/4", "1/6", "1/8"]
 Source = Literal["envelope 2", "lfo 1", "lfo 2", "velocity", "key", "wheel", "random"]
 Target = Literal["pitch", "pitch 2", "shape 1", "shape 2", "warp 1", "warp 2", "mix", "fm", "noise", "cutoff", "cutoff 2",
-                 "resonance", "drive", "volume", "pan"]
+                 "resonance", "drive", "volume", "pan", "morph"]
 WAVETABLES = ("Basic Shapes", "Pulse Width", "Harmonic Sweep", "Resonant Saw", "Vowels", "Choir", "Digital FM", "Metal",
               "Organ", "Glass", "Growl", "Sync Sweep", "Hollow", "Spectral", "Digital Dust", "Bright Stack")
 DRAWN = "drawn:"  # up to eight spectra, 32 harmonics each, a hexadecimal digit per harmonic
@@ -97,6 +97,7 @@ class Instrument(Model):
     grain_size: float = Field(0.12, ge=0.01, le=0.6, description="Seconds")
     grain_spray: float = Field(0.15, ge=0, le=1, description="How far the pieces scatter around their place")
     grain_speed: float = Field(0, ge=-2, le=2, description="How fast the place wanders, 1 is the original speed")
+    morph: float = Field(0, ge=0, le=1, description="From the recording of a zone to its second one")
     sample_map: SampleMap | None = Field(None, description="Many recordings that play instead of the single sample")
     articulation: int = Field(0, ge=0, le=63)
     layer: float = Field(0, ge=0, le=1, description="Level of the oscillators beside the recordings")
@@ -125,6 +126,10 @@ class Instrument(Model):
         if self.sample_map is not None:
             return self.sample_map
         return SampleMap(name=self.patch, zones=[Zone(sample_id=self.sample_id, root=self.root)])
+
+    @property
+    def morphs(self):
+        return self.kind == "sampler" and self.sample_map is not None and any(zone.morph for zone in self.sample_map.zones)
 
     @property
     def recorded(self):

@@ -950,6 +950,13 @@ class MainWindow(Help, ProjectSession, QMainWindow):
             self.future.clear()
         self.update_title()
 
+    def note_fact(self, note):
+        """Add what a plug-in told about itself to every state of the project, so that it is no change to undo or save."""
+        for project in (*(state[0] for state in (*self.history, *self.future)), self.saved):
+            if project is not None:
+                note(project.arrangement)
+        note(self.arrangement.model)
+
     def restore(self, state):
         project, parent = state
         self.set_sound(project.sound.model_copy(deep=True), project.export_settings, parent)

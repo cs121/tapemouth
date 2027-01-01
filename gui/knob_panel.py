@@ -1,5 +1,6 @@
 """Knob rows generated from the fields of a pydantic model, shared by plug-in windows and Smart Controls."""
 
+from functools import partial
 from typing import Literal, get_args, get_origin
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
@@ -101,7 +102,7 @@ FIELDS = {
     "glide": ("Glide", seconds, "cubic"), "layer": ("Synth Level", percent, "linear"), "articulation": ("Articulation", None, None),
     "low": ("Lowest Key", None, "linear"), "high": ("Highest Key", None, "linear"), "low_velocity": ("From", str, "linear"),
     "high_velocity": ("To", str, "linear"), "loop": ("Loop", None, None),
-    "root": ("Root Key", None, "linear"), "one_shot": ("One Shot", None, None),
+    "morph": ("Morph", percent, "linear"), "root": ("Root Key", None, "linear"), "one_shot": ("One Shot", None, None),
     "grains": ("Granular", None, None), "grain_size": ("Grain Size", seconds, "log"), "grain_spray": ("Spray", percent, "linear"),
     "grain_speed": ("Travel", lambda value: f"{value:+.2f} ×", "linear"), "kit": ("Kit", None, None),
     "gain_db": ("Gain", decibels, "linear"), "damp": ("Damping", percent, "linear"),
@@ -190,6 +191,12 @@ class ModelKnobs(QFrame):
             control.knob.changed.connect(lambda value, field=field: self.edited.emit({field: value}))
             row.addWidget(control)
             self.controls[field] = control
+
+    def offer_assignment(self, assign):
+        """`assign` receives the field whose knob was chosen in its context menu."""
+        for field, control in self.controls.items():
+            if isinstance(control, LabelledKnob):
+                control.knob.assign = partial(assign, field)
 
     def choice(self, field, label, annotation, value, names=None):
         box = clear(QWidget())

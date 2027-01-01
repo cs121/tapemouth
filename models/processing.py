@@ -67,6 +67,9 @@ class PluginControl(Model):
     value: float = Field(0, ge=0, le=1, description="Where it stands without automation")
 
 
+MAX_OUTPUTS = 32  # of a plug-in instrument, each with a strip of its own
+
+
 class ExternalPlugin(Model):
     """A project never authorizes loading a binary. Only manually registered local IDs can run."""
 
@@ -76,6 +79,7 @@ class ExternalPlugin(Model):
     state: str = Field("", max_length=24_000_000, pattern=r"^[A-Za-z0-9+/=]*$", description="Everything the plug-in saves")
     parameters: dict[str, float] = Field(default_factory=dict, max_length=4096)
     controls: dict[str, PluginControl] = Field(default_factory=dict, max_length=256)
+    outputs: list[str] = Field(default_factory=list, max_length=MAX_OUTPUTS, description="Names of the outputs of an instrument")
     parameter_automation: dict[str, list[ParameterPoint]] = Field(
         default_factory=dict, description="Curves of an instrument. An effect keeps them itself.")
 

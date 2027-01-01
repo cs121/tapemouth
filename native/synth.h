@@ -13,7 +13,7 @@ enum FilterType { kFilterOff, kLow12, kLow24, kBand, kHigh, kNotch };
 enum PlayMode { kPoly, kMono, kLegato };
 enum Source { kEnvelope2, kLfo1, kLfo2, kVelocity, kKey, kWheel, kRandom };
 enum Target { kNotePitch, kSecondPitch, kShape1, kShape2, kWarp1, kWarp2, kMix, kFm, kNoiseLevel, kCutoff, kCutoff2, kResonance, kDriveAmount,
-              kVolume, kPan, kTargets };
+              kVolume, kPan, kMorph, kTargets };
 
 struct Svf {  // stays calm while its frequency moves
     double low[2]{}, band[2]{};
@@ -95,6 +95,7 @@ struct Voice {
     bool granular = false;
     Grain grains[kGrains];
     double until_grain = 0;
+    double morph = -1, morph_step = 0;  // place between the steps of a morph
 
     void begin(int note, double velocity, double loudness, int64_t frames, int64_t elapsed, double rate, uint32_t chance) {
         const int place = slot;
@@ -233,6 +234,7 @@ struct Voice {
             const double block = 1 - 2 * kPi * 4 / rate;  // 4 Hz
             float sound[2 * kSegment]{};
             int count = n;
+            if (zone) follow_morph(s.morph + after[kMorph], n);
             if (zone && granular) play_grains(s, now[kShape1], now[kWarp1], zone_step * speed, faster, seconds, n, rate, sound);
             else if (zone) count = play_zone(zone_step * speed, faster, n, rate, sound);
             else play_oscillators(c, osc, warps, ratio, left, right, voices, base, second, fm_fall, seconds, n, rate, now, step, speed, faster, sound);
@@ -277,11 +279,19 @@ struct Voice {
     }
 
 private:
+    // A hand on the knob moves in steps, so the place follows it within a few milliseconds.
+    void follow_morph(double goal, int n) {
+        const double to = std::clamp(goal, 0.0, 1.0) * (zone->steps - 1);
+        if (morph < 0) morph = to;
+        const double next = std::abs(to - morph) < 1e-3 ? to : morph + 0.15 * (to - morph);
+        morph_step = (next - morph) / n;
+    }
+
     // Short pieces of the recording around a place that can stand still, wander or be modulated. Four sound at a time.
     void play_grains(const Synth& s, double moved, double more_spray, double speed, double faster, double seconds, int n, double rate, float* out) {
         const float* band = Sinc::get().band(speed);
         const double spray = std::clamp(s.grain_spray + more_spray, 0.0, 1.0), size = s.grain_size * rate, span = zone->end - zone->start;
-        for (int i = 0; i < n; ++i, speed *= faster) {
+        for (int i = 0; i < n; ++i, speed *= faster, morph += morph_step) {
             if (--until_grain <= 0) {
                 until_grain += size / 4 * (1 + 0.5 * spray * noise.next());
                 for (Grain& g : grains) {
@@ -300,7 +310,7 @@ private:
             for (Grain& g : grains) {
                 if (g.age >= g.length) continue;
                 float x[2];
-                Reader32::frame(*zone, band, g.at, false, x);
+                Reader32::frame(*zone, band, g.at, false, std::clamp(morph, 0.0, zone->steps - 1), x);
                 const auto window = static_cast<float>(0.5 - 0.5 * sine(0.25 + (g.age + 0.5) / g.length));
                 out[2 * i] += x[0] * window * g.left, out[2 * i + 1] += x[1] * window * g.right;
                 g.at += speed, ++g.age;
@@ -311,8 +321,8 @@ private:
     int play_zone(double speed, double faster, int n, double rate, float* out) {
         const float* band = Sinc::get().band(speed);
         const bool down = age < gate;
-        for (int i = 0; i < n; ++i, speed *= faster) {
-            if (!reader.next(*zone, band, speed, down, 0.003 * rate, out + 2 * i)) return i;
+        for (int i = 0; i < n; ++i, speed *= faster, morph += morph_step) {
+            if (!reader.next(*zone, band, speed, down, 0.003 * rate, std::clamp(morph, 0.0, zone->steps - 1), out + 2 * i)) return i;
             out[2 * i] *= static_cast<float>(zone->left), out[2 * i + 1] *= static_cast<float>(zone->right);
         }
         return n;

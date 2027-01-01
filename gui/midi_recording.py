@@ -295,13 +295,14 @@ class MidiRecording:
     def open_midi(self):
         """Open the MIDI input chosen in the settings."""
         self.close_midi()
+        self.hardware.clear()  # the knobs of another keyboard stand elsewhere
         try:
             name = MidiSettings.load(self.window.workstation.root / "midi.json").input
             if name is None:
                 return
             device = resolve_port(name, input_ports())
             self.open_sound()
-            self.midi_input = MidiInput(device, self.play_note, self.play_control)
+            self.midi_input = MidiInput(device, self.play_note, self.play_control, self.take_controller)
         except (OSError, ValueError) as exc:
             self.window.statusBar().showMessage(f"MIDI input: {exc}")
 

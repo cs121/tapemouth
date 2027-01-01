@@ -1,6 +1,6 @@
 # Vergleich mit Logic Pro
 
-Stand 30.12.2026. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide für Mac](https://support.apple.com/guide/logicpro/welcome/mac) zu Version 13. Beide Programme wurden nicht nebeneinander getestet. „Teilweise“ heißt: Der übliche Arbeitsablauf geht, einzelne Möglichkeiten fehlen.
+Stand 01.01.2027. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide für Mac](https://support.apple.com/guide/logicpro/welcome/mac) zu Version 13. Beide Programme wurden nicht nebeneinander getestet. „Teilweise“ heißt: Der übliche Arbeitsablauf geht, einzelne Möglichkeiten fehlen.
 
 ## Bedienung und Optik
 
@@ -51,8 +51,9 @@ Stand 30.12.2026. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 | --- | --- | --- |
 | Piano Roll, Step Sequencer, Quantisierung, Musical Typing | vorhanden | ja |
 | Spielen mit Keyboard | Anschlag, Haltepedal, Pitch Bend, Modulationsrad, Aftertouch, Expression und Breath, kein MPE | teilweise |
+| Controller Assignments | Regler und Fader per Rechtsklick lernen, Übernahme ohne Sprung; keine Tasten für Befehle, keine Rückmeldung an motorisierte Geräte | teilweise |
 | MIDI FX | sechs Effekte, bis zu acht je Spur, auch beim Live-Spiel; kein Scripter oder Modulator | teilweise |
-| Alchemy, Sampler, Drum Machine Designer | Synthesizer mit Wavetables, Saiten- und Körpermodell, zwei Filtern und freier Modulation; Sampler mit Zonen, Anschlagstufen, Wechselsamples, Schleifen, Spielweisen und SFZ-Import; Drum Kit Designer mit Mikrofonen. Additive Obertöne in vier Stufen mit Überblendung, granularer Sampler. Morphing zwischen zwei Aufnahmen fehlt | ja |
+| Alchemy, Sampler, Drum Machine Designer | Synthesizer mit Wavetables, Saiten- und Körpermodell, zwei Filtern und freier Modulation; Sampler mit Zonen, Anschlagstufen, Wechselsamples, Schleifen, Spielweisen und SFZ-Import; Drum Kit Designer mit Mikrofonen. Additive Obertöne in vier Stufen mit Überblendung, granularer Sampler, Morphing zwischen zwei Aufnahmen | ja |
 | Session Players | regelbasierte MIDI-Begleitung für Drums, Bass und Keys nach Akkordstufen oder Akkordspur | teilweise |
 | Notensatz | Vorschau für eine MIDI-Region, Bearbeitung im Piano Roll, MusicXML und PDF | teilweise |
 | Akkordspur | Akkorde setzen, verschieben, aus MIDI erkennen, Noten anpassen | ja |
@@ -69,7 +70,7 @@ Stand 30.12.2026. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 | Gruppen | acht Gruppen für Volume, Mute und Solo, dazu VCA-Fader | ja |
 | Drumkit mit Kanalzug je Trommel | sechs Züge für Kick, Snare, Hi-Hat, Toms, Becken und Percussion, dazu der Zug des Kits | ja |
 | Side Chain | Compressor, Noise Gate, Auto Filter und VST3-Plug-ins, Quelle ist jede andere Spur | ja |
-| Audio Units und VST | VST3 als Instrument und in jedem Insert-Slot von Spuren, Bussen und Ausgang, mit Automation aller Regler, Songtempo, Side Chain, Einstellungen und Latenzausgleich, getrennter Prozess, Plug-in-Manager mit Suche und Sperre. Ausgänge eines Instruments werden zusammengemischt | ja |
+| Audio Units und VST | VST3 als Instrument und in jedem Insert-Slot von Spuren, Bussen und Ausgang, mit Automation aller Regler, Songtempo, Side Chain, Einstellungen und Latenzausgleich, getrennter Prozess, Plug-in-Manager mit Suche und Sperre. Ausgänge eines Instruments gemeinsam oder in eigenen Kanalzügen | ja |
 | Level Meter, Loudness Meter, Correlation, Tuner | Spektrum, LUFS, True Peak, Korrelation, Stimmgerät | ja |
 | Smart Tempo | Tempo einer Region erkennen, auch schwankend, Projekt oder Region anpassen, Regionen folgen dem Projekttempo. Keine Anpassung schon während der Aufnahme | teilweise |
 | Stem Splitter | Drums, Bass, Voice, Guitar, Piano und Other mit trainiertem Modell, das einmalig geladen wird | ja |
@@ -78,7 +79,7 @@ Stand 30.12.2026. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 | Dolby Atmos | 3D-Panner mit festen Objekten, ADM-BWF-Austausch und 7.1.4-Export, kein Dolby-Encoder | teilweise |
 | Video | – | nein |
 
-Die Bedienung der neuen Funktionen steht im [Abschnitt Studio](README.md#studio). Der ADM-Export wurde mit dem EBU ADM Renderer auf Kanal- und Objektzuordnung geprüft. Eine Prüfung im Dolby Renderer steht aus. VST3 ist mit 53 Beispiel-Plug-ins aus dem VST3 SDK (darunter die mda-Sammlung) und aus JUCE geprüft: Klang, Zustand, Automation, Fenster und wiederholtes Laden. Verbreitete kommerzielle Plug-ins sind noch nicht getestet. Plug-ins, deren Name Zeichen außerhalb von ASCII enthält, lädt JUCE derzeit nicht.
+Die Bedienung der neuen Funktionen steht im [Abschnitt Studio](README.md#studio). Der ADM-Export wurde mit dem EBU ADM Renderer auf Kanal- und Objektzuordnung geprüft. Eine Prüfung im Dolby Renderer steht aus. VST3 ist mit 53 Beispiel-Plug-ins aus dem VST3 SDK (darunter die mda-Sammlung) und aus JUCE geprüft: Klang, Zustand, Automation, Fenster und wiederholtes Laden. Verbreitete kommerzielle Plug-ins sind noch nicht getestet.
 
 ## Bewusst ausgelassen
 

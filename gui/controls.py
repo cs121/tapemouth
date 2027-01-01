@@ -4,7 +4,7 @@ from math import cos, log10, pi, sin
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QInputDialog, QLabel, QPushButton, QSlider, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QInputDialog, QLabel, QMenu, QPushButton, QSlider, QVBoxLayout, QWidget
 
 from app.theme import COLORS as C
 
@@ -85,7 +85,19 @@ def from_fraction(fraction, low, high, curve):
     return low + (high - low) * (fraction ** 3 if curve == "cubic" else fraction)
 
 
-class Knob(QWidget):
+class Assignable:
+    """A control that a knob of a MIDI keyboard can move. `assign` opens the choice of that knob."""
+
+    assign = None
+
+    def contextMenuEvent(self, event):
+        if self.assign is not None:
+            menu = QMenu(self)
+            menu.addAction("Assign MIDI Controller…", lambda: self.assign())
+            menu.exec(event.globalPos())
+
+
+class Knob(Assignable, QWidget):
     """Drag up or down, Shift for fine steps, double-click to type, Alt-click for the default value."""
 
     changed = Signal(float)
@@ -209,7 +221,7 @@ class LabelledKnob(QWidget):
         self.readout.setText(self.text(self.knob.value()))
 
 
-class Fader(QSlider):
+class Fader(Assignable, QSlider):
     """Vertical volume fader in tenths of a decibel with a mixing-desk taper."""
 
     CAP = 26

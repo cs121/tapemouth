@@ -152,7 +152,7 @@ class ChannelStrip(QFrame):
             self.layout_.addWidget(widget)
 
         self.pan = Knob(-1, 1, 0, size=38, bipolar=True)
-        self.bind(self.pan.pressed, self.pan.released, self.pan.changed, "pan", 1)
+        self.bind(self.pan, self.pan.pressed, self.pan.released, self.pan.changed, "pan", 1)
         self.layout_.addWidget(self.pan, 0, Qt.AlignmentFlag.AlignHCenter)
         values = QGridLayout()
         values.setSpacing(3)
@@ -169,7 +169,7 @@ class ChannelStrip(QFrame):
         self.fader = Fader()
         self.fader.setAccessibleName("Volume")
         self.fader.setMinimumHeight(fader_height)
-        self.bind(self.fader.sliderPressed, self.fader.sliderReleased, self.fader.valueChanged, "gain_db", 10)
+        self.bind(self.fader, self.fader.sliderPressed, self.fader.sliderReleased, self.fader.valueChanged, "gain_db", 10)
         self.meter = LevelMeter()
         faders.addStretch()
         faders.addWidget(self.fader)
@@ -223,11 +223,12 @@ class ChannelStrip(QFrame):
         button.clicked.connect(callback)
         return button
 
-    def bind(self, pressed, released, changed, field, scale):
+    def bind(self, control, pressed, released, changed, field, scale):
         token = object()
         pressed.connect(partial(self.view.begin_mix_gesture, token))
         released.connect(partial(self.view.end_mix_gesture, token))
         changed.connect(lambda value: self.view.set_channel_value(self.target, field, value / scale, token))
+        control.assign = partial(self.view.assign_control, lambda: self.view.touched_channel(self.target, field))
 
     @staticmethod
     def below(widget):
@@ -342,7 +343,7 @@ class ChannelStrip(QFrame):
             gain, pan = view.shown_value(track, "volume"), view.shown_value(track, "pan")
             self.show_track(track)
         elif self.kind == "drum":
-            row, name = self.key
+            row, name = self.key[0], model.tracks[self.key[0]].group_name(self.key[1])
             drum, color, icon = self.view.drum(self.key), track_color(model.tracks[row], row).lighter(125), "drums"
             gain, pan = drum.gain_db, drum.pan
             self.mute.setChecked(drum.mute)
@@ -463,6 +464,7 @@ class ChannelStrip(QFrame):
             knob.pressed.connect(partial(self.view.begin_mix_gesture, box))
             knob.released.connect(partial(self.view.end_mix_gesture, box))
             knob.changed.connect(lambda value, box=box: self.view.set_send_level(self.key, box.bus, value, box))
+            knob.assign = partial(self.view.assign_control, lambda box=box: self.view.touched_send(self.key, box.bus))
             self.send_rows.append(box)
             self.sends.layout().addWidget(box)
         self.drop_rows(self.send_rows, rows)
