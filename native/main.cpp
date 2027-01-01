@@ -19,23 +19,129 @@ enum Request {
     kCreate = 1, kClose, kEvents, kResponse, kDrop, kGraph, kCommand, kRender, kPlay, kHalt, kDevices, kDevice,
     kSound, kPluginScan, kPluginLoad, kPluginState, kPluginEditor, kPluginDrop, kLatency, kPluginParameters,
     kFeed, kFeedStop, kInput, kDescribe, kPanel, kListen, kAdvance, kSamples, kWavetableFile, kPluginProgram, kInspect,
-    kRecordStart, kRecordStop, kPatch, kPing
+    kRecordStart, kRecordStop, kPatch, kPerf, kPing
 };
 constexpr uint32_t kMagic = 0x41455247;
-constexpr uint32_t kProtocolVersion = 3;
+constexpr uint32_t kProtocolVersion = 5;
 constexpr int kManualOutputs = 6;  // of the device "Manual" when all are open
 constexpr size_t kMaxMessage = size_t(1) << 30;
 
+struct HostView : juce::Component {
+    static constexpr int kBarHeight = 28;
+    juce::AudioPluginInstance& plugin;
+    juce::DocumentWindow& window;
+    juce::Component* editor = nullptr;
+    juce::TextButton ab_button{"A"}, load_button{"Load…"}, save_button{"Save…"}, pin_button{"Pin"};
+    juce::Label pdc_label;
+    juce::MemoryBlock state_a, state_b;
+    bool using_b = false;
+    std::unique_ptr<juce::FileChooser> chooser;
+
+    HostView(juce::AudioPluginInstance& p, juce::DocumentWindow& w, juce::Component* e)
+        : plugin(p), window(w), editor(e) {
+        plugin.getStateInformation(state_a);
+        state_b = state_a;
+        for (auto* b : {&ab_button, &load_button, &save_button, &pin_button}) {
+            b->setColour(juce::TextButton::buttonColourId, juce::Colour(0xff2c2c30));
+            b->setColour(juce::TextButton::textColourOffId, juce::Colour(0xffe0e0e4));
+            addAndMakeVisible(*b);
+        }
+        pin_button.setClickingTogglesState(true);
+        pin_button.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff3a6ea5));
+        pdc_label.setJustificationType(juce::Justification::centredRight);
+        pdc_label.setColour(juce::Label::textColourId, juce::Colour(0xffa3a3a8));
+        pdc_label.setFont(juce::FontOptions(11.5f));
+        update_pdc();
+        addAndMakeVisible(pdc_label);
+
+        ab_button.onClick = [this] {
+            if (using_b) {
+                plugin.getStateInformation(state_b);
+                if (state_a.getSize() > 0) plugin.setStateInformation(state_a.getData(), static_cast<int>(state_a.getSize()));
+                using_b = false;
+                ab_button.setButtonText("A");
+            } else {
+                plugin.getStateInformation(state_a);
+                if (state_b.getSize() > 0) plugin.setStateInformation(state_b.getData(), static_cast<int>(state_b.getSize()));
+                using_b = true;
+                ab_button.setButtonText("B");
+            }
+            update_pdc();
+        };
+        load_button.onClick = [this] {
+            chooser = std::make_unique<juce::FileChooser>("Load Preset", juce::File{}, "*.vstpreset;*.fxp;*.bin");
+            chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                [this](const juce::FileChooser& fc) {
+                    const auto file = fc.getResult();
+                    if (!file.existsAsFile()) return;
+                    juce::MemoryBlock data;
+                    if (file.loadFileAsData(data) && data.getSize() > 0) {
+                        plugin.setStateInformation(data.getData(), static_cast<int>(data.getSize()));
+                        update_pdc();
+                    }
+                });
+        };
+        save_button.onClick = [this] {
+            chooser = std::make_unique<juce::FileChooser>("Save Preset", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+                .getChildFile(plugin.getName() + ".vstpreset"), "*.vstpreset");
+            chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                | juce::FileBrowserComponent::warnAboutOverwriting,
+                [this](const juce::FileChooser& fc) {
+                    const auto file = fc.getResult();
+                    if (file == juce::File{}) return;
+                    juce::MemoryBlock data;
+                    plugin.getStateInformation(data);
+                    file.replaceWithData(data.getData(), data.getSize());
+                });
+        };
+        pin_button.onClick = [this] {
+            window.setAlwaysOnTop(pin_button.getToggleState());
+        };
+
+        addAndMakeVisible(editor);
+        setSize(std::max(320, editor->getWidth()), editor->getHeight() + kBarHeight);
+    }
+
+    void update_pdc() {
+        const int lat = plugin.getLatencySamples();
+        const double sr = plugin.getSampleRate() > 0 ? plugin.getSampleRate() : 48000.0;
+        const double ms = lat * 1000.0 / sr;
+        pdc_label.setText(lat > 0 ? juce::String(lat) + " smp (" + juce::String(ms, 1) + " ms)" : "0 smp", juce::dontSendNotification);
+    }
+
+    void paint(juce::Graphics& g) override {
+        g.fillAll(juce::Colour(0xff1e1e22));
+        g.setColour(juce::Colour(0xff34343a));
+        g.drawHorizontalLine(kBarHeight - 1, 0.f, static_cast<float>(getWidth()));
+    }
+
+    void resized() override {
+        int x = 6;
+        ab_button.setBounds(x, 4, 34, kBarHeight - 8); x += 40;
+        load_button.setBounds(x, 4, 54, kBarHeight - 8); x += 60;
+        save_button.setBounds(x, 4, 54, kBarHeight - 8); x += 60;
+        pin_button.setBounds(getWidth() - 44, 4, 38, kBarHeight - 8);
+        pdc_label.setBounds(x, 4, std::max(0, getWidth() - 50 - x), kBarHeight - 8);
+        if (editor) editor->setBounds(0, kBarHeight, getWidth(), std::max(1, getHeight() - kBarHeight));
+    }
+
+    void childBoundsChanged(juce::Component* child) override {
+        if (child == editor && editor != nullptr)
+            setSize(std::max(320, editor->getWidth()), editor->getHeight() + kBarHeight);
+    }
+};
+
 struct Editor : juce::DocumentWindow, juce::KeyListener {
     std::function<void()> closed;
-    std::function<void()> on_space;
-    Editor(juce::AudioPluginInstance& plugin, std::function<void()> done, std::function<void()> space = {})
+    std::function<void(int64_t)> on_shortcut;
+    Editor(juce::AudioPluginInstance& plugin, std::function<void()> done, std::function<void(int64_t)> shortcut = {})
         : DocumentWindow(plugin.getName(), juce::Colours::darkgrey, closeButton | minimiseButton),
-          closed(std::move(done)), on_space(std::move(space)) {
+          closed(std::move(done)), on_shortcut(std::move(shortcut)) {
         setUsingNativeTitleBar(true);
         auto* editor = plugin.hasEditor() ? plugin.createEditorAndMakeActive() : nullptr;
         if (!editor) editor = new juce::GenericAudioProcessorEditor(plugin);
-        setContentOwned(editor, true);
+        auto* host_view = new HostView(plugin, *this, editor);
+        setContentOwned(host_view, true);
         setResizable(editor->isResizable(), false);
         setWantsKeyboardFocus(true);
         addKeyListener(this);
@@ -46,14 +152,22 @@ struct Editor : juce::DocumentWindow, juce::KeyListener {
     }
     ~Editor() override {
         removeKeyListener(this);
-        if (auto* c = getContentComponent()) c->removeKeyListener(this);
+        if (auto* hv = dynamic_cast<HostView*>(getContentComponent()))
+            if (hv->editor) hv->editor->removeKeyListener(this);
     }
     bool keyPressed(const juce::KeyPress& key, juce::Component*) override {
-        if (on_space && key.getKeyCode() == juce::KeyPress::spaceKey) {
-            if (dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) == nullptr) {
-                on_space();
-                return true;
-            }
+        if (!on_shortcut) return false;
+        if (dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr)
+            return false;
+        const auto mods = key.getModifiers();
+        const int code = key.getKeyCode();
+        if (code == juce::KeyPress::spaceKey && !mods.isCommandDown() && !mods.isCtrlDown()) { on_shortcut(0); return true; }
+        if (!mods.isAnyModifierKeyDown() && (code == 'R' || code == 'r')) { on_shortcut(1); return true; }
+        if (!mods.isAnyModifierKeyDown() && (code == 'C' || code == 'c')) { on_shortcut(2); return true; }
+        if (mods.isCommandDown() || mods.isCtrlDown()) {
+            if ((code == 'Z' || code == 'z') && !mods.isShiftDown()) { on_shortcut(3); return true; }
+            if ((code == 'Y' || code == 'y') || ((code == 'Z' || code == 'z') && mods.isShiftDown())) { on_shortcut(4); return true; }
+            if ((code == 'S' || code == 's') && !mods.isShiftDown()) { on_shortcut(5); return true; }
         }
         return false;
     }
@@ -727,7 +841,7 @@ struct Host : juce::AudioIODeviceCallback {
                     else window = std::make_unique<Editor>(
                         *plugin,
                         [this, id] { juce::MessageManager::callAsync([this, id] { editors.erase(id); }); },
-                        [this] { send(0, 6, {}); });
+                        [this](int64_t code) { Writer payload; payload.put<int64_t>(code); send(0, 6, payload.data); });
                     return 0;
                 });
                 break;
@@ -812,6 +926,27 @@ struct Host : juce::AudioIODeviceCallback {
                 break;
             }
             case kPatch: instance(in.id())->patch(in); break;
+            case kPerf: {
+                auto target = instance(in.id());
+                auto* device = devices.getCurrentAudioDevice();
+                const int64_t xrun_count = device ? static_cast<int64_t>(std::max(0, device->getXRunCount())) : 0;
+                const float total = target->engine ? target->engine->load.load(std::memory_order_relaxed) : 0.f;
+                const int64_t voices = target->engine ? target->engine->active_voices.load(std::memory_order_relaxed) : 0;
+                size_t tc = 0, bc = 0;
+                {
+                    const std::scoped_lock guard(target->lock);
+                    if (target->latest) tc = target->latest->tracks.size(), bc = target->latest->buses.size();
+                }
+                tc = std::min<size_t>(tc, kMaxTracks);
+                bc = std::min<size_t>(bc, kMaxBuses);
+                out.put(total).put<int64_t>(xrun_count).put<int64_t>(voices).put<int64_t>(static_cast<int64_t>(tc));
+                for (size_t i = 0; i < tc; ++i)
+                    out.put(target->engine ? target->engine->track_load[i].load(std::memory_order_relaxed) : 0.f);
+                out.put<int64_t>(static_cast<int64_t>(bc));
+                for (size_t i = 0; i < bc; ++i)
+                    out.put(target->engine ? target->engine->bus_load[i].load(std::memory_order_relaxed) : 0.f);
+                break;
+            }
             case kLatency: {
                 const int kind = in.integer(), rate = in.integer(), option = in.integer();
                 out.put<int64_t>(effect_latency(kind, rate, option));

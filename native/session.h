@@ -73,7 +73,7 @@ struct PluginNode : Node, NoteSink, juce::AudioPlayHead {
     std::shared_ptr<juce::AudioPluginInstance> plugin;
     uint64_t id;
     juce::AudioBuffer<float> buffer;
-    juce::MidiBuffer midi;
+    juce::MidiBuffer midi, midi_out;
     PositionInfo now;
     std::vector<double> turned;
     int bent[16], sent[16][129];  // the last values per channel, so that only changes are sent
@@ -91,6 +91,7 @@ struct PluginNode : Node, NoteSink, juce::AudioPlayHead {
         std::fill_n(&touched[0][0], 48, -1);
         buffer.setSize(std::max({2, plugin->getTotalNumInputChannels(), plugin->getTotalNumOutputChannels()}), kQuantum);
         midi.ensureSize(4096);
+        midi_out.ensureSize(4096);
         input = pair(true, 0), side = pair(true, 1);
         // The other outputs of an instrument join the main one. An effect may use them for its own purposes.
         for (int bus = 0; bus < (instrument ? plugin->getBusCount(false) : 1); ++bus)
@@ -121,11 +122,13 @@ struct PluginNode : Node, NoteSink, juce::AudioPlayHead {
         fill(part, side, key ? key : x, n);  // without a side chain a plug-in listens to its own signal, as if it had no such input
         const juce::ScopedTryLock guard(plugin->getCallbackLock());
         // A plug-in may rearrange its channels on its own. It stays silent until the application has loaded it again.
+        midi_out.clear();
         if (guard.isLocked() && std::max(plugin->getTotalNumInputChannels(), plugin->getTotalNumOutputChannels()) <= buffer.getNumChannels()) {
             const Inside mark(id);
             plugin->setPlayHead(this);
             plugin->processBlock(part, midi);
             plugin->setPlayHead(nullptr);  // the plug-in can outlive this node
+            midi_out.swapWith(midi);
         }
         midi.clear();
         std::fill_n(x, 2 * n, 0.f);
@@ -170,6 +173,13 @@ struct PluginNode : Node, NoteSink, juce::AudioPlayHead {
                           ch, std::clamp(note, 0, 127),
                           std::clamp(static_cast<int>(std::lround(pressure * 127)), 0, 127)),
                       offset);
+    }
+    void forward_midi_to(NoteSink& next) const override {
+        if (!midi_out.isEmpty()) next.accept_midi(&midi_out);
+    }
+    void accept_midi(const void* buf) override {
+        const auto* src = static_cast<const juce::MidiBuffer*>(buf);
+        if (src && !src->isEmpty()) midi.addEvents(*src, 0, kQuantum, 0);
     }
     void silence() override {
         waiting = 0;
@@ -496,8 +506,9 @@ struct Instance {
         for (auto n = in.count(24); n--;) {
             Route r{};
             r.bus = in.integer(), r.delay = in.integer(), r.level = in.real(), r.early = in.flag();
+            r.level_curve = in.curve();
             if (r.bus < 0 || r.bus >= static_cast<int>(buses) || r.delay < 0 || r.delay > kMaxRouteDelay) throw std::runtime_error("Invalid route");
-            c.routes.push_back(r);
+            c.routes.push_back(std::move(r));
         }
         for (auto n = in.count(16); n--;) {
             Feed f{};
@@ -505,7 +516,7 @@ struct Instance {
             if (f.track < 0 || f.track >= static_cast<int>(tracks) || f.delay < 0 || f.delay > kMaxRouteDelay) throw std::runtime_error("Invalid feed");
             c.feeds.push_back(f);
         }
-        c.latency = in.whole(), c.left = in.real(), c.right = in.real();
+        c.latency = in.whole(), c.left = in.real(), c.right = in.real(), c.pre_gain = in.real();
         c.volume = in.curve(), c.pan = in.curve();
         return c;
     }
@@ -533,7 +544,7 @@ struct Instance {
         g->mix = in.id(), g->seek = in.id(), g->cycle = in.id();
         g->frames = in.whole(), g->target = in.whole(), g->first = in.whole(), g->last = in.whole();
         g->fade_in = in.whole(), g->fade_out = in.whole(), g->latency = in.whole(), g->preroll = in.whole();
-        g->loop = in.flag(), g->endless = in.flag(), g->click = in.flag(), g->playing = in.flag();
+        g->loop = in.flag(), g->endless = in.flag(), g->click = in.flag(), g->playing = in.flag(), g->mono_master = in.flag();
         g->tempos = in.list<Tempo>(), g->meters = in.list<Meter>();
         if (g->tempos.empty() || g->meters.empty()) throw std::runtime_error("The graph has no tempo");
         const auto tracks = in.count(64), buses = in.count(64);

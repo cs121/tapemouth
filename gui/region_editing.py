@@ -396,10 +396,27 @@ class RegionEditing:
             return
         if not self.selected_clips:
             return
+        ripple = getattr(self, "ripple_mode", "off")
 
         def remove():
+            removed_spans = []
             for row, index in sorted(self.selected_clips, reverse=True):
-                self.model.tracks[row].clips.pop(index)
+                clip = self.model.tracks[row].clips.pop(index)
+                removed_spans.append((row, clip.beat, self.model.region_beats(clip)))
+            if ripple == "track":
+                for row, beat, length in sorted(removed_spans, key=lambda x: x[1], reverse=True):
+                    tracks_clips = self.model.tracks[row].clips
+                    for i, other in enumerate(tracks_clips):
+                        if other.beat >= beat + length - 1e-6:
+                            tracks_clips[i] = other.model_copy(update={"beat": max(0.0, other.beat - length)})
+            elif ripple == "all" and removed_spans:
+                first = min(b for _, b, _ in removed_spans)
+                last = max(b + l for _, b, l in removed_spans)
+                shift = max(0.0, last - first)
+                for track in self.model.tracks:
+                    for i, other in enumerate(track.clips):
+                        if other.beat >= last - 1e-6:
+                            track.clips[i] = other.model_copy(update={"beat": max(0.0, other.beat - shift)})
             self.select(self.selection[0], -1)
 
         self.change(remove)

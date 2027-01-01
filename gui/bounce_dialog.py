@@ -91,7 +91,11 @@ class BounceDialog(QDialog):
         self.tail.setValue(settings.tail_seconds)
         self.tail.setToolTip("Extra time for reverb and delay tails")
         form.addRow("Audio Tail", self.tail)
-        note = QLabel("Track files include their plug-ins, fader and pan, but no buses and no stereo output plug-ins.")
+        self.include_buses = QCheckBox("Include Bus & Master Effects")
+        self.include_buses.setChecked(False)
+        self.include_buses.setToolTip("Render each stem through its routed buses and stereo output plug-ins")
+        form.addRow("", self.include_buses)
+        note = QLabel("By default, track files include their plug-ins, fader and pan without buses or master effects.")
         note.setWordWrap(True)
         note.setProperty("hint", True)
         form.addRow(note)
@@ -102,6 +106,7 @@ class BounceDialog(QDialog):
         form.addRow(buttons)
         self.format.currentIndexChanged.connect(self.refresh)
         self.normalize.currentIndexChanged.connect(self.refresh)
+        self.source.currentIndexChanged.connect(self.refresh)
         self.refresh()
 
     @staticmethod
@@ -121,6 +126,7 @@ class BounceDialog(QDialog):
         if suffix == ".mp3" and self.rate.currentData() == 96000:
             self.rate.setCurrentIndex(self.rate.findData(48000))
         self.target.setEnabled(self.normalize.currentData() == "lufs")
+        self.include_buses.setEnabled(self.source.currentData() == "stems")
 
     def result_settings(self):
         return ExportSettings.model_validate(self.settings.model_dump() | {

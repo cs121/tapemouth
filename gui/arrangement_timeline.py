@@ -906,6 +906,11 @@ class ArrangementTimeline(GlobalLanes, StackRows, TakeLanes, QAbstractScrollArea
             for name in ("fade_in", "fade_out"):
                 if (point - self.fade_handle(rect, clip, name)).manhattanLength() <= 8:
                     return name
+        if not clip.is_midi and rect.width() >= 36:
+            if point.y() <= rect.top() + 14 and point.x() - rect.left() <= 12:
+                return "fade_in"
+            if rect.top() + TITLE < point.y() <= rect.top() + TITLE + 14 and rect.right() - point.x() <= 12:
+                return "fade_out"
         if point.y() >= rect.top() + rect.height() * 0.4:
             if point.x() - rect.left() <= 7:
                 return "trim_start"
@@ -1072,7 +1077,21 @@ class ArrangementTimeline(GlobalLanes, StackRows, TakeLanes, QAbstractScrollArea
         if event.button() != Qt.MouseButton.LeftButton:
             return
         if row != self.selection[0] or hit not in ("mute", "solo", "record", "volume", "pan"):
-            self.view.select_track(row)
+            mods = event.modifiers()
+            if mods & Qt.KeyboardModifier.ControlModifier:
+                current = set(getattr(self.view, "selected_tracks", ()))
+                if self.selection[0] >= 0:
+                    current.add(self.selection[0])
+                if row in current:
+                    current.discard(row)
+                else:
+                    current.add(row)
+                self.view.select_tracks(current, active=row)
+            elif mods & Qt.KeyboardModifier.ShiftModifier and self.selection[0] >= 0:
+                lo, hi = sorted((self.selection[0], row))
+                self.view.select_tracks(set(range(lo, hi + 1)), active=row)
+            else:
+                self.view.select_track(row)
         if hit in ("mute", "solo"):
             self.switched.emit(row, hit)
         elif hit == "record":

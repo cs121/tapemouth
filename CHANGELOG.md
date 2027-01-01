@@ -16,6 +16,41 @@
 - **Hardware Insert** (**Utility**) schickt eine Spur durch ein externes Gerät und gleicht die gemessene Laufzeit aus.
 - **Verschachtelte Track Stacks**: Ein Stack kann in einem anderen liegen, ein Bus in einen anderen Bus führen.
 
+## 2.4.0-beta.1 (2027-01-01)
+
+Erster öffentlicher Beta-Stand (Phasen 0–5 abgeschlossen; Hardware- & Top-25-VST3-Abnahme siehe `docs/beta-testplan.md`):
+
+- **Echtzeit-Engine & Latenzsicherheit (Phase 0 & 1):**
+  - Lock-free unveränderliches `AudioBinding` mit epochenbasierter Freigabe statt `ScopedTryLockType` im Audio-Thread.
+  - 64-Bit-`double`-Summierung (`Engine::mixes`) und atomare Send-Pegel-Updates über `kPatch` ohne Graph-Neukompilierung.
+  - Protokoll-Handshake (`kProtocolVersion = 4`) verhindert inkompatible Engine-/GUI-Stände (`"Invalid instrument"`-Schutz).
+  - Echtes chunked Streaming beim Export (`render_to_file()`, 65.536-Frame-Blöcke, 2-Pass-Peak/LUFS-Messung, atomares Umbenennen).
+  - Undo mit Structural Sharing und Interning von VST3-Zuständen; Limits erhöht (`MAX_CLIPS = 1024`, `MAX_NOTES = 65536`, `MAX_AUTOMATION_POINTS = 16384`).
+- **VST3-Hosting (Phase 2):**
+  - Sub-Block-Automation (`kBlock = 32`) für flüssige VST3-Parameterfahrten ohne hörbare Treppen.
+  - Weiterleitung von VST3-MIDI-Out an nachfolgende Plug-ins/Effekte.
+  - Host-Kopfzeile (28 px) im Plug-in-Fenster mit **A/B**, **Load…/Save…** (`.vstpreset`), **PDC**-Anzeige (Samples + ms), **Pin** (immer im Vordergrund) und Weiterleitung von `Space`, `R`, `C`, `Strg+Z`, `Strg+Y`/`Strg+Umschalt+Z`, `Strg+S`.
+  - Automatischer Bypass des auslösenden Plug-ins bei Engine-Absturz unter Erhalt des gespeicherten Zustands.
+- **DAW-Funktionen (Phase 3):**
+  - Bus-zu-Bus-Routing (`GroupBus.output_bus`) mit Zyklusprüfung, topologischer Sortierung und PDC-Abgleich.
+  - Automation für Busse, Master und Sends sowie gekrümmte (`curve`) und gestufte (`step`) Automationssegmente.
+  - Kanalzug-Grundlagen: `input_gain_db`, `phase_invert` (pre-FX), `mono_master` und `low_latency_mode`.
+  - Nicht-destruktives **Track Freeze / Unfreeze**.
+  - Allgemeine MIDI-CC-Spuren (0–127) mit Roundtrip-MIDI-Dateiexport und nativer CC-64-Sustain-Verlängerung.
+  - Echtzeit-WSOLA (`stretch_mode = 1`, allokationsfrei), Clip-Gain-Hüllkurven, Ripple-Edit (`off`/`track`/`all`) und Stem-Export inklusive Bussen.
+- **GUI & Workflow (Phase 4):**
+  - Pro-Spur-/Pro-Bus-CPU-Last und aktive Stimmen via `kPerf` (Protokoll 4) im neuen **Performance Monitor** (`View → Performance Monitor…`, `Strg+Umschalt+M`) mit 1-Klick-Freeze/Unfreeze.
+  - Mehrfachauswahl von Spuren (`Strg+Klick` / `Umschalt+Klick`) mit relativen Fader-Deltas, Mute und Solo.
+  - Suchfeld und Typfilter im Mixer (`All`, `Audio`, `Instruments`, `Buses`, `VCAs`, `Selected`) sowie inkrementelles Icon-Caching.
+  - Smart-Tool-Fade-Zonen an den Ecken nicht ausgewählter Audioregionen.
+  - Multi-Monitor-Begrenzung (`clamp_to_screens()`) für abgekoppelte Mixer-, Piano-Roll- und Monitor-Fenster.
+  - Optimierter Fast-Path (`64`-Spur-`kPatch` ca. `7,6 ms`, `16`-Spur-Render ca. `8,2×` Echtzeit).
+- **Beta-Packaging, Stabilität & Diagnose (Phase 5):**
+  - Windows-GUI-Build ohne Konsolenfenster (`--windowed`, `console=False`), rotierendes Logfile (`logs/tapemouth.log`, `sys.excepthook`), Inno-Setup-Skript (`packaging_hooks/tapemouth.iss`) und `windows-package`-CI-Job.
+  - Projekt-Schema-Versionierung (`schema_version = 2`) mit automatischer Migration von v1-Projekten sowie automatischem `.bak`-Backup vor dem Überschreiben.
+  - Lokaler Diagnosebericht-Export (**Help → Export Diagnostic Report…**) als ZIP (ohne Netzwerkzugriff/Telemetrie).
+  - Neuer 64-Spur-Soak-Test (`tests/test_beta_phase5_soak.py`) und manuelles Beta-Abnahmeprotokoll (`docs/beta-testplan.md`).
+
 ## 2.3.0 (2027-01-01)
 
 - **MIDI-Controller zuweisen**: Rechtsklick auf einen Regler oder Fader → **Assign MIDI Controller…**, am Keyboard drehen, fertig. **Settings → MIDI Controllers…** (Strg+L) zeigt alle Zuweisungen. Sie gelten in jedem Projekt, Klangregler folgen der gewählten Spur. Ein Regler übernimmt ohne Sprung.

@@ -19,12 +19,12 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 NAME = "aether-engine.exe" if os.name == "nt" else "aether-engine"
 MAGIC = 0x41455247
-PROTOCOL_VERSION = 3
+PROTOCOL_VERSION = 5
 TIMEOUT = 60
 (CREATE, CLOSE, EVENTS, RESPONSE, DROP, GRAPH, COMMAND, RENDER, PLAY, HALT, DEVICES, DEVICE, SOUND, PLUGIN_SCAN,
  PLUGIN_LOAD, PLUGIN_STATE, PLUGIN_EDITOR, PLUGIN_DROP, LATENCY, PLUGIN_PARAMETERS, FEED, FEED_STOP,
  INPUT, DESCRIBE, PANEL, LISTEN, ADVANCE, SAMPLES, WAVETABLE, PLUGIN_PROGRAM, INSPECT,
- RECORD_START, RECORD_STOP, PATCH, PING) = range(1, 36)
+ RECORD_START, RECORD_STOP, PATCH, PERF, PING) = range(1, 37)
 TOUCH = np.dtype([("plugin", "<u8"), ("what", "<i8"), ("control", "<i8"), ("value", "<f8")])
 BEGIN, CHANGE, END, LATENCY_CHANGED = range(4)  # what happened in the window of a plug-in
 LEVELS = 548
@@ -116,6 +116,7 @@ class EngineProcess:
         self.touches = deque(maxlen=4096)  # (plug-in, what, control, value) until the application looks
         self.loss = None  # why the device stopped, until the application has reacted
         self.transport_toggles = 0
+        self.shortcuts = deque(maxlen=128)
         path = binary()
         if not path.is_file():
             raise EngineError("The audio engine is missing. Run python native/build.py.")
@@ -191,7 +192,10 @@ class EngineProcess:
                     if self.on_record_status is not None:
                         self.on_record_status(RecordStatus(payload))
                 elif status == 6:
-                    self.transport_toggles += 1
+                    code = struct.unpack_from("<q", payload)[0] if len(payload) >= 8 else 0
+                    if code == 0:
+                        self.transport_toggles += 1
+                    self.shortcuts.append(int(code))
                 elif status:
                     self.failure = Unpacked(payload).text()
                 else:
@@ -379,7 +383,23 @@ def transport_toggle_requested():
     if process is None or process.transport_toggles <= 0:
         return False
     process.transport_toggles -= 1
+    shortcuts = getattr(process, "shortcuts", None)
+    if shortcuts and shortcuts[0] == 0:
+        shortcuts.popleft()
     return True
+
+
+def plugin_shortcuts():
+    """Drain shortcut action codes forwarded from VST3 plug-in windows.
+    Codes: 0=Play/Stop, 1=Record, 2=Cycle, 3=Undo, 4=Redo, 5=Save."""
+    process, found = _shared, []
+    shortcuts = getattr(process, "shortcuts", None)
+    while process is not None and shortcuts:
+        code = shortcuts.popleft()
+        if code == 0 and process.transport_toggles > 0:
+            process.transport_toggles -= 1
+        found.append(code)
+    return found
 
 
 def shared():

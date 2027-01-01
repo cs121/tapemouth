@@ -263,7 +263,7 @@ class StackDialog(StudioDialog):
         for key in outside:
             item = QListWidgetItem(f"▾   {self.view.timeline.stack_name(key)}    ·    Track Stack", self.tracks)
             item.setData(Qt.ItemDataRole.UserRole, key)
-            item.setCheckState(Qt.CheckState.Checked if model.groups[key].output == bus else Qt.CheckState.Unchecked)
+            item.setCheckState(Qt.CheckState.Checked if model.groups[key].output_bus == bus else Qt.CheckState.Unchecked)
         for i, track in enumerate(model.tracks):
             label = f"{i + 1}   {track.name}" + (f"    ·    Bus {track.group}" if track.group else "")
             item = QListWidgetItem(label, self.tracks)
@@ -300,9 +300,9 @@ class StackDialog(StudioDialog):
                     track.group = None
             for other, group in model.groups.items():
                 if other in selected:
-                    group.output = key
-                elif other in offered and group.output == key:
-                    group.output = None
+                    group.output_bus = key
+                elif other in offered and group.output_bus == key:
+                    group.output_bus = None
             chosen = self.view.track()
             self.view.close_plugins()
             self.view.gather_stacks()

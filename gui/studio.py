@@ -52,14 +52,14 @@ class StudioController:
     def dissolve_stack(self, key):
         model = self.view.model
         bus = model.groups[key]
-        outer = bus.output
-        bus.stack, bus.collapsed, bus.output = False, False, None
+        outer = bus.output_bus
+        bus.stack, bus.collapsed, bus.output_bus = False, False, None
         for track in model.tracks:
             if track.group == key:
                 track.group = outer
         for other in model.groups.values():
-            if other.output == key:
-                other.output = outer
+            if other.output_bus == key:
+                other.output_bus = outer
 
     def gather_stacks(self):
         """Order the tracks so that those of a stack, with the stacks inside it, stand together."""

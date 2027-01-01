@@ -57,13 +57,15 @@ def _freeze_value(v):
 
 
 def _instrument_key(inst):
-    """Fast hashable signature for Instrument without Pydantic JSON serialization."""
+    """Fast hashable signature for Instrument without recursive reflection."""
     if inst is None:
         return None
     d = inst.__dict__
-    return tuple((k, _freeze_value(v)) for k, v in d.items()
-                 if k not in ("sample_map", "drum_kit")) + (
-        id(d.get("sample_map")), id(d.get("drum_kit")),
+    mods = d.get("modulations")
+    mod_key = tuple((m.source, m.target, m.amount) for m in mods) if mods else ()
+    return (
+        id(d.get("sample_map")), id(d.get("drum_kit")), mod_key,
+        *(v for k, v in d.items() if k not in ("modulations", "sample_map", "drum_kit")),
     )
 
 
@@ -124,11 +126,15 @@ def _snapshot(model, rate):
             send_levels[(strip_id, None)] = float(track.reverb_send)
         track_topos.append((
             track.uid, track.kind, track.midi_channel, track.group,
-            tuple(sorted(b for b, lvl in track.sends.items() if lvl and b not in track.pre_sends and b != track.group)),
-            tuple(sorted((b, float(track.sends.get(b, 0.0))) for b in track.pre_sends)),
+            track.frozen, track.frozen_sample_id,
+            track.input_gain_db, track.phase_invert,
+            tuple(sorted(b for b, lvl in track.sends.items() if lvl and b not in track.pre_sends and b != track.group)) if track.sends else (),
+            tuple(sorted((b, float(track.sends.get(b, 0.0))) for b in track.pre_sends)) if track.pre_sends else (),
+            tuple(sorted((b, tuple((p.beat, p.value, p.curve, p.step) for p in pts))
+                         for b, pts in track.send_automation.items())) if track.send_automation else (),
             bool(track.reverb_send), track.automation,
-            tuple((p.beat, p.gain_db) for p in track.volume),
-            tuple((p.beat, p.pan) for p in track.pan_points),
+            tuple((p.beat, p.gain_db, p.curve, p.step) for p in track.volume) if track.volume else (),
+            tuple((p.beat, p.pan, p.curve, p.step) for p in track.pan_points) if track.pan_points else (),
             inst_key, _freeze_value(track.played_plugin),
             tuple(_effect_topology(e) for e in track.played_effects),
             drum_topo,
@@ -154,7 +160,10 @@ def _snapshot(model, rate):
             effects = cfg.effects if cfg is not None else ()
             gain = 0.0 if (cfg is not None and cfg.mute) else float(10 ** ((cfg.gain_db if cfg is not None else 0.0) / 20))
             out_pair = cfg.output_pair if cfg is not None else None
-            bus_topos.append((name, out_pair, cfg.output if cfg is not None else None, tuple(_effect_topology(e) for e in effects)))
+            out_bus = cfg.output_bus if cfg is not None else None
+            b_pre = (getattr(cfg, "input_gain_db", 0.0), getattr(cfg, "phase_invert", False)) if cfg is not None else (0.0, False)
+            b_vol = tuple((p.beat, p.gain_db, p.curve, p.step) for p in cfg.volume) if cfg is not None else ()
+            bus_topos.append((name, out_pair, out_bus, b_pre, b_vol, tuple(_effect_topology(e) for e in effects)))
             strip_gains[identity("bus", name)] = (gain, gain)
             for effect, place in zip(effects, places(("bus", name), effects)):
                 if _patchable_effect(effect):
@@ -171,6 +180,8 @@ def _snapshot(model, rate):
         tuple(bus_topos),
         master_topo,
         tuple(has_pre_send_mute),
+        getattr(model, "mono_master", False),
+        tuple((p.beat, p.gain_db, p.curve, p.step) for p in getattr(model, "master_volume", ())),
         model.hall_style,
         model.reverb_time,
         len(model.tempos),
@@ -188,7 +199,8 @@ class ProjectSound:
         self.lock = RLock()
         self.session = self.compiler = self.settings = None
         self.order = []
-        self._patch_state = None  # (topo, strip_gains, effect_map, node_scalars)
+        self.low_latency_samples = 0
+        self._patch_state = None  # (topo, strip_gains, effect_map, send_levels, node_scalars)
 
     @property
     def active(self):
@@ -209,7 +221,8 @@ class ProjectSound:
                 self.compiler = Compiler(self.samples, rate, PluginRack(self.samples, session.process))
                 self.session = session
             self.compiler.plugins.begin()
-            mix = self.compiler.compile(model, settings, drafts=drafts, cancelled=cancelled)
+            mix = self.compiler.compile(model, settings, drafts=drafts, cancelled=cancelled,
+                                        low_latency_samples=self.low_latency_samples)
             return self.session, mix
 
     def sync(self, model, settings, cancelled=None, drafts=None):
@@ -270,7 +283,8 @@ class ProjectSound:
                     self._patch_state = (topo, gains, effects, sends, node_cache)
                     return True
             self.compiler.plugins.may_start = False  # that takes seconds, so the complete update does it in the background
-            self.session.update(self.compiler.compile(model, self.settings, keep=True))
+            self.session.update(self.compiler.compile(model, self.settings, keep=True,
+                                                      low_latency_samples=self.low_latency_samples))
             topo, gains, effects, sends = _snapshot(model, self.settings.sample_rate)
             self._patch_state = (topo, gains, effects, sends, {})
             return True

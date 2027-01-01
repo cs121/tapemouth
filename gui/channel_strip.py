@@ -120,6 +120,7 @@ class ChannelStrip(QFrame):
         self.target = target
         self.kind, self.key = target
         self.peak = 0.0
+        self._last_icon_sig = None
         self.layout_ = QVBoxLayout(self)
         self.layout_.setContentsMargins(5, 5, 5, 0)
         self.layout_.setSpacing(3)
@@ -294,8 +295,8 @@ class ChannelStrip(QFrame):
         menu = QMenu(self)
         pair = self.view.bus(self.key).output_pair if self.kind == "bus" else None
         if self.kind == "bus":
-            current, buses = self.view.bus(self.key).output, self.view.outputs_of_bus(self.key)
-            choose = lambda bus: self.view.set_bus(self.key, {"output": bus, "output_pair": None})
+            current, buses = self.view.bus(self.key).output_bus, self.view.outputs_of_bus(self.key)
+            choose = lambda bus: self.view.set_bus(self.key, {"output_bus": bus, "output_pair": None})
         else:
             current, buses = self.view.model.tracks[self.key].group, BUSES
             choose = lambda bus: self.view.set_output(self.key, bus)
@@ -378,7 +379,7 @@ class ChannelStrip(QFrame):
         elif self.kind == "bus":
             bus = model.groups.get(self.key, GroupBus())
             name, color, icon, gain, pan = view.bus_name(self.key), palette_color(3), "bus", bus.gain_db, 0
-            self.output.show_text(view.bus_name(bus.output) if bus.output is not None else
+            self.output.show_text(view.bus_name(bus.output_bus) if bus.output_bus is not None else
                                   "Stereo Out" if bus.output_pair is None else f"Out {bus.output_pair + 1}–{bus.output_pair + 2}")
             self.mute.setChecked(bus.mute)
         elif self.kind == "vca":
@@ -391,7 +392,10 @@ class ChannelStrip(QFrame):
         else:
             name, color, icon, gain, pan = "Stereo Out", palette_color(8), "output", model.master_db, 0
         self.show_position(gain, pan)
-        self.icon.setPixmap(pixmap(icon, size=22, ratio=self.devicePixelRatioF()))
+        icon_sig = (icon, self.devicePixelRatioF())
+        if icon_sig != self._last_icon_sig:
+            self._last_icon_sig = icon_sig
+            self.icon.setPixmap(pixmap(icon, size=22, ratio=icon_sig[1]))
         drums = self.kind == "track" and bool(model.tracks[self.key].mixer_groups)
         self.name.show_name(name, color, model.tracks[self.key].drums_open if drums else None)
         if self.property("selected") != selected:

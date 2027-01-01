@@ -1,4 +1,7 @@
 from contextlib import suppress
+import logging
+from logging.handlers import RotatingFileHandler
+import os
 from pathlib import Path
 import sys
 from threading import Thread
@@ -6,13 +9,59 @@ from threading import Thread
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from app.config import APP_NAME, data_root
+from app.config import APP_NAME, VERSION, data_root
 from app.theme import DARK_THEME
 from audio.engine_process import shared, shutdown
 from audio.stream_cache import cache_for
 from gui.icons import application_icon
 from gui.main_window import MainWindow
 from services.generation import Workstation
+
+_LOGGER_NAME = "tapemouth"
+_LOG_FILE_MARKER = "_tapemouth_rotating_log"
+_PREV_EXCEPTHOOK = None
+_EXCEPTHOOK_INSTALLED = False
+
+
+def configure_logging(root: Path) -> Path:
+    """Configure rotating file logging and safe stdio/excepthook for windowed builds."""
+    global _PREV_EXCEPTHOOK, _EXCEPTHOOK_INSTALLED
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
+    log_dir = Path(root) / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_path = (log_dir / "tapemouth.log").resolve()
+
+    root_logger = logging.getLogger()
+    root_logger.setLevel(min(root_logger.level or logging.INFO, logging.INFO))
+    already = any(
+        getattr(h, _LOG_FILE_MARKER, False) and Path(getattr(h, "baseFilename", "")).resolve() == log_path
+        for h in root_logger.handlers
+    )
+    if not already:
+        handler = RotatingFileHandler(log_path, maxBytes=2_000_000, backupCount=5, encoding="utf-8")
+        handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
+        setattr(handler, _LOG_FILE_MARKER, True)
+        root_logger.addHandler(handler)
+
+    if not _EXCEPTHOOK_INSTALLED:
+        _PREV_EXCEPTHOOK = sys.excepthook
+
+        def _handle_exception(exc_type, exc_value, exc_tb):
+            logging.getLogger(_LOGGER_NAME).critical(
+                "Unhandled exception", exc_info=(exc_type, exc_value, exc_tb)
+            )
+            if _PREV_EXCEPTHOOK is not None:
+                _PREV_EXCEPTHOOK(exc_type, exc_value, exc_tb)
+
+        sys.excepthook = _handle_exception
+        _EXCEPTHOOK_INSTALLED = True
+
+    logging.getLogger(_LOGGER_NAME).info("Starting %s %s", APP_NAME, VERSION)
+    return log_path
 
 
 def start_engine():
@@ -24,6 +73,7 @@ def start_engine():
 
 
 def run(check=False, project=None):
+    configure_logging(data_root())
     app = QApplication(sys.argv[:1])
     app.setApplicationName(APP_NAME)
     app.setWindowIcon(application_icon())

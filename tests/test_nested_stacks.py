@@ -31,7 +31,7 @@ def test_buses_feed_each_other_in_time(tmp_path):
         return render_mix(Arrangement(tracks=tracks, groups=groups), workstation.samples, ExportSettings(sample_rate=RATE))
 
     plain = rendered({}, None)
-    inner, outer = GroupBus(output="A", gain_db=-6.0206), GroupBus(gain_db=-6.0206)
+    inner, outer = GroupBus(output_bus="A", gain_db=-6.0206), GroupBus(gain_db=-6.0206)
     np.testing.assert_allclose(rendered({"B": inner, "A": outer}, "B"), plain / 4, atol=1e-5)
     # Every way takes its own time, and all of them meet: a limiter inside, one outside, and a track without any.
     late = [new_effect("limiter")]
@@ -39,16 +39,16 @@ def test_buses_feed_each_other_in_time(tmp_path):
     inside = slice(100, RATE - 100)  # not its hard edges
     np.testing.assert_allclose(mixed[inside], plain[inside] * 1.75, atol=5e-4)
     assert not rendered({"B": inner, "A": outer.model_copy(update={"mute": True})}, "B").any()
-    chain = {key: GroupBus(output=after) for key, after in zip("PCAG", "CAG")} | {"G": GroupBus()}
+    chain = {key: GroupBus(output_bus=after) for key, after in zip("PCAG", "CAG")} | {"G": GroupBus()}
     np.testing.assert_allclose(rendered(chain, "P"), plain, atol=1e-5)
 
 
 def test_a_circle_is_refused():
     with pytest.raises(ValueError, match="circle"):
-        Arrangement(groups={"A": GroupBus(output="B"), "B": GroupBus(output="A")})
+        Arrangement(groups={"A": GroupBus(output_bus="B"), "B": GroupBus(output_bus="A")})
     with pytest.raises(ValueError, match="circle"):
-        Arrangement(groups={"A": GroupBus(output="A")})
-    model = Arrangement(groups={"A": GroupBus(output="B"), "B": GroupBus(output="D")})
+        Arrangement(groups={"A": GroupBus(output_bus="A")})
+    model = Arrangement(groups={"A": GroupBus(output_bus="B"), "B": GroupBus(output_bus="D")})
     assert model.bus_path("A") == ["A", "B", "D"] and model.bus_path(None) == []
     assert Arrangement.model_validate_json(model.model_dump_json()) == model
 
@@ -71,7 +71,7 @@ def test_stacks_hold_stacks(desk):
     check(band, "A", 2, 4)
     band.accept()
     names = [track.name for track in view.model.tracks]
-    assert names == ["Kick", "Snare", "Bass", "Piano", "Voice"] and view.model.groups["A"].output == "B"
+    assert names == ["Kick", "Snare", "Bass", "Piano", "Voice"] and view.model.groups["A"].output_bus == "B"
     assert timeline.stack_heads() == {"B": (0, 0), "A": (0, 1)}
     assert [timeline.stack_path(row) for row in range(5)] == [["B", "A"], ["B", "A"], ["B"], ["B"], []]
     assert timeline.y(0) == timeline.stack_top("A") + 44 == timeline.stack_top("B") + 88
@@ -102,7 +102,7 @@ def test_stacks_hold_stacks(desk):
     assert view.model.tracks[4].group is None
     desk.window.undo()
     view.change(lambda: view.dissolve_stack("B"))
-    assert [track.group for track in view.model.tracks] == ["A", "A", None, None, None] and view.model.groups["A"].output is None
+    assert [track.group for track in view.model.tracks] == ["A", "A", None, None, None] and view.model.groups["A"].output_bus is None
     desk.window.undo()
     view.change(lambda: view.dissolve_stack("A"))
     assert [track.group for track in view.model.tracks] == ["B"] * 4 + [None]

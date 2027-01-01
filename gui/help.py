@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt, QTimer, QUrl
 from PySide6.QtGui import QCursor, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QTextBrowser,
+    QApplication, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QTextBrowser,
     QVBoxLayout,
 )
 
@@ -347,6 +347,34 @@ class Help:
     def report_problem(self):
         QDesktopServices.openUrl(QUrl(f"{PROJECT_PAGE}/issues"))
 
+    def export_diagnostics(self):
+        from services.diagnostics import export_diagnostics as write_diagnostics
+
+        default_path = str(Path.home() / "tapemouth-diagnostics.zip")
+        chosen, _ = QFileDialog.getSaveFileName(self, "Export Diagnostic Report", default_path, "ZIP Archive (*.zip)")
+        if not chosen:
+            return None
+        arrangement = getattr(getattr(self, "arrangement", None), "model", None)
+        extra = {}
+        if arrangement is not None:
+            extra["tracks"] = len(arrangement.tracks)
+            extra["buses"] = len(arrangement.groups)
+            extra["plugins"] = sum(
+                (1 if t.plugin_instrument is not None else 0) + sum(1 for e in t.effects if e.plugin is not None)
+                for t in arrangement.tracks
+            )
+        last_error = getattr(getattr(self, "arrangement", None), "last_engine_error", None)
+        if last_error:
+            extra["last_engine_error"] = str(last_error)
+        try:
+            out = write_diagnostics(chosen, self.workstation, getattr(self.preview, "settings", None), extra=extra)
+        except OSError as exc:
+            QMessageBox.warning(self, APP_NAME, f"Could not export diagnostic report:\n{exc}")
+            return None
+        self.statusBar().showMessage(f"Diagnostic report saved to {out}")
+        QMessageBox.information(self, APP_NAME, f"Diagnostic report exported locally to:\n{out}\n\nNo data was sent over the network.")
+        return out
+
     def name_desktop_entry(self):
         place = "Start Menu" if os.name == "nt" else "Applications Menu"
         self.desktop_action.setText(f"Remove from {place}" if desktop_integration.installed() else f"Add to {place}")
@@ -379,6 +407,7 @@ class Help:
         self.desktop_action = menu.addAction("", self.toggle_desktop_entry)
         menu.aboutToShow.connect(self.name_desktop_entry)
         self.name_desktop_entry()
+        menu.addAction("Export Diagnostic Report…", self.export_diagnostics)
         menu.addAction("Report a Problem…", self.report_problem)
         version = menu.addAction(f"{APP_NAME} {VERSION}")
         version.setEnabled(False)

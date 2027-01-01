@@ -152,6 +152,7 @@ def build_commands(window):
     tracks("piano", "Piano Roll", partial(view.toggle_editor, "piano"), "P", "View")
     tracks("steps", "Step Sequencer", partial(view.toggle_editor, "steps"), "Shift+P", "View")
     tracks("recording", "Recording Panel", view.toggle_recording_panel, "Alt+R", "View")
+    tracks("perf_monitor", "Performance Monitor…", view.show_performance_monitor, "Ctrl+Shift+M", "View")
     tracks("browser", "Browser", view.browser_toggle.click, "O", "View")
     tracks("loops", "Loop Browser", view.browse_loops, "Shift+O", "View")
     tracks("automation", "Automation", view.automation_toggle.click, "A", "View")
@@ -259,7 +260,8 @@ def build_menus(window):
 
     view_menu = bar.addMenu("&View")
     fill(view_menu, ("show_tracks", "show_designer", None, "library", "inspector", "smart", "mixer",
-                                "editors", "piano", "steps", "browser", "loops", "recording", "typing", "meters", "tuner", None,
+                                "editors", "piano", "steps", "browser", "loops", "recording", "typing", "meters", "tuner",
+                                "perf_monitor", None,
                                 "global_tracks",
                                 "seconds_ruler", "catch", None, "zoom_fit", "zoom_in", "zoom_out", "tracks_taller",
                                 "tracks_shorter"))

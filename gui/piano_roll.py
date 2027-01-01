@@ -23,7 +23,8 @@ BLACK = {1, 3, 6, 8, 10}
 SHORTEST = 1 / 64
 CELLS = 48  # drawn controller values per beat
 LANES = {"velocity": "Velocity", "pitch_bend": "Pitch Bend", "modulation": "Modulation", "aftertouch": "Aftertouch",
-         "expression": "Expression", "breath": "Breath",
+         "expression": "Expression", "breath": "Breath", "cc_64": "Sustain (CC 64)", "cc_7": "Volume (CC 7)",
+         "cc_10": "Pan (CC 10)", "cc_74": "Filter Cutoff (CC 74)",
          "note_bend": "Note Bend", "note_pressure": "Note Pressure", "note_slide": "Note Slide"}
 TOUCH_LANES = {"note_bend": "bend", "note_pressure": "pressure", "note_slide": "slide"}  # of each note alone
 BEND_SHOWN = 12 / TOUCH_RANGE  # the lane of the note bend reaches an octave up and down
@@ -291,7 +292,10 @@ class PianoCanvas(QAbstractScrollArea):
 
     def curve(self):
         """The controller curve of the lane, including the stroke that is being drawn."""
-        points = getattr(self.roll.clip, self.lane)
+        if self.lane.startswith("cc_"):
+            points = self.roll.clip.cc.get(int(self.lane[3:]), [])
+        else:
+            points = getattr(self.roll.clip, self.lane)
         if not self.stroke:
             return points
         cells = sorted(self.stroke)
@@ -867,7 +871,19 @@ class PianoRoll(QFrame):
         self.view.edit_clip(*self.position, clip.model_copy(update=update))
 
     def store_curve(self, name, points):
-        if self.clip is not None and points != getattr(self.clip, name):
+        if self.clip is None:
+            return
+        if name.startswith("cc_"):
+            cc_num = int(name[3:])
+            if points == self.clip.cc.get(cc_num, []):
+                return
+            new_cc = dict(self.clip.cc)
+            if points:
+                new_cc[cc_num] = points
+            else:
+                new_cc.pop(cc_num, None)
+            self.view.edit_clip(*self.position, self.clip.model_copy(update={"cc": new_cc}))
+        elif points != getattr(self.clip, name):
             self.view.edit_clip(*self.position, self.clip.model_copy(update={name: points}))
 
     def choose_lane(self, name):
@@ -888,9 +904,9 @@ class PianoRoll(QFrame):
                 update={"touch": NoteTouch.of({other: [(p.beat, p.value) for p in getattr(note.touch, other)] for other in TOUCHES if other != part})}))
                            ).setEnabled(any(note.touch and getattr(note.touch, part) for note in self.clip.notes))
         elif self.clip is not None and name != "velocity":
+            has_points = bool(self.clip.cc.get(int(name[3:]))) if name.startswith("cc_") else bool(getattr(self.clip, name))
             menu.addSeparator()
-            menu.addAction(f"Delete {LANES[name]}", lambda: self.store_curve(name, [])).setEnabled(
-                bool(getattr(self.clip, name)))
+            menu.addAction(f"Delete {LANES[name]}", lambda: self.store_curve(name, [])).setEnabled(has_points)
 
     def lane_menu(self, position):
         menu = QMenu(self)

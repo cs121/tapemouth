@@ -116,17 +116,36 @@ class Curves:
         self.effect, self.clock, self.rate = effect, clock, rate
         self.points = {}
         if automated:
-            self.points = {name: [(p.beat, p.value) for p in points]
+            self.points = {name: [(p.beat, p.value, getattr(p, "curve", 0.0), getattr(p, "step", False)) for p in points]
                            for name, points in effect.parameter_automation.items() if points}
         if automated and isinstance(effect, Effect):
             for name, points in effect.macro_automation.items():
                 if points:
-                    self.points.setdefault(name, [(p.beat, p.mix) for p in points])
+                    self.points.setdefault(name, [(p.beat, p.mix, 0.0, False) for p in points])
             if effect.automation:
-                self.points.setdefault("mix", [(p.beat, p.mix) for p in effect.automation])
+                self.points.setdefault("mix", [(p.beat, p.mix, 0.0, False) for p in effect.automation])
 
     def beats(self, name):
-        beats, values = zip(*self.points[name])
+        raw = self.points[name]
+        if len(raw) < 2 or not any(c != 0.0 or step for _, _, c, step in raw[:-1]):
+            beats = [b for b, _, _, _ in raw]
+            values = [v for _, v, _, _ in raw]
+        else:
+            beats, values = [], []
+            for (ba, va, c, step), (bb, vb, _, _) in zip(raw, raw[1:]):
+                beats.append(ba)
+                values.append(va)
+                if step:
+                    beats.append(max(ba, bb - 1e-4))
+                    values.append(va)
+                elif c != 0.0 and bb > ba:
+                    power = 2.0 ** (-2.0 * c)
+                    for k in range(1, 8):
+                        t = k / 8
+                        beats.append(ba + (bb - ba) * t)
+                        values.append(va + (vb - va) * (t ** power))
+            beats.append(raw[-1][0])
+            values.append(raw[-1][1])
         extra = [beat for beat in self.clock.beats if beats[0] < beat < beats[-1]]
         marks = sorted({*beats, *extra})
         return marks, np.interp(marks, beats, values)

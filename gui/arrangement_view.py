@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 from app.theme import COLORS
 from audio.engine_playback import EnginePlayback, ProjectSound
 from audio.engine_plugins import culprit
-from audio.engine_process import EngineError, device_loss, last_crash, transport_toggle_requested
+from audio.engine_process import EngineError, device_loss, last_crash, plugin_shortcuts
 from audio.plugin_catalog import PluginCatalog
 from audio.engine_session import render_arrangement, render_to_file
 from audio.flex_time import warp_peaks
@@ -50,7 +50,7 @@ from gui.recording_panel import RecordingPanel
 from gui.region_editing import RegionEditing
 from gui.region_stretching import StretchController
 from gui.sections import SectionController
-from gui.screensets import ScreensetController
+from gui.screensets import ScreensetController, clamp_to_screens
 from gui.smart_controls import SmartControls
 from gui.start_page import StartPage
 from gui.step_sequencer import StepSequencer
@@ -108,8 +108,12 @@ class ArrangementView(RegionEditing, ChannelEditing, PluginHosting,
         self.init_automation()
         self.init_hosting()
         self.group_clutch = False
+        self.low_latency_mode = False
+        self.low_latency_samples = 240  # ~5 ms @ 48 kHz
+        self.ripple_mode = "off"
         self.selection = (-1, -1)
         self.selected_clips = set()
+        self.selected_tracks = set()
         self.clipboard, self.clipboard_curves = [], []
         self.midi_editor = "piano"
         self.screensets = ScreensetController(self)
@@ -733,7 +737,26 @@ class ArrangementView(RegionEditing, ChannelEditing, PluginHosting,
         return track.clips[index] if track is not None and 0 <= index < len(track.clips) else None
 
     def select(self, track, clip):
+        self.selected_tracks = {track} if track >= 0 else set()
         self.set_selection((track, clip), {(track, clip)} if clip >= 0 else set())
+
+    def select_tracks(self, rows, active=None):
+        valid = {r for r in rows if 0 <= r < len(self.model.tracks)}
+        self.selected_tracks = valid
+        if active is None:
+            active = min(valid) if valid else -1
+        self.set_selection((active, -1), set())
+
+    def show_performance_monitor(self):
+        from gui.performance_monitor import PerformanceMonitor
+        dlg = getattr(self, "_perf_dialog", None)
+        if dlg is None:
+            dlg = self._perf_dialog = PerformanceMonitor(self)
+        dlg.refresh()
+        dlg.show()
+        clamp_to_screens(dlg)
+        dlg.raise_()
+        dlg.activateWindow()
 
     def set_selection(self, active, selected):
         self.selection = self.timeline.selection = active
@@ -877,6 +900,7 @@ class ArrangementView(RegionEditing, ChannelEditing, PluginHosting,
         layout.addWidget(panel)
         panel.show()
         win.resize(960, 560) if name == "mixer" else win.resize(900, 480)
+        clamp_to_screens(win)
         self.detached[name] = win
         self._set_detach_button(name, True)
         if name == "mixer":
@@ -1485,8 +1509,19 @@ class ArrangementView(RegionEditing, ChannelEditing, PluginHosting,
     def tick(self):
         self._tick_count += 1
         heavy = (self._tick_count % 2) == 0
-        if transport_toggle_requested():
-            self.window.toggle_play()
+        for code in plugin_shortcuts():
+            if code == 0:
+                self.window.toggle_play()
+            elif code == 1:
+                self.record()
+            elif code == 2:
+                self.toggle_cycle()
+            elif code == 3:
+                self.window.undo()
+            elif code == 4:
+                self.window.redo()
+            elif code == 5:
+                self.window.save_project()
         if self.live.error:
             self.window.statusBar().showMessage(self.live.error)
             self.live.error = None
@@ -1527,7 +1562,7 @@ class ArrangementView(RegionEditing, ChannelEditing, PluginHosting,
             self.steps.show_playhead(beat)
 
     def engine_crashed(self, crash):
-        """Name the plug-in that ended the engine and offer to go on without it."""
+        """Name the plug-in that ended the engine, auto-bypass it cleanly, and offer to block it."""
         self.stop_recording()
         found = culprit(self.window.workstation.samples, crash)
         if found is None:
@@ -1537,15 +1572,18 @@ class ArrangementView(RegionEditing, ChannelEditing, PluginHosting,
         key, path = found
         specs = [(target, slot, spec) for target, slot, spec, _ in self.hosted() if spec.plugin_id == key]
         name = specs[0][2].name if specs else Path(path).stem
+        if specs:
+            # Automatically bypass the crashing plug-in so the project stays playable without losing its state.
+            self.change(lambda: self.turn_off(specs))
+            self.update_playing_effects()
         buttons = QMessageBox.StandardButton
         answer = QMessageBox.question(self, "Plug-in Crash", (
-            f"{name} has crashed and stopped the sound.\n\nBlock it and go on without it? "
-            "Settings → Plug-in Manager allows it again."), buttons.Yes | buttons.No, buttons.Yes)
+            f"{name} has crashed and was automatically bypassed (its settings were kept).\n\n"
+            "Also block it in the Plug-in Manager? Settings → Plug-in Manager allows it again."),
+            buttons.Yes | buttons.No, buttons.Yes)
         if answer == buttons.Yes:
             PluginCatalog.of(self.window.workstation.samples).block(path, problem="Crashed while playing")
-            if specs:
-                self.change(lambda: self.turn_off(specs))
-        self.window.statusBar().showMessage("Press Play to go on.")
+        self.window.statusBar().showMessage(f"{name} bypassed after crash. Press Play to go on.")
 
     def turn_off(self, places):
         for target, slot, spec in places:
@@ -1750,13 +1788,14 @@ class ArrangementView(RegionEditing, ChannelEditing, PluginHosting,
         accepted = dialog.exec() == dialog.DialogCode.Accepted
         source, suffix = dialog.source.currentData(), dialog.format.currentData()
         bounds = self.timeline.time_range if dialog.range.currentData() else None
+        include_buses = dialog.include_buses.isChecked()
         result = dialog.result_settings()
         dialog.deleteLater()
         if not accepted:
             return
         name = Path(self.window.project_name()).stem
         if source == "stems":
-            self.export_stems(suffix, bounds, result)
+            self.export_stems(suffix, bounds, result, include_buses=include_buses)
         elif source == "track":
             self.export(self.selection[0], f"{track.name}{suffix}", bounds, result)
         else:
@@ -1798,7 +1837,7 @@ class ArrangementView(RegionEditing, ChannelEditing, PluginHosting,
 
         self.run_render("Bouncing…", write, lambda _: self.window.statusBar().showMessage(f"Exported {path}"))
 
-    def export_stems(self, suffix, bounds, settings):
+    def export_stems(self, suffix, bounds, settings, *, include_buses=False):
         directory = QFileDialog.getExistingDirectory(self, "Folder for the track files")
         if not directory:
             return
@@ -1808,12 +1847,94 @@ class ArrangementView(RegionEditing, ChannelEditing, PluginHosting,
             rows = [row for row, track in enumerate(model.tracks) if track.clips]
             for row in rows:
                 name = SettingsStore.file_name(f"{row + 1:02} {model.tracks[row].name}")
-                render_to_file(model, self.window.workstation.samples, settings,
-                               folder / f"{name}{suffix}", row, bounds=bounds)
+                if include_buses:
+                    soloed_tracks = [
+                        t.model_copy(update={"solo": (i == row), "mute": False if i == row else True})
+                        for i, t in enumerate(model.tracks)
+                    ]
+                    stem_model = model.model_copy(update={"tracks": soloed_tracks})
+                    render_to_file(stem_model, self.window.workstation.samples, settings,
+                                   folder / f"{name}{suffix}", None, bounds=bounds)
+                else:
+                    render_to_file(model, self.window.workstation.samples, settings,
+                                   folder / f"{name}{suffix}", row, bounds=bounds)
             return len(rows)
 
         self.run_render("Exporting tracks…", write,
                         lambda count: self.window.statusBar().showMessage(f"Exported {count} tracks to {folder}"))
+
+    def toggle_low_latency(self):
+        self.low_latency_mode = not self.low_latency_mode
+        limit = self.low_latency_samples if self.low_latency_mode else 0
+        self.project_sound.low_latency_samples = limit
+        self.update_playing_effects()
+        self.window.statusBar().showMessage(
+            "Low-Latency Monitoring on: high-latency inserts bypassed" if self.low_latency_mode
+            else "Low-Latency Monitoring off"
+        )
+
+    def toggle_mono_master(self):
+        self.change(lambda: setattr(self.model, "mono_master", not self.model.mono_master), live=True, rerender=True)
+        self.window.statusBar().showMessage("Master Mono check on" if self.model.mono_master else "Master Stereo")
+
+    def set_ripple_mode(self, mode):
+        if mode in ("off", "track", "all"):
+            self.ripple_mode = mode
+            self.window.statusBar().showMessage(f"Ripple editing: {mode.title()}")
+
+    def freeze_track(self, row=None):
+        """Non-destructively freeze a track to audio so its instrument and inserts free CPU & RAM."""
+        row = self.selection[0] if row is None else row
+        if not 0 <= row < len(self.model.tracks):
+            return
+        track = self.model.tracks[row]
+        if track.frozen:
+            self.unfreeze_track(row)
+            return
+        if not track.clips:
+            self.window.fail("Add regions to the track before freezing it.")
+            return
+        _, settings = self.window.current()
+        samples = self.window.workstation.samples
+
+        def render_freeze():
+            from audio.engine_session import render_mix
+            from tempfile import NamedTemporaryFile
+            import soundfile as sf
+            from pathlib import Path
+
+            data = render_mix(self.model, samples, settings.model_copy(update={"tail_seconds": 1.0}), row)
+            with NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+                tmp_path = Path(tmp.name)
+            try:
+                sf.write(tmp_path, data, settings.sample_rate, format="WAV", subtype="FLOAT")
+                return samples.import_arrangement_file(tmp_path, f"{track.name} (Frozen)")
+            finally:
+                tmp_path.unlink(missing_ok=True)
+
+        def done(sample_id):
+            def apply():
+                self.model.tracks[row].frozen = True
+                self.model.tracks[row].frozen_sample_id = sample_id
+            self.change(apply)
+            self.window.statusBar().showMessage(f"Froze track '{track.name}'")
+
+        self.window.start(f"Freezing {track.name}…", render_freeze, done)
+
+    def unfreeze_track(self, row=None):
+        row = self.selection[0] if row is None else row
+        if not 0 <= row < len(self.model.tracks):
+            return
+        track = self.model.tracks[row]
+        if not track.frozen:
+            return
+
+        def apply():
+            self.model.tracks[row].frozen = False
+            self.model.tracks[row].frozen_sample_id = None
+
+        self.change(apply)
+        self.window.statusBar().showMessage(f"Unfroze track '{track.name}'")
 
     def export_midi(self):
         """Export the selected instrument track, or all of them when an audio track is selected."""

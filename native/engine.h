@@ -45,6 +45,8 @@ struct NoteSink {  // a hosted plug-in
     virtual void read_output(int, int, float*, int) const {}
     virtual void clock(double /*bpm*/, double /*beat*/, const Meter&, double /*seconds*/, bool /*rolling*/) {}  // before each run
     virtual void turn(int /*control*/, double /*value*/) {}
+    virtual void forward_midi_to(NoteSink&) const {}
+    virtual void accept_midi(const void* /*midi_buffer*/) {}
 };
 
 struct LiveSample {
@@ -248,6 +250,9 @@ struct Engine {
     int64_t processed = 0;
     std::atomic<uint64_t> underruns{0};
     std::atomic<float> load{0};
+    std::atomic<float> track_load[kMaxTracks]{};
+    std::atomic<float> bus_load[kMaxBuses]{};
+    std::atomic<int> active_voices{0};
     float levels[kLevels]{}, peaks[kLevels]{};
     std::vector<std::array<double, 2 * kQuantum>> mixes = std::vector<std::array<double, 2 * kQuantum>>(kMaxBuses);
     Pool* pool = nullptr;      // helps with the channels
@@ -329,6 +334,11 @@ struct Engine {
         for (int i = 0; i < kLevels; ++i) levels[i] = std::max(levels[i] * decay, peaks[i]);
         ++calls, processed += frames;
         const Graph& g = *current;
+        int voices = 0;
+        for (const auto& t : g.tracks)
+            for (const Voice& v : t.strip->voices)
+                if (v.active) ++voices;
+        active_voices.store(voices, std::memory_order_relaxed);
         const bool finished = cursor.playing && (cursor.loop ? cursor.last <= cursor.first :
                                                  !g.endless && cursor.position - g.latency >= cursor.last);
         publish(finished);
@@ -490,6 +500,7 @@ private:
         });
         for (const auto& stage : g.track_stages)
             each(stage, [&](int row) {
+                const auto t0 = std::chrono::steady_clock::now();
                 const Channel& t = g.tracks[static_cast<size_t>(row)];
                 const Channel* old = was ? channel_of(*was, t.strip) : &t;
                 float work[2 * kQuantum]{};
@@ -504,18 +515,31 @@ private:
                     heard = true;
                 }
                 strip(g, t, work, n, position, heard, row);
+                if (row >= 0 && row < kMaxTracks && n > 0) {
+                    const float frac = static_cast<float>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::steady_clock::now() - t0).count() * 1e-9 * rate / n);
+                    const float prev = track_load[row].load(std::memory_order_relaxed);
+                    track_load[row].store(std::max(frac, prev * 0.92f), std::memory_order_relaxed);
+                }
             });
-        for (const int row : g.order) route(g.tracks[static_cast<size_t>(row)], n);
+        for (const int row : g.order) route(g.tracks[static_cast<size_t>(row)], n, static_cast<double>(position - g.tracks[static_cast<size_t>(row)].latency));
         for (const auto& stage : g.bus_stages) {
             each(stage, [&](int b) {
+                const auto t0 = std::chrono::steady_clock::now();
                 const auto at = static_cast<size_t>(b);
                 float bus_work[2 * kQuantum];
                 for (int i = 0; i < 2 * n; ++i) bus_work[i] = static_cast<float>(mixes[at][static_cast<size_t>(i)]);
                 strip(g, g.buses[at], bus_work, n, position, true,
                       at + 1 == g.buses.size() ? static_cast<int>(g.tracks.size()) : kMaxTracks + 1 + b);
                 for (int i = 0; i < 2 * n; ++i) mixes[at][static_cast<size_t>(i)] = static_cast<double>(bus_work[i]);
+                if (b >= 0 && b < kMaxBuses && n > 0) {
+                    const float frac = static_cast<float>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::steady_clock::now() - t0).count() * 1e-9 * rate / n);
+                    const float prev = bus_load[b].load(std::memory_order_relaxed);
+                    bus_load[b].store(std::max(frac, prev * 0.92f), std::memory_order_relaxed);
+                }
             });
-            for (const int b : stage) route(g.buses[static_cast<size_t>(b)], n);
+            for (const int b : stage) route(g.buses[static_cast<size_t>(b)], n, static_cast<double>(position - g.buses[static_cast<size_t>(b)].latency));
         }
         if (solo >= 0) {
             const Strip& s = *g.tracks[solo].strip;
@@ -588,20 +612,46 @@ private:
                 (!e->out_length || e->out_at - (at + count) >= e->out_length) && at + count <= e->frames - e->cut;
             const double speed = e->rate > 0 ? e->rate : 1.0;
             if (e->stretch_mode == 1 && speed != 1.0) {
-                // Stateless, allocation-free 2x-overlapping Hann OLA pitch-preserving time stretch.
-                constexpr int64_t kGrain = 4096, kHop = 2048;
+                // Allocation-free 2x-overlapping Hann WSOLA with bounded phase-alignment search.
+                constexpr int64_t kGrain = 4096, kHop = 2048, kSearch = 128, kCmp = 64;
                 const int64_t src_len = e->source_frames > 0 ? e->source_frames : e->frames;
                 const int64_t g_min = (at / kHop) - 1;
                 const int64_t g_max = (at + count - 1) / kHop;
                 float accum[2 * kQuantum]{};
                 float gscratch[2 * kQuantum];
+                float ref_buf[kCmp];
+                float cand_buf[kCmp];
+                auto read_mono = [&](int64_t idx) -> float {
+                    if (idx < 0 || idx >= src_len) return 0.f;
+                    if (e->audio) return 0.5f * (e->audio[2 * idx] + e->audio[2 * idx + 1]);
+                    float tmp[2]{};
+                    e->stream->read_rt(e->stream_offset + idx, tmp, 1);
+                    return 0.5f * (tmp[0] + tmp[1]);
+                };
                 for (int64_t g = g_min; g <= g_max; ++g) {
                     const int64_t g_start = g * kHop;
                     const int64_t k0 = std::max<int64_t>(at, g_start);
                     const int64_t k1 = std::min<int64_t>(at + count, g_start + kGrain);
                     if (k0 >= k1) continue;
+                    int64_t src_nominal = rounded(static_cast<double>(g_start) * speed);
+                    int64_t best_shift = 0;
+                    if (g > 0 && e->audio && src_nominal > kSearch && src_nominal + kSearch + kCmp < src_len) {
+                        const int64_t prev_tail = rounded(static_cast<double>((g - 1) * kHop) * speed) + kHop;
+                        if (prev_tail >= 0 && prev_tail + kCmp < src_len) {
+                            for (int64_t m = 0; m < kCmp; ++m) ref_buf[m] = read_mono(prev_tail + m);
+                            double best_corr = -1e30;
+                            for (int64_t s = -kSearch; s <= kSearch; s += 4) {
+                                double corr = 0.0;
+                                for (int64_t m = 0; m < kCmp; m += 2) {
+                                    cand_buf[m] = read_mono(src_nominal + s + m);
+                                    corr += static_cast<double>(ref_buf[m]) * static_cast<double>(cand_buf[m]);
+                                }
+                                if (corr > best_corr) { best_corr = corr; best_shift = s; }
+                            }
+                        }
+                    }
                     const int64_t len = k1 - k0;
-                    const int64_t src_base = rounded(static_cast<double>(g_start) * speed) + (k0 - g_start);
+                    const int64_t src_base = src_nominal + best_shift + (k0 - g_start);
                     if (e->stream) {
                         e->stream->read_rt(e->stream_offset + src_base, gscratch, len);
                     }
@@ -808,6 +858,24 @@ private:
             if (e->audio || e->stream || age >= e->gate) continue;
             Start note;
             note.pitch = static_cast<int>(e->pitch), note.velocity = e->velocity, note.gain = e->left, note.gate = e->gate, note.age = age;
+            // Extend built-in synth/sampler note release when CC 64 (sustain pedal) is held at note-off.
+            if (e->control && t.events && e->control <= static_cast<int64_t>(t.events->controls.size())) {
+                const Control& ctrl = t.events->controls[static_cast<size_t>(e->control - 1)];
+                for (const auto& [number, curve] : ctrl.raw) {
+                    if (number == 64 && !curve.empty()) {
+                        const double end_frame = static_cast<double>(e->start + e->gate);
+                        if (curve_at(curve, end_frame) >= 0.5) {
+                            for (const Point& pt : curve) {
+                                if (pt.frame > end_frame && pt.value < 0.5) {
+                                    note.gate = std::min<int64_t>(static_cast<int64_t>(pt.frame - e->start), e->gate + 60 * int64_t(rate));
+                                    break;
+                                }
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
             note.turn = e->turn, note.control = e->control, note.articulation = e->articulation, note.tied = e->tied != 0, note.touch = e->touch;
             note.chance = static_cast<uint32_t>(e->start);
             start(t, note);
@@ -947,16 +1015,40 @@ private:
                 follow(src, note, sink, n - 1, static_cast<double>(position + n));
     }
 
+    static bool steers_moving(const std::vector<Steer>& steers, double frame, int n) {
+        if (steers.empty() || n <= kBlock) return false;
+        for (const Steer& s : steers) {
+            if (curve_at(s.curve, frame) != curve_at(s.curve, frame + n)) return true;
+        }
+        return false;
+    }
+
     bool plugin_notes(const Channel& t, int64_t position, int n, bool rolling, float* out) {
         auto* sink = dynamic_cast<NoteSink*>(t.plugin);
         if (!t.plugin || !sink) return false;
         const bool active_roll = rolling && (transport_end < 0 || position < transport_end);
         sink->zone(t.mpe);
-        feed_plugin_midi(*sink, t, position, n, rolling, t.strip);
-        prepare(*sink, t.steers, static_cast<double>(position), active_roll);
-        float sound[2 * kQuantum]{};
-        t.plugin->run(sound, n, nullptr);
-        for (int i = 0; i < 2 * n; ++i) out[i] += static_cast<float>(sound[i] * t.synth.gain);
+        // The strips of the pads read the outputs of one whole run.
+        const bool subblock = active_roll && !t.split && steers_moving(t.steers, static_cast<double>(position), n);
+        if (!subblock) {
+            feed_plugin_midi(*sink, t, position, n, rolling, t.strip);
+            prepare(*sink, t.steers, static_cast<double>(position), active_roll);
+            float sound[2 * kQuantum]{};
+            t.plugin->run(sound, n, nullptr);
+            for (int i = 0; i < 2 * n; ++i) out[i] += static_cast<float>(sound[i] * t.synth.gain);
+            return true;
+        }
+        for (int done = 0; done < n;) {
+            const int chunk = std::min(kBlock, n - done);
+            const int64_t sub_pos = position + done;
+            const bool sub_roll = rolling && (transport_end < 0 || sub_pos < transport_end);
+            feed_plugin_midi(*sink, t, sub_pos, chunk, rolling, t.strip);
+            prepare(*sink, t.steers, static_cast<double>(sub_pos), sub_roll);
+            float sound[2 * kBlock]{};
+            t.plugin->run(sound, chunk, nullptr);
+            for (int i = 0; i < 2 * chunk; ++i) out[2 * done + i] += static_cast<float>(sound[i] * t.synth.gain);
+            done += chunk;
+        }
         return true;
     }
 
@@ -1137,19 +1229,44 @@ private:
         for (const Effect& e : t.effects) has_midi_effect |= e.midi >= 0;
         const bool sleeping = !has_midi_effect && s.quiet > 10 * rate;
         double frame = static_cast<double>(position - t.latency);
+        if (t.pre_gain != 1.0) {
+            const auto pg = static_cast<float>(t.pre_gain);
+            for (int i = 0; i < 2 * n; ++i) data[i] *= pg;
+        }
         if (!sleeping) {
+            const NoteSink* prev_midi = nullptr;
             for (const Effect& e : t.effects) {
                 const float* key = nullptr;
                 float keys[2 * kQuantum];
                 if (e.key >= 0) g.tracks[e.key].strip->key.copy(keys, n, e.key_delay), key = keys;
-                if (e.kind == kPlugin)
+                if (e.kind == kPlugin) {
                     if (auto* sink = dynamic_cast<NoteSink*>(e.node)) {
+                        if (prev_midi) prev_midi->forward_midi_to(*sink);
                         const bool is_rolling = cursor.playing && cursor.preroll <= 0;
                         const bool active_roll = is_rolling && (transport_end < 0 || position < transport_end);
-                        prepare(*sink, e.steers, frame - e.delay, active_roll);
-                        if (e.midi >= 0 && e.midi < static_cast<int>(g.tracks.size()))
-                            feed_plugin_midi(*sink, g.tracks[static_cast<size_t>(e.midi)], rounded(frame - e.delay), n, is_rolling);
+                        const double eff_frame = frame - e.delay;
+                        const bool subblock = active_roll && steers_moving(e.steers, eff_frame, n);
+                        if (subblock) {
+                            for (int done = 0; done < n;) {
+                                const int chunk = std::min(kBlock, n - done);
+                                const double sub_frame = eff_frame + done;
+                                prepare(*sink, e.steers, sub_frame, true);
+                                if (e.midi >= 0 && e.midi < static_cast<int>(g.tracks.size()))
+                                    feed_plugin_midi(*sink, g.tracks[static_cast<size_t>(e.midi)], rounded(sub_frame), chunk, is_rolling);
+                                run_effect(e, data + 2 * done, chunk, frame + done, jumped && done == 0, key ? key + 2 * done : nullptr);
+                                done += chunk;
+                            }
+                        } else {
+                            prepare(*sink, e.steers, eff_frame, active_roll);
+                            if (e.midi >= 0 && e.midi < static_cast<int>(g.tracks.size()))
+                                feed_plugin_midi(*sink, g.tracks[static_cast<size_t>(e.midi)], rounded(eff_frame), n, is_rolling);
+                            run_effect(e, data, n, frame, jumped, key);
+                        }
+                        prev_midi = sink;
+                        frame -= e.latency + e.delay;
+                        continue;
                     }
+                }
                 if (e.kind == kHardware) static_cast<HardwareNode*>(e.node)->ports = {inputs, outputs, input_count, output_count, input_at};
                 run_effect(e, data, n, frame, jumped, key);
                 frame -= e.latency + e.delay;
@@ -1193,13 +1310,14 @@ private:
         for (int i = 0; i < n; ++i) s.output.push(data + 2 * i);
     }
 
-    void route(const Channel& t, int n) {
+    void route(const Channel& t, int n, double frame) {
         const Strip& s = *t.strip;
         const uint32_t send_mask = s.live_send_mask.load(std::memory_order_acquire);
         for (const Route& r : t.routes) {
             double* mix = mixes[r.bus].data();
             const double level = (send_mask & (uint32_t(1) << r.bus))
-                ? s.live_send[r.bus].load(std::memory_order_relaxed) : r.level;
+                ? s.live_send[r.bus].load(std::memory_order_relaxed)
+                : (!r.level_curve.empty() ? std::clamp(curve_at(r.level_curve, frame), 0.0, 2.0) : r.level);
             for (int i = 0; i < n; ++i) {
                 const float* x = (r.early ? s.key : s.output).back(r.delay + n - 1 - i);
                 mix[2 * i] += static_cast<double>(x[0]) * level;
@@ -1231,7 +1349,12 @@ private:
             if (rolling && frame < g.fade_in) gain *= std::max(0.0, static_cast<double>(frame) / static_cast<double>(g.fade_in));
             if (rolling && g.fade_out && frame >= g.frames - g.fade_out)
                 gain *= std::max(0.0, static_cast<double>(g.frames - 1 - frame) / static_cast<double>(g.fade_out));
-            output[2 * i] = static_cast<float>(mix[2 * i] * gain), output[2 * i + 1] = static_cast<float>(mix[2 * i + 1] * gain);
+            if (g.mono_master) {
+                const float m = static_cast<float>(0.5 * (mix[2 * i] + mix[2 * i + 1]) * gain);
+                output[2 * i] = m, output[2 * i + 1] = m;
+            } else {
+                output[2 * i] = static_cast<float>(mix[2 * i] * gain), output[2 * i + 1] = static_cast<float>(mix[2 * i + 1] * gain);
+            }
         }
     }
 
