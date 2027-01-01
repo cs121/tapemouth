@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 from app.theme import COLORS
 from audio.engine_playback import EnginePlayback, ProjectSound
 from audio.engine_plugins import culprit
-from audio.engine_process import EngineError, device_loss, last_crash, transport_toggle_requested
+from audio.engine_process import EngineError, device_loss, last_crash, plugin_shortcuts
 from audio.plugin_catalog import PluginCatalog
 from audio.engine_session import render_arrangement, render_to_file
 from audio.flex_time import warp_peaks
@@ -1482,8 +1482,19 @@ class ArrangementView(RegionEditing, ChannelEditing, PluginHosting,
     def tick(self):
         self._tick_count += 1
         heavy = (self._tick_count % 2) == 0
-        if transport_toggle_requested():
-            self.window.toggle_play()
+        for code in plugin_shortcuts():
+            if code == 0:
+                self.window.toggle_play()
+            elif code == 1:
+                self.record()
+            elif code == 2:
+                self.toggle_cycle()
+            elif code == 3:
+                self.window.undo()
+            elif code == 4:
+                self.window.redo()
+            elif code == 5:
+                self.window.save_project()
         if self.live.error:
             self.window.statusBar().showMessage(self.live.error)
             self.live.error = None
@@ -1524,7 +1535,7 @@ class ArrangementView(RegionEditing, ChannelEditing, PluginHosting,
             self.steps.show_playhead(beat)
 
     def engine_crashed(self, crash):
-        """Name the plug-in that ended the engine and offer to go on without it."""
+        """Name the plug-in that ended the engine, auto-bypass it cleanly, and offer to block it."""
         self.stop_recording()
         found = culprit(self.window.workstation.samples, crash)
         if found is None:
@@ -1534,15 +1545,18 @@ class ArrangementView(RegionEditing, ChannelEditing, PluginHosting,
         key, path = found
         specs = [(target, slot, spec) for target, slot, spec, _ in self.hosted() if spec.plugin_id == key]
         name = specs[0][2].name if specs else Path(path).stem
+        if specs:
+            # Automatically bypass the crashing plug-in so the project stays playable without losing its state.
+            self.change(lambda: self.turn_off(specs))
+            self.update_playing_effects()
         buttons = QMessageBox.StandardButton
         answer = QMessageBox.question(self, "Plug-in Crash", (
-            f"{name} has crashed and stopped the sound.\n\nBlock it and go on without it? "
-            "Settings → Plug-in Manager allows it again."), buttons.Yes | buttons.No, buttons.Yes)
+            f"{name} has crashed and was automatically bypassed (its settings were kept).\n\n"
+            "Also block it in the Plug-in Manager? Settings → Plug-in Manager allows it again."),
+            buttons.Yes | buttons.No, buttons.Yes)
         if answer == buttons.Yes:
             PluginCatalog.of(self.window.workstation.samples).block(path, problem="Crashed while playing")
-            if specs:
-                self.change(lambda: self.turn_off(specs))
-        self.window.statusBar().showMessage("Press Play to go on.")
+        self.window.statusBar().showMessage(f"{name} bypassed after crash. Press Play to go on.")
 
     def turn_off(self, places):
         for target, slot, spec in places:

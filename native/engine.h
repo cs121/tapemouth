@@ -41,6 +41,8 @@ struct NoteSink {  // a hosted plug-in
     virtual void read_output(int, int, float*, int) const {}
     virtual void clock(double /*bpm*/, double /*beat*/, const Meter&, double /*seconds*/, bool /*rolling*/) {}  // before each run
     virtual void turn(int /*control*/, double /*value*/) {}
+    virtual void forward_midi_to(NoteSink&) const {}
+    virtual void accept_midi(const void* /*midi_buffer*/) {}
 };
 
 struct LiveSample {
@@ -862,15 +864,38 @@ private:
         }
     }
 
+    static bool steers_moving(const std::vector<Steer>& steers, double frame, int n) {
+        if (steers.empty() || n <= kBlock) return false;
+        for (const Steer& s : steers) {
+            if (curve_at(s.curve, frame) != curve_at(s.curve, frame + n)) return true;
+        }
+        return false;
+    }
+
     bool plugin_notes(const Channel& t, int64_t position, int n, bool rolling, float* out) {
         auto* sink = dynamic_cast<NoteSink*>(t.plugin);
         if (!t.plugin || !sink) return false;
         const bool active_roll = rolling && (transport_end < 0 || position < transport_end);
-        feed_plugin_midi(*sink, t, position, n, rolling);
-        prepare(*sink, t.steers, static_cast<double>(position), active_roll);
-        float sound[2 * kQuantum]{};
-        t.plugin->run(sound, n, nullptr);
-        for (int i = 0; i < 2 * n; ++i) out[i] += static_cast<float>(sound[i] * t.synth.gain);
+        const bool subblock = active_roll && steers_moving(t.steers, static_cast<double>(position), n);
+        if (!subblock) {
+            feed_plugin_midi(*sink, t, position, n, rolling);
+            prepare(*sink, t.steers, static_cast<double>(position), active_roll);
+            float sound[2 * kQuantum]{};
+            t.plugin->run(sound, n, nullptr);
+            for (int i = 0; i < 2 * n; ++i) out[i] += static_cast<float>(sound[i] * t.synth.gain);
+            return true;
+        }
+        for (int done = 0; done < n;) {
+            const int chunk = std::min(kBlock, n - done);
+            const int64_t sub_pos = position + done;
+            const bool sub_roll = rolling && (transport_end < 0 || sub_pos < transport_end);
+            feed_plugin_midi(*sink, t, sub_pos, chunk, rolling);
+            prepare(*sink, t.steers, static_cast<double>(sub_pos), sub_roll);
+            float sound[2 * kBlock]{};
+            t.plugin->run(sound, chunk, nullptr);
+            for (int i = 0; i < 2 * chunk; ++i) out[2 * done + i] += static_cast<float>(sound[i] * t.synth.gain);
+            done += chunk;
+        }
         return true;
     }
 
@@ -1023,18 +1048,39 @@ private:
         const bool sleeping = !has_midi_effect && s.quiet > 10 * rate;
         double frame = static_cast<double>(position - t.latency);
         if (!sleeping) {
+            const NoteSink* prev_midi = nullptr;
             for (const Effect& e : t.effects) {
                 const float* key = nullptr;
                 float keys[2 * kQuantum];
                 if (e.key >= 0) g.tracks[e.key].strip->key.copy(keys, n, e.key_delay), key = keys;
-                if (e.kind == kPlugin)
+                if (e.kind == kPlugin) {
                     if (auto* sink = dynamic_cast<NoteSink*>(e.node)) {
+                        if (prev_midi) prev_midi->forward_midi_to(*sink);
                         const bool is_rolling = cursor.playing && cursor.preroll <= 0;
                         const bool active_roll = is_rolling && (transport_end < 0 || position < transport_end);
-                        prepare(*sink, e.steers, frame - e.delay, active_roll);
-                        if (e.midi >= 0 && e.midi < static_cast<int>(g.tracks.size()))
-                            feed_plugin_midi(*sink, g.tracks[static_cast<size_t>(e.midi)], rounded(frame - e.delay), n, is_rolling);
+                        const double eff_frame = frame - e.delay;
+                        const bool subblock = active_roll && steers_moving(e.steers, eff_frame, n);
+                        if (subblock) {
+                            for (int done = 0; done < n;) {
+                                const int chunk = std::min(kBlock, n - done);
+                                const double sub_frame = eff_frame + done;
+                                prepare(*sink, e.steers, sub_frame, true);
+                                if (e.midi >= 0 && e.midi < static_cast<int>(g.tracks.size()))
+                                    feed_plugin_midi(*sink, g.tracks[static_cast<size_t>(e.midi)], rounded(sub_frame), chunk, is_rolling);
+                                run_effect(e, data + 2 * done, chunk, frame + done, jumped && done == 0, key ? key + 2 * done : nullptr);
+                                done += chunk;
+                            }
+                        } else {
+                            prepare(*sink, e.steers, eff_frame, active_roll);
+                            if (e.midi >= 0 && e.midi < static_cast<int>(g.tracks.size()))
+                                feed_plugin_midi(*sink, g.tracks[static_cast<size_t>(e.midi)], rounded(eff_frame), n, is_rolling);
+                            run_effect(e, data, n, frame, jumped, key);
+                        }
+                        prev_midi = sink;
+                        frame -= e.latency + e.delay;
+                        continue;
                     }
+                }
                 run_effect(e, data, n, frame, jumped, key);
                 frame -= e.latency + e.delay;
             }
