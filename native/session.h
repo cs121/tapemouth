@@ -312,6 +312,7 @@ struct Instance {
                 e.control < 0 || e.control > static_cast<int64_t>(result->controls.size()) || e.cut < 0 ||
                 e.touch < 0 || e.touch > static_cast<int64_t>(result->controls.size()))
                 throw std::runtime_error("Invalid event");
+            if (e.touch) result->controls[static_cast<size_t>(e.touch - 1)].single = true;
             start = e.start, reach = e.reach = std::max(reach, e.start + e.frames);
             e.audio = nullptr;
             if (index < 0) continue;

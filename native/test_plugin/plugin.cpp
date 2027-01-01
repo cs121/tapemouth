@@ -56,7 +56,8 @@ struct TestPlugin : juce::AudioProcessor, juce::AudioProcessorParameter::Listene
                     else if (message.isAllNotesOff()) m.keys = 0;
                     continue;
                 }
-                if (message.isNoteOn()) ++keys;
+                if (message.isPitchWheel()) members[1].bend = static_cast<float>(message.getPitchWheelValue() - 8192) / 8192 * 2;
+                else if (message.isNoteOn()) ++keys;
                 else if (message.isNoteOff()) keys = std::max(0, keys - 1);
                 else if (message.isControllerOfType(11)) loud = static_cast<float>(message.getControllerValue()) / 127;
                 else if (message.isControllerOfType(1)) wheel = static_cast<float>(message.getControllerValue()) / 127;
@@ -68,8 +69,8 @@ struct TestPlugin : juce::AudioProcessor, juce::AudioProcessorParameter::Listene
                 auto& sample = audio.getWritePointer(c)[i];
                 if (TEST_INSTRUMENT) sample = held ? level->get() * loud * (1 + wheel - pressed / 2) : 0.f;
                 else sample = std::exchange(delayed[static_cast<size_t>(2 * at + c)], sample) * level->get() + added;
-                if (mpe) {  // left the notes and their semitones, right pressure and slide
-                    sample = 0;
+                if (mpe) {  // left the notes and their semitones with those of the common wheel, right pressure and slide
+                    sample = c == 0 ? 0.01f * members[1].bend : 0.f;
                     for (const Member& m : members) if (m.keys) sample += c == 0 ? 0.1f + 0.01f * m.bend : 0.2f * m.pressure + 0.1f * m.slide;
                 }
                 if (clock->get() > 0.5f) sample = beat;

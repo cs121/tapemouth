@@ -735,6 +735,7 @@ private:
             return !curve.empty() && at + n > static_cast<double>(c.origin) && at <= curve.back().frame + kQuantum;
         };
         for (const Control& c : t.events->controls) {
+            if (c.single) continue;
             if (active(c, c.bend)) sink->wheel(0, curve_at(c.bend, at) / kBendRange);
             for (const auto& [number, curve] : c.raw)
                 if (active(c, curve)) sink->control(0, number, curve_at(curve, at));

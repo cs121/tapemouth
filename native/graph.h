@@ -62,6 +62,7 @@ static_assert(sizeof(Event) == 21 * 8);
 // For a single note (MPE) `depth` is the pressure and `level` the slide, both from 0 to 1.
 struct Control {
     int64_t origin = 0;
+    bool single = false;  // belongs to one note and not to the channel
     Curve bend, depth, level;
     std::vector<std::pair<int, Curve>> raw;  // by MIDI number, 128 is the pressure of the channel
 };
