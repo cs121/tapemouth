@@ -3,6 +3,7 @@ Push-Location $PSScriptRoot
 $originalPath = $env:Path
 $python = if ($env:AETHERFORGE_PYTHON) { $env:AETHERFORGE_PYTHON } else { "$PSScriptRoot\.venv\Scripts\python.exe" }
 try {
+    $python = (Get-Command $python -CommandType Application | Select-Object -First 1).Source  # its folder is needed below
     & $python native/build.py
     if ($LASTEXITCODE -ne 0) { throw "Audio engine build failed" }
     & $python packaging_hooks/licenses.py build/licenses

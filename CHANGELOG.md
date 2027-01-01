@@ -15,6 +15,7 @@
 - **MPE**: Jede Note hat ihre eigene Tonhöhe, ihren eigenen Druck und ihr eigenes Gleiten, beim Spielen, in der Aufnahme, im Piano Roll und in MIDI-Dateien. Einschalten unter **Settings → MIDI Devices… → Keyboard sends MPE**. Die eingebauten Instrumente und HELIX folgen, VST3-Instrumente mit **Send MPE**.
 - **Hardware Insert** (**Utility**) schickt eine Spur durch ein externes Gerät und gleicht die gemessene Laufzeit aus.
 - **Verschachtelte Track Stacks**: Ein Stack kann in einem anderen liegen, ein Bus in einen anderen Bus führen.
+- `build.ps1` findet Python auch, wenn `AETHERFORGE_PYTHON` nur den Programmnamen nennt. Daran scheiterte das Windows-Paket auf GitHub.
 
 ## 2.4.0-beta.1 (2027-01-01)
 
