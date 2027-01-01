@@ -8,6 +8,7 @@ from scipy.signal import istft, resample, stft
 STEPS = 9
 MAX_SECONDS = 30
 FLOOR = 1e-4  # of the loudest partial, -80 dB
+DRIFT, RETURN = 1.5 * np.pi, 0.6  # how far two partials may run apart, and how fast they come back per window
 REACH = 3  # bins on either side of a peak that decide how far apart the two sounds are there
 
 
@@ -34,11 +35,13 @@ def filled(audio, frames, rate):
 
 
 def turns(a, b):
-    """How far the partials of `b` are ahead of those of `a`, followed through time. All bins of a partial turn alike."""
+    """How far the partials of `b` are ahead of those of `a`, followed through time. All bins of a partial turn alike.
+    Partials that differ in pitch run apart. They lose whole turns on the way, or neighbouring steps would cancel out."""
     cross = (b * a.conj()).sum(axis=0)
     level = np.sqrt((np.abs(a) ** 2).sum(axis=0) * (np.abs(b) ** 2).sum(axis=0))
     both = (np.abs(a) ** 2).sum(axis=0) + (np.abs(b) ** 2).sum(axis=0) + level
     kernel = np.ones(2 * REACH + 1)
+    lost, goal = np.zeros(len(cross)), np.zeros(len(cross))
     bins, before, result = np.arange(len(cross)), np.zeros(len(cross)), np.empty(cross.shape)
     for t in range(cross.shape[1]):
         near = np.convolve(cross[:, t], kernel, mode="same")
@@ -48,7 +51,9 @@ def turns(a, b):
         if len(peaks):
             owner = peaks[np.searchsorted((peaks[1:] + peaks[:-1]) / 2, bins)]
             before = (before + np.angle(near * np.exp(-1j * before)))[owner]
-        result[:, t] = before
+        goal = np.where(np.abs(before - goal) > DRIFT, 2 * np.pi * np.round(before / (2 * np.pi)), goal)
+        lost += np.clip(goal - lost, -RETURN, RETURN)
+        result[:, t] = before - lost
     return result
 
 

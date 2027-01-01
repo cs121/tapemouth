@@ -79,7 +79,7 @@ Stand 01.01.2027. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 | Dolby Atmos | 3D-Panner mit festen Objekten, ADM-BWF-Austausch und 7.1.4-Export, kein Dolby-Encoder | teilweise |
 | Video | – | nein |
 
-Die Bedienung der neuen Funktionen steht im [Abschnitt Studio](README.md#studio). Der ADM-Export wurde mit dem EBU ADM Renderer auf Kanal- und Objektzuordnung geprüft. Eine Prüfung im Dolby Renderer steht aus. VST3 ist mit 53 Beispiel-Plug-ins aus dem VST3 SDK (darunter die mda-Sammlung) und aus JUCE geprüft: Klang, Zustand, Automation, Fenster und wiederholtes Laden. Verbreitete kommerzielle Plug-ins sind noch nicht getestet.
+Die Bedienung der neuen Funktionen steht im [Abschnitt Studio](README.md#studio). Der ADM-Export wurde mit dem EBU ADM Renderer auf Kanal- und Objektzuordnung geprüft. Eine Prüfung im Dolby Renderer steht aus. VST3 ist mit 53 Beispiel-Plug-ins aus dem VST3 SDK (darunter die mda-Sammlung) und aus JUCE geprüft: Klang, Zustand, Automation, Fenster und wiederholtes Laden. Dazu kommen Surge XT 1.3.4 (Instrument und Effekte), Dexed 1.1.1 und die vier Dragonfly-Halleffekte 3.2.10 unter Windows. Kommerzielle Plug-ins sind noch nicht getestet.
 
 ## Bewusst ausgelassen
 

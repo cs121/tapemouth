@@ -84,6 +84,7 @@ class ExternalPlugin(Model):
     controls: dict[str, PluginControl] = Field(default_factory=dict, max_length=256)
     mpe: bool = Field(False, description="An instrument gets every note on a channel of its own, with its own bend, pressure and slide")
     outputs: list[str] = Field(default_factory=list, max_length=MAX_OUTPUTS, description="Names of the outputs of an instrument")
+    spare: list[int] = Field(default_factory=list, max_length=MAX_OUTPUTS, description="Outputs that it leaves off by itself")
     parameter_automation: dict[str, list[ParameterPoint]] = Field(
         default_factory=dict, description="Curves of an instrument. An effect keeps them itself.")
 

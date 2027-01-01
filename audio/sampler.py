@@ -70,7 +70,7 @@ def morph_file(samples, zone):
         for step in morph_steps(as_stereo(first), as_stereo(second), rate, 2 ** (zone.morph.shift / 12) * other_rate / rate):
             write(step)
 
-    return cache_for(samples).file(("morph", 1, zone.sample_id, zone.morph.sample_id, zone.morph.shift), render)
+    return cache_for(samples).file(("morph", 2, zone.sample_id, zone.morph.sample_id, zone.morph.shift), render)
 
 
 def partner(file, zone, samples):

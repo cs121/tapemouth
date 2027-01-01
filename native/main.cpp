@@ -1214,10 +1214,13 @@ struct Host : juce::AudioIODeviceCallback {
         juce::Array<juce::var> programs;
         for (int i = 0, n = std::min(1024, plugin->getNumPrograms()); n > 1 && i < n; ++i) programs.add(plugin->getProgramName(i));
         result->setProperty("programs", programs);
-        juce::Array<juce::var> outputs;  // as PluginNode counts them
-        for (int i = 0; wanted->isInstrument && i < plugin->getBusCount(false); ++i)
-            if (plugin->getChannelCountOfBus(false, i) > 0) outputs.add(plugin->getBus(false, i)->getName());
-        result->setProperty("outputs", outputs);
+        juce::Array<juce::var> outputs, spare;  // as PluginNode counts them
+        for (int i = 0; wanted->isInstrument && i < plugin->getBusCount(false); ++i) {
+            if (plugin->getChannelCountOfBus(false, i) < 1) continue;
+            if (i && !plugin->getBus(false, i)->isEnabledByDefault()) spare.add(outputs.size());
+            outputs.add(plugin->getBus(false, i)->getName());
+        }
+        result->setProperty("outputs", outputs), result->setProperty("spare", spare);
         juce::Array<juce::var> parameters;
         for (auto* p : plugin->getParameters()) {
             auto* entry = new juce::DynamicObject;

@@ -177,7 +177,7 @@ Die meisten Sets sind gemeinfrei (CC0). Salamander Grand Piano, Rhodes Piano, Wu
 
 - **Automation.** Jeder Regler eines Plug-ins steht im Menü des Spurkopfs zur Wahl. In **Touch** und **Latch** schreiben Bewegungen im Plug-in-Fenster die Kurve. **Last Touched** zeigt den zuletzt bewegten Regler.
 - **Settings** im Slot-Menü lädt die Werkseinstellungen des Plug-ins und speichert eigene.
-- **Instrumente mit mehreren Ausgängen** klingen zusammen im Zug ihrer Spur. Der Pfeil neben dem Spurnamen im Mixer öffnet je Ausgang einen eigenen Zug mit Fader, Panorama, Mute, Solo und Effekten. Welcher Klang auf welchem Ausgang liegt, legt das Plug-in fest.
+- **Instrumente mit mehreren Ausgängen** klingen zusammen im Zug ihrer Spur. Der Pfeil neben dem Spurnamen im Mixer öffnet je Ausgang einen eigenen Zug mit Fader, Panorama, Mute, Solo und Effekten. Welcher Klang auf welchem Ausgang liegt, legt das Plug-in fest. Ausgänge, die es selbst ausgeschaltet lässt, wiederholen oft den Hauptausgang, ihre Züge sind deshalb zu Beginn stumm.
 
 **Settings → Plug-in Manager…** durchsucht die üblichen VST3-Ordner und eigene Ordner. Der Haken vor einem Plug-in erlaubt oder sperrt es. Die Suche läuft in einem eigenen Prozess: Stürzt ein Plug-in dabei ab, wird nur dieses gesperrt. Stürzt die Engine beim Spielen in einem Plug-in ab, nennt das Programm es und bietet an, es zu sperren und weiterzumachen. Das Projekt bleibt offen.
 

@@ -15,6 +15,8 @@
 - **MPE**: Jede Note hat ihre eigene Tonhöhe, ihren eigenen Druck und ihr eigenes Gleiten, beim Spielen, in der Aufnahme, im Piano Roll und in MIDI-Dateien. Einschalten unter **Settings → MIDI Devices… → Keyboard sends MPE**. Die eingebauten Instrumente und HELIX folgen, VST3-Instrumente mit **Send MPE**.
 - **Hardware Insert** (**Utility**) schickt eine Spur durch ein externes Gerät und gleicht die gemessene Laufzeit aus.
 - **Verschachtelte Track Stacks**: Ein Stack kann in einem anderen liegen, ein Bus in einen anderen Bus führen.
+- Sampler: Beim Morphen klingt der Ausklang auch zwischen zwei Stufen gleichmäßig. Bei Klavieren war er dort bis zu 3 dB leiser.
+- VST3-Instrumente mit Zusatzausgängen, die der Hersteller ausgeschaltet lässt, klingen nicht mehr doppelt. Surge XT war dadurch 6 dB zu laut. Beim Aufklappen der Einzelausgänge starten diese Züge stumm.
 - `build.ps1` findet Python auch, wenn `AETHERFORGE_PYTHON` nur den Programmnamen nennt. Daran scheiterte das Windows-Paket auf GitHub.
 
 ## 2.4.0-beta.1 (2027-01-01)

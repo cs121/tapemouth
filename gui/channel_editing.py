@@ -434,8 +434,8 @@ class ChannelEditing:
         def toggle():
             track.drums_open = not track.drums_open
             if track.drums_open:
-                track.drum_mix = {group: track.drum_mix.get(group) or DrumChannel() for group in track.mixer_groups}
-            elif all(channel == DrumChannel() for channel in track.drum_mix.values()):
+                track.drum_mix = {group: track.drum_mix.get(group) or track.default_strip(group) for group in track.mixer_groups}
+            elif all(channel == track.default_strip(group) for group, channel in track.drum_mix.items()):
                 track.drum_mix = {}  # nothing was changed, so the kit is one channel again
 
         for group in track.drum_mix:

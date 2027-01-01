@@ -46,6 +46,16 @@ def test_steps_lead_evenly_from_one_sound_to_the_other():
         assert (((one[part] + other[part]) / 2) ** 2).mean() > 0.9 * power
 
 
+def test_partials_of_different_pitch_do_not_cancel():
+    """The overtones of two pianos run apart while they ring."""
+    time = np.arange(5 * RATE) / RATE
+    first, second = (stereo(0.1 * sum(np.sin(2 * np.pi * 220 * n * (1 + stretch * n * n) * time) for n in range(1, 7)))
+                     for stretch in (0, 2e-4))
+    steps = [step[3 * RATE:-RATE // 4] for step in morph_steps(first, second, RATE, 1)]
+    for one, other in zip(steps, steps[1:]):
+        assert (((one + other) / 2) ** 2).mean() > 0.85 * ((one ** 2).mean() + (other ** 2).mean()) / 2
+
+
 @pytest.fixture
 def morphing(tmp_path):
     samples = SampleLibrary(tmp_path / "library")

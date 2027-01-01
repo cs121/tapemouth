@@ -87,6 +87,7 @@ class Loaded:
     sidechain: bool = False
     midi: bool = False
     outputs: list = field(default_factory=list)  # names of the outputs of an instrument
+    spare: list = field(default_factory=list)  # numbers of those that it leaves off by itself
     dropped: bool = False
 
     def __post_init__(self):
@@ -175,7 +176,8 @@ class PluginRack:
             raise ValueError(f"{spec.name} is not {'an instrument' if instrument else 'an effect'}.")
         loaded = Loaded(key, info["latency"], instrument, self.process, controls=info["parameters"],
                         programs=info["programs"], sidechain=info["sidechain"],
-                        midi=info.get("midi", False), outputs=distinct(info["outputs"][:MAX_OUTPUTS]))
+                        midi=info.get("midi", False), outputs=distinct(info["outputs"][:MAX_OUTPUTS]),
+                        spare=[number for number in info.get("spare", ()) if number < MAX_OUTPUTS])
         if spec.state:
             loaded.write_state(spec.state)
         elif spec.parameters:  # projects from before plug-ins kept their complete state

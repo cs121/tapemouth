@@ -416,19 +416,23 @@ def test_every_output_of_an_instrument_has_its_own_strip(desk):
     view.follow_plugins()
     desk.window.checkpoint()
     track = view.model.tracks[0]
-    assert len(desk.window.history) == steps and track.plugin_instrument.outputs == ["Output", "High"]
+    assert len(desk.window.history) == steps and track.plugin_instrument.outputs == ["Output", "High", "Copy"]
     view.show_panel("mixer")
     view.toggle_drum_strips(0)
     names = [strip.name.text() if hasattr(strip.name, "text") and callable(strip.name.text) else strip.name.text
              for strip in view.mixer.drums.values()]
-    assert names == ["Output", "High"] and view.target_name(("drum", (0, "Out 2"))).endswith("· High")
+    assert names == ["Output", "High", "Copy"] and track.drum_channels["Out 3"].mute and view.target_name(("drum", (0, "Out 2"))).endswith("· High")
     np.testing.assert_allclose(render_mix(view.model, samples, settings), whole, atol=1e-6)
     view.toggle_drum((0, "Out 1"), "mute")
     second = render_mix(Arrangement.model_validate_json(view.model.model_dump_json()), samples, settings)
     assert not second[:RATE // 2 - 2].any() and second[3 * RATE // 4, 0] == pytest.approx(0.25, abs=0.01)
     view.toggle_drum((0, "Out 1"), "mute")
     view.toggle_drum((0, "Out 1"), "solo")
-    np.testing.assert_allclose(render_mix(view.model, samples, settings) + second, whole, atol=1e-6)
+    first = render_mix(view.model, samples, settings)
+    np.testing.assert_allclose(first + second, whole, atol=1e-6)
+    view.toggle_drum((0, "Out 1"), "solo")
+    view.toggle_drum((0, "Out 3"), "mute")  # somebody wants it
+    np.testing.assert_allclose(render_mix(view.model, samples, settings), whole + first, atol=1e-6)
     track = view.model.tracks[0]
     track.plugin_instrument.outputs = ["Output"]  # an older version of the plug-in had only one
     assert not track.mixer_groups and not track.drum_channels
