@@ -260,7 +260,8 @@ def build_menus(window):
 
     view_menu = bar.addMenu("&View")
     fill(view_menu, ("show_tracks", "show_designer", None, "library", "inspector", "smart", "mixer",
-                                "editors", "piano", "steps", "browser", "loops", "recording", "typing", "meters", "tuner", None,
+                                "editors", "piano", "steps", "browser", "loops", "recording", "typing", "meters", "tuner",
+                                "perf_monitor", None,
                                 "global_tracks",
                                 "seconds_ruler", "catch", None, "zoom_fit", "zoom_in", "zoom_out", "tracks_taller",
                                 "tracks_shorter"))

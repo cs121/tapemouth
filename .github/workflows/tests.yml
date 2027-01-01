@@ -85,3 +85,33 @@ jobs:
           name: Tapemouth-linux-x86_64
           path: dist/Tapemouth-linux-x86_64.tar.gz
           if-no-files-found: error
+
+  windows-package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: python -m pip install -r requirements.txt pyinstaller
+      - name: Build Windows package
+        shell: pwsh
+        env:
+          AETHERFORGE_PYTHON: python
+        run: .\build.ps1
+      - name: Smoke-test Windows package
+        shell: pwsh
+        env:
+          AETHERFORGE_AUDIO: silent
+        run: python -m integrations.smoke_build dist\Tapemouth\Tapemouth.exe
+      - name: Archive Windows package
+        shell: pwsh
+        run: Compress-Archive -Path dist\Tapemouth\* -DestinationPath dist\Tapemouth-windows-x86_64.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tapemouth-windows-x86_64
+          path: dist/Tapemouth-windows-x86_64.zip
+          if-no-files-found: error

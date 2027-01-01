@@ -9,7 +9,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Collecting the licence texts failed" }
     # Resolve Windows and wheel DLLs without inheriting unrelated tools' DLL directories.
     $env:Path = "$(Split-Path $python);$env:WINDIR\System32;$env:WINDIR"
-    & $python -m PyInstaller --noconfirm --onedir --name Tapemouth --collect-submodules uvicorn `
+    & $python -m PyInstaller --noconfirm --onedir --windowed --name Tapemouth --collect-submodules uvicorn `
         --icon "gui/assets/tapemouth.ico" --add-data "gui/assets/tapemouth.ico;gui/assets" --add-data "gui/assets/help;gui/assets/help" `
         --add-binary "build/engine/aether-engine_artefacts/Release/aether-engine.exe;native" `
         --add-data "build/engine/VST3;VST3" `
