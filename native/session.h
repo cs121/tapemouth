@@ -482,8 +482,9 @@ struct Instance {
         for (auto n = in.count(24); n--;) {
             Route r{};
             r.bus = in.integer(), r.delay = in.integer(), r.level = in.real(), r.early = in.flag();
+            r.level_curve = in.curve();
             if (r.bus < 0 || r.bus >= static_cast<int>(buses) || r.delay < 0 || r.delay > kMaxRouteDelay) throw std::runtime_error("Invalid route");
-            c.routes.push_back(r);
+            c.routes.push_back(std::move(r));
         }
         for (auto n = in.count(16); n--;) {
             Feed f{};
@@ -491,7 +492,7 @@ struct Instance {
             if (f.track < 0 || f.track >= static_cast<int>(tracks) || f.delay < 0 || f.delay > kMaxRouteDelay) throw std::runtime_error("Invalid feed");
             c.feeds.push_back(f);
         }
-        c.latency = in.whole(), c.left = in.real(), c.right = in.real();
+        c.latency = in.whole(), c.left = in.real(), c.right = in.real(), c.pre_gain = in.real();
         c.volume = in.curve(), c.pan = in.curve();
         return c;
     }
@@ -519,7 +520,7 @@ struct Instance {
         g->mix = in.id(), g->seek = in.id(), g->cycle = in.id();
         g->frames = in.whole(), g->target = in.whole(), g->first = in.whole(), g->last = in.whole();
         g->fade_in = in.whole(), g->fade_out = in.whole(), g->latency = in.whole(), g->preroll = in.whole();
-        g->loop = in.flag(), g->endless = in.flag(), g->click = in.flag(), g->playing = in.flag();
+        g->loop = in.flag(), g->endless = in.flag(), g->click = in.flag(), g->playing = in.flag(), g->mono_master = in.flag();
         g->tempos = in.list<Tempo>(), g->meters = in.list<Meter>();
         if (g->tempos.empty() || g->meters.empty()) throw std::runtime_error("The graph has no tempo");
         const auto tracks = in.count(64), buses = in.count(64);

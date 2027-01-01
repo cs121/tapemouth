@@ -9,7 +9,7 @@ from models.chords import ChordMark
 from models.musical_time import MAX_EVENTS, MusicalTime
 from models.midi_fx import MAX_MIDI_FX, MidiFx
 from models.preset import SoundSpecification
-from models.processing import MAX_OUTPUTS, Effect, ExternalPlugin
+from models.processing import MAX_OUTPUTS, Effect, ExternalPlugin, ParameterPoint
 from models.slice_kit import SliceKit
 
 MAX_TRACKS = 128
@@ -141,6 +141,7 @@ class AudioClip(RegionBase):
     sample_id: str = Field(pattern=r"^[a-f0-9]{64}$")
     duration: float = Field(gt=0, le=MAX_ARRANGEMENT_SECONDS, description="Original sample length in seconds")
     gain_db: float = Field(0, ge=-30, le=30)
+    gain_points: list["VolumePoint"] = Field(default_factory=list, max_length=MAX_AUTOMATION_POINTS)
     transpose: float = Field(0, ge=-24, le=24, description="Semitones at unchanged length")
     fade_in_curve: float = Field(0, ge=-1, le=1)
     fade_out_curve: float = Field(0, ge=-1, le=1)
@@ -282,6 +283,7 @@ class MidiClip(RegionBase):
     aftertouch: list[ControlPoint] = Field(default_factory=list, max_length=MAX_CONTROL_POINTS)
     expression: list[ControlPoint] = Field(default_factory=list, max_length=MAX_CONTROL_POINTS)
     breath: list[ControlPoint] = Field(default_factory=list, max_length=MAX_CONTROL_POINTS)
+    cc: dict[int, list[ControlPoint]] = Field(default_factory=dict, description="Arbitrary MIDI CC lanes (0-127), including CC 64 sustain")
     transpose: int = Field(0, ge=-48, le=48)
     velocity: int = Field(0, ge=-99, le=99)
     quantize: Literal["off", "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"] = "off"
@@ -331,6 +333,11 @@ class MidiClip(RegionBase):
             points = getattr(self, name)
             if any(left.beat >= right.beat for left, right in zip(points, points[1:])):
                 raise ValueError("Controller points must be in strictly increasing beat order.")
+        for number, points in self.cc.items():
+            if not 0 <= number <= 127:
+                raise ValueError(f"MIDI CC number must be between 0 and 127, got {number}.")
+            if any(left.beat >= right.beat for left, right in zip(points, points[1:])):
+                raise ValueError(f"MIDI CC {number} points must be in strictly increasing beat order.")
         return self
 
     def cropped(self, start, end, beat):
@@ -344,6 +351,8 @@ Region = AudioClip | MidiClip
 class PanPoint(Model):
     beat: float = Field(ge=0, le=MAX_AUTOMATION_BEAT)
     pan: float = Field(ge=-1, le=1)
+    curve: float = Field(0.0, ge=-1.0, le=1.0)
+    step: bool = False
 
 
 class Marker(Model):
@@ -355,6 +364,8 @@ class Marker(Model):
 class VolumePoint(Model):
     beat: float = Field(ge=0, le=MAX_AUTOMATION_BEAT)
     gain_db: float = Field(ge=-80, le=12)
+    curve: float = Field(0.0, ge=-1.0, le=1.0)
+    step: bool = False
 
 
 class TrackAlternative(Model):
@@ -395,6 +406,10 @@ class AudioTrack(Model):
     bed_channel: Literal["L", "R", "C", "LFE", "Lss", "Rss", "Lrs", "Rrs", "Lts", "Rts"] | None = None
     name: str = Field(min_length=1, max_length=100)
     gain_db: float = Field(0, ge=-80, le=12)
+    input_gain_db: float = Field(0, ge=-24, le=24)
+    phase_invert: bool = False
+    frozen: bool = False
+    frozen_sample_id: str | None = Field(None, pattern=r"^[a-f0-9]{64}$")
     pan: float = Field(0, ge=-1, le=1)
     mute: bool = False
     solo: bool = False
@@ -415,6 +430,7 @@ class AudioTrack(Model):
     automation_mode: Literal["read", "touch", "latch"] = Field("read", description="Used while automation is on")
     midi_fx: list[MidiFx] = Field(default_factory=list, max_length=MAX_MIDI_FX)
     sends: dict[GroupID, float] = Field(default_factory=dict, description="Linear send level per bus")
+    send_automation: dict[GroupID, list["ParameterPoint"]] = Field(default_factory=dict, description="Automated send level curves per bus")
     pre_sends: list[GroupID] = Field(default_factory=list, description="Sends that ignore the fader and the panorama")
     volume: list[VolumePoint] = Field(default_factory=list, max_length=MAX_AUTOMATION_POINTS)
     group: GroupID | None = None
@@ -525,9 +541,13 @@ class GroupBus(Model):
     stack: bool = False
     collapsed: bool = False
     gain_db: float = Field(0, ge=-80, le=12)
+    input_gain_db: float = Field(0, ge=-24, le=24)
+    phase_invert: bool = False
+    volume: list[VolumePoint] = Field(default_factory=list, max_length=MAX_AUTOMATION_POINTS)
     effects: list[Effect] = Field(default_factory=list, max_length=MAX_INSERTS)
     name: str = Field("", max_length=40)
     mute: bool = False
+    output_bus: GroupID | None = None
     output_pair: int | None = Field(None, ge=0, le=30, description="Hardware stereo output pair (even channel index), or None for Stereo Out")
 
 
@@ -548,6 +568,8 @@ class Arrangement(MusicalTime):
     markers: list[Marker] = Field(default_factory=list, max_length=MAX_MARKERS)
     chords: list[ChordMark] = Field(default_factory=list, max_length=MAX_EVENTS)
     master_effects: list[Effect] = Field(default_factory=list, max_length=MAX_INSERTS)
+    master_volume: list[VolumePoint] = Field(default_factory=list, max_length=MAX_AUTOMATION_POINTS)
+    mono_master: bool = False
     notes: str = Field("", max_length=20000)
     master_db: float = Field(0, ge=-80, le=12)
     tracks: list[AudioTrack] = Field(default_factory=list, max_length=MAX_TRACKS)
@@ -556,6 +578,19 @@ class Arrangement(MusicalTime):
     reverb_time: float = Field(0.3, ge=0.025, le=2)
     reverb_return_db: float = Field(-6, ge=-80, le=12)
     hall_style: Literal["classic", "room", "hall", "plate", "chamber"] = "classic"  # new projects start with "hall"
+
+    @model_validator(mode="after")
+    def check_bus_routing(self):
+        for name, bus in self.groups.items():
+            seen = {name}
+            target = bus.output_bus
+            while target is not None:
+                if target in seen:
+                    raise ValueError(f"Bus routing cycle detected involving bus {name}.")
+                seen.add(target)
+                cfg = self.groups.get(target)
+                target = cfg.output_bus if cfg is not None else None
+        return self
 
     @property
     def has_routing(self):

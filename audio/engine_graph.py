@@ -144,12 +144,24 @@ def add_audio_region(events, clip, clock, rate, samples, cancelled, draft=None):
     start += round(clip.delay_ms * rate / 1000)
     key, (audio, frames) = source_file(clip, rate, samples, events, draft)
     begin, last = first, min(last, frames)
-    event_rate, event_source_frames = 1.0, 0
-    realtime_tape = clip.algorithm == "tape" and clip.transpose and not clip.flex_pitch and not clip.effects
+    event_rate, event_source_frames, event_stretch_mode = 1.0, 0, 0
+    has_gain_points = bool(getattr(clip, "gain_points", None))
+    realtime_tape = clip.algorithm == "tape" and clip.transpose and not clip.flex_pitch and not clip.effects and not has_gain_points
+    realtime_stretch = (
+        clip.algorithm not in ("classic", "tape") and clip.follow_bpm > 0
+        and not clip.flex_pitch and not clip.effects and not has_gain_points
+    )
     if realtime_tape:
         event_rate = max(0.125, min(4.0, 2.0 ** (clip.transpose / 12.0)))
         event_source_frames = max(0, frames - first)
-    elif clip.flex_pitch or clip.transpose or clip.effects:
+    elif realtime_stretch:
+        proj_bpm = clock.bpm_at(clip.beat)
+        speed = max(0.125, min(4.0, proj_bpm / clip.follow_bpm))
+        if abs(speed - 1.0) > 1e-4:
+            event_rate = speed
+            event_source_frames = max(0, frames - first)
+            event_stretch_mode = 1
+    elif clip.flex_pitch or clip.transpose or clip.effects or has_gain_points:
         clip = clip.model_copy(update={"effects": resolved(clip.effects, clock.bpm_at(clip.beat))})
         plain = clip.model_copy(update={"fade_in": 0, "fade_out": 0, "gain_db": 0})
         path = events.files[audio]
@@ -158,7 +170,9 @@ def add_audio_region(events, clip, clock, rate, samples, cancelled, draft=None):
             data = np.fromfile(path, "<f4", 2 * (last - first), offset=8 * first).reshape(-1, 2)
             return process_region(data, plain, first, last, rate, samples, cancelled)
 
-        processing = [clip.transpose, [p.model_dump() for p in clip.flex_pitch], [e.model_dump_json() for e in clip.effects]]
+        processing = [clip.transpose, [p.model_dump() for p in clip.flex_pitch],
+                      [e.model_dump_json() for e in clip.effects],
+                      [p.model_dump() for p in clip.gain_points]]
         if clip.algorithm != "classic" and (clip.transpose or clip.flex_pitch):
             processing.append(clip.algorithm)
         audio, _ = events.number(("region", key, first, last, processing), render)
@@ -172,12 +186,14 @@ def add_audio_region(events, clip, clock, rate, samples, cancelled, draft=None):
             fades[name] = length, first - anchor if sign == 1 else anchor - first - 1, power
     gain = 10 ** (clip.gain_db / 20)
     period = last - first
+    if event_stretch_mode == 1 and event_rate != 1.0:
+        period = max(1, round(period / event_rate))
     total = max(period, round(clock.span(clip.beat, clip.beat + clip.loop_beats) * rate))
     for offset in range(0, total, max(1, period)):
         length = min(period, total - offset)
         events.add(start + offset, length, audio=audio, first=begin, left=gain, right=gain,
                    cut=round(LOOP_FADE * rate) if length < period else 0,
-                   rate=event_rate, source_frames=event_source_frames, **fades)
+                   rate=event_rate, source_frames=event_source_frames, stretch_mode=event_stretch_mode, **fades)
 
 
 def wheel_curves(clip, clock, rate, origin, used=()):
@@ -204,14 +220,24 @@ def wheel_curves(clip, clock, rate, origin, used=()):
         return clip.played_controls(name) or ([(0.0, rest), (clip.beats, rest)] if name in used else [])
 
     bend = curve(played("pitch_bend"), BEND_RANGE)
+    extra_cc = []
+    if getattr(clip, "cc", None):
+        for number, pts in sorted(clip.cc.items()):
+            if pts:
+                pairs = [(0.0, pts[0].value), *((p.beat - clip.offset, p.value) for p in pts
+                         if 1e-6 < p.beat - clip.offset < clip.beats - 1e-6), (clip.beats, 0.0)]
+                extra_cc.append((int(number), curve(pairs, 1)))
     if used:
-        return bend, ([], []), ([], []), [(CONTROLLERS[name], curve(played(name), 1)) for name in CONTROLS[1:] if name in used]
+        raw = [(CONTROLLERS[name], curve(played(name), 1)) for name in CONTROLS[1:] if name in used]
+        raw_nums = {num for num, _ in raw}
+        raw.extend((num, c) for num, c in extra_cc if num not in raw_nums)
+        return bend, ([], []), ([], []), raw
     depths = [found for name in ("modulation", "aftertouch", "breath") if (found := curve(clip.played_controls(name), 1))[0]]
     if len(depths) > 1:
         marks = sorted({at for frames, _ in depths for at in frames})
         depths = [(marks, np.minimum(1, sum(np.interp(marks, *depth) for depth in depths)))]
     frames, level = curve(clip.played_controls("expression"), 1)
-    return bend, depths[0] if depths else ([], []), (frames, [value * value for value in level]), []
+    return bend, depths[0] if depths else ([], []), (frames, [value * value for value in level]), extra_cc
 
 
 def add_midi_region(events, track, clip, clock, rate, samples, cancelled):
@@ -296,7 +322,17 @@ def add_played_notes(events, instrument, notes, control, hosted, rate, samples):
             continue
         loudness = (velocity / 127) ** 1.4
         tail = 0 if hosted else max(1, round(instrument.release * rate * 1.2))
-        length = gate + tail
+        sustain_end = at + gate
+        if not hosted and control and control <= len(events.controls):
+            for num, (c_frames, c_vals) in events.controls[control - 1][4]:
+                if num == 64 and c_frames:
+                    if float(np.interp(sustain_end, c_frames, c_vals)) >= 0.5:
+                        for cf, cv in zip(c_frames, c_vals):
+                            if cf > sustain_end and cv < 0.5:
+                                sustain_end = min(int(cf), at + gate + 60 * rate)
+                                break
+                    break
+        length = (sustain_end - at) + tail
         if sampler:
             once = instrument.one_shot and not instrument.grains
             whole, after, factor = data.ring(pitch, once, rate) if not instrument.grains else (0, 0, 1)
@@ -372,6 +408,7 @@ class ChannelSpec:
     total: int = 0  # after the inserts
     left: float = 1.0
     right: float = 1.0
+    pre_gain: float = 1.0
     volume: tuple = ((), ())
     pan: tuple = ((), ())
 
@@ -386,12 +423,14 @@ class ChannelSpec:
         for effect in self.effects:
             effect.write(message)
         message.whole(len(self.routes))
-        for bus, delay, level, early in self.routes:
-            message.whole(bus, delay).real(level).whole(early)
+        for route in self.routes:
+            bus, delay, level, early = route[:4]
+            curve = route[4] if len(route) > 4 else ((), ())
+            message.whole(bus, delay).real(level).whole(early).curve(*curve)
         message.whole(len(self.feeds))
         for feed in self.feeds:
             message.whole(*feed)
-        message.whole(self.latency).real(self.left, self.right).curve(*self.volume).curve(*self.pan)
+        message.whole(self.latency).real(self.left, self.right, self.pre_gain).curve(*self.volume).curve(*self.pan)
 
 
 @dataclass
@@ -411,6 +450,7 @@ class EngineMix:
     drums: dict = field(default_factory=dict)  # (row, group): index of its channel
     tables: dict = field(default_factory=dict)  # key: file of the wavetable
     transport_end: int = -1  # stop tempo-driven instruments before rendering the tail
+    mono_master: bool = False
 
     def events(self):
         return {track.events.key: track.events for track in self.tracks if track.events}
@@ -524,9 +564,13 @@ class Compiler:
         return specs
 
     def compile(self, arrangement, settings, track_index=None, drafts=None, cancelled=None, keep=False,
-                separate=()):
+                separate=(), low_latency_samples=0):
         """With `keep` the notes and regions of the last mix stay, for changes of faders and effects.
-        The rows in `separate` reach the output only through their sends."""
+        The rows in `separate` reach the output only through their sends.
+        With `low_latency_samples > 0`, non-instrument inserts whose look-ahead exceeds that limit are bypassed."""
+        from audio.arrangement import automation_frames
+        from models.arrangement import AudioClip
+
         clock, rate = arrangement.clock, self.rate
         controls, master = mix_controls(arrangement, rate, track_index)
         rows = {track.uid: row for row, track in enumerate(arrangement.tracks) if track.uid}
@@ -543,7 +587,23 @@ class Compiler:
         channels, ends, drums, tables = [], [], {}, {}
         for row, (track, control) in enumerate(zip(arrangement.tracks, controls)):
             owner = "track", track.uid or row
-            channel, events = ChannelSpec(identity(owner), midi_channel=track.midi_channel), {}
+            pre_gain = (-1.0 if getattr(track, "phase_invert", False) else 1.0) * (10.0 ** (getattr(track, "input_gain_db", 0.0) / 20.0))
+            channel, events = ChannelSpec(identity(owner), midi_channel=track.midi_channel, pre_gain=pre_gain), {}
+            if getattr(track, "frozen", False) and getattr(track, "frozen_sample_id", None):
+                frozen_id = track.frozen_sample_id
+                frozen_dur = self.samples.frames(frozen_id) / rate
+                frozen_ev = EventList(self.cache)
+                frozen_clip = AudioClip(name="Frozen", sample_id=frozen_id, duration=frozen_dur, beat=0.0)
+                add_audio_region(frozen_ev, frozen_clip, clock, rate, self.samples, cancelled)
+                finished = frozen_ev.finish(rate)
+                ends.append(finished.end)
+                channel.events = finished if (track_index is None or row in needed) else None
+                channel.synth = synth_values(None)
+                channel.left, channel.right = control.gains
+                channel.volume = control.point_frames, control.point_gains
+                channel.pan = control.pan_frames, control.pan_values
+                channels.append(channel)
+                continue
             if track.clips:
                 events = self.track_events(row, track, clock, cancelled, drafts or {}, keep)
                 ends.append(max((part.end for part in events.values()), default=0))  # a stem is as long as the mix
@@ -565,7 +625,10 @@ class Compiler:
                         channel.samples = self.sample_map(track.instrument, keep)
             else:
                 channel.synth = synth_values(None)
-            channel.effects = self.inserts(track.played_effects, owner, clock, rows=rows)
+            inserts = self.inserts(track.played_effects, owner, clock, rows=rows)
+            if low_latency_samples > 0:
+                inserts = [spec for spec in inserts if spec.latency <= low_latency_samples]
+            channel.effects = inserts
             channel.left, channel.right = control.gains
             channel.volume = control.point_frames, control.point_gains
             channel.pan = control.pan_frames, control.pan_values
@@ -579,36 +642,105 @@ class Compiler:
 
         shared = track_index is None
         members = self.members(arrangement) if shared else {}
-        names = {name: index for index, name in enumerate(sorted(members, key=lambda name: (name is None, name or "")))}
+        # Ensure target buses referenced via output_bus are included even with no direct tracks.
+        if shared:
+            queue = list(members.keys())
+            while queue:
+                bname = queue.pop()
+                if bname is None:
+                    continue
+                cfg = arrangement.groups.get(bname)
+                if cfg is not None and cfg.output_bus and cfg.output_bus not in members:
+                    members[cfg.output_bus] = []
+                    queue.append(cfg.output_bus)
+        # Topological sort of buses by output_bus so upstream buses align before downstream buses.
+        bus_keys = sorted(members, key=lambda name: (name is None, name or ""))
+        topo_buses, visiting, visited = [], set(), set()
+
+        def visit_bus(bname):
+            if bname in visited:
+                return
+            if bname in visiting:
+                raise ValueError(f"Bus routing cycle detected involving bus {bname}.")
+            visiting.add(bname)
+            if bname is not None:
+                cfg = arrangement.groups.get(bname)
+                if cfg is not None and cfg.output_bus in members:
+                    visit_bus(cfg.output_bus)
+            visiting.remove(bname)
+            visited.add(bname)
+            topo_buses.append(bname)
+
+        for bname in bus_keys:
+            visit_bus(bname)
+        names = {name: index for index, name in enumerate(topo_buses)}
+        bus_incoming = {name: [(row, level) for row, level in members[name]] for name in topo_buses}
         buses = []
-        for name in names:
+        bus_latencies = {}
+        # Compute latencies upstream -> downstream: reverse of visit_bus order (wait: visit_bus appends targets FIRST? No: visit_bus recurses to output_bus BEFORE appending!).
+        # So upstream sources (fed by tracks, not output_bus targets) appear AFTER their targets in topo_buses. Reverse gives upstream-first!
+        upstream_first = list(reversed(topo_buses))
+        name_to_spec = {}
+        for name in upstream_first:
             config = arrangement.groups.get(name, GroupBus()) if name is not None else None
             effects = [hall_effect(arrangement)] if config is None else config.effects
             gain = arrangement.reverb_return_db if config is None else config.gain_db
-            bus = ChannelSpec(identity("bus", name), synth=synth_values(None),
+            pre_gain = 1.0 if config is None else (-1.0 if config.phase_invert else 1.0) * (10.0 ** (config.input_gain_db / 20.0))
+            bus_vol = automation_frames(clock, rate, config.volume, "gain_db") if (config is not None and config.volume) else ((), ())
+            bus = ChannelSpec(identity("bus", name), synth=synth_values(None), pre_gain=pre_gain, volume=bus_vol,
                               output_pair=config.output_pair if config is not None and config.output_pair is not None else -1)
-            bus.effects = self.inserts(effects, ("bus", name), clock, rows=rows)
+            bus_inserts = self.inserts(effects, ("bus", name), clock, rows=rows)
+            if low_latency_samples > 0:
+                bus_inserts = [spec for spec in bus_inserts if spec.latency <= low_latency_samples]
+            bus.effects = bus_inserts
             bus.left = bus.right = 0.0 if config is not None and config.mute else 10 ** (gain / 20)
-            bus.latency = max((channels[row].total for row, _ in members[name]), default=0)
+            src_latencies = [channels[row].total for row, _ in bus_incoming[name]]
+            src_latencies += [bus_latencies[up] for up in upstream_first if up is not None and up != name
+                              and (uc := arrangement.groups.get(up)) is not None and uc.output_bus == name]
+            bus.latency = max(src_latencies, default=0)
             self.align(bus, effects, rows, None, channels)
+            bus_latencies[name] = bus.total
+            name_to_spec[name] = bus
+        # Emit buses in `names` index order and wire track & bus-to-bus routes.
+        for name in topo_buses:
+            bus = name_to_spec[name]
             for row, level in members[name]:
                 wait, track = bus.latency - channels[row].total, arrangement.tracks[row]
+                send_auto = track.send_automation.get(name, ()) if (name is not None and track.automation) else ()
+                send_curve = automation_frames(clock, rate, send_auto, "value") if send_auto else ((), ())
                 early = name in track.pre_sends and name in track.sends
                 if early and any(controls[row].gains):  # a muted track is silent there as well
-                    channels[row].routes.append([names[name], wait, track.sends[name], True])
+                    channels[row].routes.append([names[name], wait, track.sends[name], True, send_curve])
                 level -= track.sends[name] if early else 0
-                if level:
-                    channels[row].routes.append([names[name], wait, level, False])
+                if level or send_auto:
+                    channels[row].routes.append([names[name], wait, level, False, send_curve])
             buses.append(bus)
-        output = ChannelSpec(identity("output"), synth=synth_values(None), left=master, right=master)
-        output.effects = self.inserts(arrangement.master_effects if shared else (), ("output",), clock, rows=rows)
+        for name in topo_buses:
+            if name is None:
+                continue
+            config = arrangement.groups.get(name)
+            if config is not None and config.output_bus in names and config.output_bus != name:
+                target_name = config.output_bus
+                target = name_to_spec[target_name]
+                wait = max(0, target.latency - name_to_spec[name].total)
+                name_to_spec[name].routes.append([names[target_name], wait, 1.0, False, ((), ())])
+        master_vol = automation_frames(clock, rate, arrangement.master_volume, "gain_db") if (shared and arrangement.master_volume) else ((), ())
+        output = ChannelSpec(identity("output"), synth=synth_values(None), left=master, right=master, volume=master_vol)
+        master_inserts = self.inserts(arrangement.master_effects if shared else (), ("output",), clock, rows=rows)
+        if low_latency_samples > 0:
+            master_inserts = [spec for spec in master_inserts if spec.latency <= low_latency_samples]
+        output.effects = master_inserts
         direct = [channel for row, (channel, track) in enumerate(zip(channels, arrangement.tracks))
                   if not (shared and track.group) and row not in separate]
-        routed_buses = [bus for bus in buses if bus.output_pair < 0]
+        routed_buses = [
+            name_to_spec[name] for name in topo_buses
+            if name_to_spec[name].output_pair < 0
+            and not (name is not None and (cfg := arrangement.groups.get(name)) is not None and cfg.output_bus in names)
+        ]
         output.latency = max((channel.total for channel in [*direct, *routed_buses]), default=0)
         self.align(output, arrangement.master_effects if shared else (), rows, None, channels)
         for channel in [*direct, *routed_buses]:
-            channel.routes.append([len(buses), output.latency - channel.total, 1.0, False])
+            channel.routes.append([len(buses), output.latency - channel.total, 1.0, False, ((), ())])
         buses.append(output)
 
         hosted = any(channel.source == INSTRUMENT_PLUGIN for channel in channels)
@@ -620,7 +752,7 @@ class Compiler:
                 responses.update((identity(*key), key) for key in effect.used_responses())
         places = {(row, group): number for row, strips in drums.items() for group, number in strips.items()}
         return EngineMix(rate, frames, clock, channels, buses, order, names, output.total, (controls, master), responses,
-                         places, tables, transport_end)
+                         places, tables, transport_end, mono_master=bool(shared and arrangement.mono_master))
 
     def sample_map(self, instrument, keep):
         """The recordings of a sampler. A knob must not wait until those of a new patch are unpacked."""
@@ -674,11 +806,13 @@ class Compiler:
         members = {}
         for row, track in enumerate(arrangement.tracks):
             levels = dict(track.sends)
+            for bus_name in getattr(track, "send_automation", ()):
+                levels.setdefault(bus_name, 0.0)
             if track.group:
                 levels[track.group] = levels.get(track.group, 0) + 1
             levels[None] = track.reverb_send
             for bus, level in levels.items():
-                if level:
+                if level or (bus in getattr(track, "send_automation", ())):
                     members.setdefault(bus, []).append((row, level))
         return members
 

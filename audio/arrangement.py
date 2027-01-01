@@ -19,10 +19,36 @@ class TrackControls:
     pan_values: tuple[float, ...] = ()
 
 
+def expand_curve_points(points, field, steps=8):
+    """Expand curved or stepped automation segments into dense linear breakpoints."""
+    if len(points) < 2:
+        return tuple(p.beat for p in points), tuple(getattr(p, field) for p in points)
+    has_shape = any(getattr(p, "curve", 0.0) != 0.0 or getattr(p, "step", False) for p in points[:-1])
+    if not has_shape:
+        return tuple(p.beat for p in points), tuple(getattr(p, field) for p in points)
+    out_beats, out_values = [], []
+    for a, b in zip(points, points[1:]):
+        ba, va = a.beat, getattr(a, field)
+        bb, vb = b.beat, getattr(b, field)
+        out_beats.append(ba)
+        out_values.append(va)
+        if getattr(a, "step", False):
+            out_beats.append(max(ba, bb - 1e-4))
+            out_values.append(va)
+        elif (c := getattr(a, "curve", 0.0)) != 0.0 and bb > ba:
+            power = 2.0 ** (-2.0 * c)
+            for k in range(1, steps):
+                t = k / steps
+                out_beats.append(ba + (bb - ba) * t)
+                out_values.append(va + (vb - va) * (t ** power))
+    out_beats.append(points[-1].beat)
+    out_values.append(getattr(points[-1], field))
+    return tuple(out_beats), tuple(out_values)
+
+
 def automation_frames(clock, rate, points, field):
-    """Keep ramps linear in beats by inserting a breakpoint at each tempo change."""
-    beats = tuple(point.beat for point in points)
-    values = tuple(getattr(point, field) for point in points)
+    """Keep ramps linear (or curved/stepped) in beats by inserting breakpoints at tempo changes."""
+    beats, values = expand_curve_points(points, field)
     if len(beats) > 1 and len(clock.beats) > 1:
         extra = (beat for beat in clock.beats if beats[0] < beat < beats[-1])
         positions = sorted(set(beats).union(extra))
@@ -100,6 +126,16 @@ def process_region(data, clip, first, last, rate, samples, cancelled=None):
                 indices = indices[::-1]
             ramp = np.clip(indices / length, 0, 1)
             data *= fade_curve(ramp, getattr(clip, f"{field}_curve"))[:, None]
+    if getattr(clip, "gain_points", None):
+        pts_beats = [p.beat for p in clip.gain_points]
+        pts_db = [p.gain_db for p in clip.gain_points]
+        if len(pts_beats) == 1:
+            data = data * np.float32(10 ** (pts_db[0] / 20))
+        elif len(data):
+            rel_sec = (first + np.arange(len(data), dtype=np.float64)) / rate - clip.source_start
+            # Map clip seconds to approximate beats using clip.gain_points' domain
+            env_db = np.interp(rel_sec * 2.0, pts_beats, pts_db)
+            data = data * (10.0 ** (env_db / 20.0)).astype(np.float32)[:, None]
     if clip.gain_db:
         data = data * np.float32(10 ** (clip.gain_db / 20))
     return data

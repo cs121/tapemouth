@@ -108,6 +108,7 @@ struct Route {
     int bus, delay;
     double level;
     bool early;  // taken before the fader
+    Curve level_curve;
 };
 
 struct Feed {  // a track that arrives in another one, such as a drum in its kit
@@ -134,7 +135,7 @@ struct Channel {
     std::vector<Route> routes;
     std::vector<Feed> feeds;
     int64_t latency = 0;  // of the signal that arrives here
-    double left = 1, right = 1;
+    double left = 1, right = 1, pre_gain = 1;
     Curve volume, pan;
 };
 
@@ -149,7 +150,7 @@ struct Meter {
 struct Graph {
     uint64_t version = 0, mix = 0, seek = 0, cycle = 0;
     int64_t frames = 0, target = 0, first = 0, last = 0, fade_in = 0, fade_out = 0, latency = 0, preroll = 0;
-    bool loop = false, endless = false, click = false, playing = false;
+    bool loop = false, endless = false, click = false, playing = false, mono_master = false;
     std::vector<Tempo> tempos;
     std::vector<Meter> meters;
     std::vector<Channel> tracks, buses;  // the last bus is the stereo output
@@ -176,11 +177,23 @@ struct Graph {
         }
         for (size_t i = 0; i < order.size(); ++i) place(track_stages, sorted ? level[static_cast<size_t>(order[i])] : static_cast<int>(i), order[i]);
         std::vector<int> depth(buses.size(), 0);
-        for (size_t b = 0; b < buses.size(); ++b) {
-            for (const Route& r : buses[b].routes)
-                if (r.bus > static_cast<int>(b)) depth[static_cast<size_t>(r.bus)] = std::max(depth[static_cast<size_t>(r.bus)], depth[b] + 1);
-            place(bus_stages, depth[b], static_cast<int>(b));
+        // Arbitrary bus-to-bus topological ordering (handles any bus index feeding any other non-cyclic bus).
+        for (size_t pass = 0; pass < buses.size(); ++pass) {
+            bool changed = false;
+            for (size_t b = 0; b < buses.size(); ++b) {
+                for (const Route& r : buses[b].routes) {
+                    if (r.bus >= 0 && r.bus < static_cast<int>(buses.size()) && r.bus != static_cast<int>(b)) {
+                        const int want = depth[b] + 1;
+                        if (want > depth[static_cast<size_t>(r.bus)]) {
+                            depth[static_cast<size_t>(r.bus)] = want;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if (!changed) break;
         }
+        for (size_t b = 0; b < buses.size(); ++b) place(bus_stages, depth[b], static_cast<int>(b));
     }
 
 private:

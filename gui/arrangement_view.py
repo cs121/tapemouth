@@ -108,6 +108,9 @@ class ArrangementView(RegionEditing, ChannelEditing, PluginHosting,
         self.init_automation()
         self.init_hosting()
         self.group_clutch = False
+        self.low_latency_mode = False
+        self.low_latency_samples = 240  # ~5 ms @ 48 kHz
+        self.ripple_mode = "off"
         self.selection = (-1, -1)
         self.selected_clips = set()
         self.clipboard, self.clipboard_curves = [], []
@@ -1761,13 +1764,14 @@ class ArrangementView(RegionEditing, ChannelEditing, PluginHosting,
         accepted = dialog.exec() == dialog.DialogCode.Accepted
         source, suffix = dialog.source.currentData(), dialog.format.currentData()
         bounds = self.timeline.time_range if dialog.range.currentData() else None
+        include_buses = dialog.include_buses.isChecked()
         result = dialog.result_settings()
         dialog.deleteLater()
         if not accepted:
             return
         name = Path(self.window.project_name()).stem
         if source == "stems":
-            self.export_stems(suffix, bounds, result)
+            self.export_stems(suffix, bounds, result, include_buses=include_buses)
         elif source == "track":
             self.export(self.selection[0], f"{track.name}{suffix}", bounds, result)
         else:
@@ -1809,7 +1813,7 @@ class ArrangementView(RegionEditing, ChannelEditing, PluginHosting,
 
         self.run_render("Bouncing…", write, lambda _: self.window.statusBar().showMessage(f"Exported {path}"))
 
-    def export_stems(self, suffix, bounds, settings):
+    def export_stems(self, suffix, bounds, settings, *, include_buses=False):
         directory = QFileDialog.getExistingDirectory(self, "Folder for the track files")
         if not directory:
             return
@@ -1819,12 +1823,94 @@ class ArrangementView(RegionEditing, ChannelEditing, PluginHosting,
             rows = [row for row, track in enumerate(model.tracks) if track.clips]
             for row in rows:
                 name = SettingsStore.file_name(f"{row + 1:02} {model.tracks[row].name}")
-                render_to_file(model, self.window.workstation.samples, settings,
-                               folder / f"{name}{suffix}", row, bounds=bounds)
+                if include_buses:
+                    soloed_tracks = [
+                        t.model_copy(update={"solo": (i == row), "mute": False if i == row else True})
+                        for i, t in enumerate(model.tracks)
+                    ]
+                    stem_model = model.model_copy(update={"tracks": soloed_tracks})
+                    render_to_file(stem_model, self.window.workstation.samples, settings,
+                                   folder / f"{name}{suffix}", None, bounds=bounds)
+                else:
+                    render_to_file(model, self.window.workstation.samples, settings,
+                                   folder / f"{name}{suffix}", row, bounds=bounds)
             return len(rows)
 
         self.run_render("Exporting tracks…", write,
                         lambda count: self.window.statusBar().showMessage(f"Exported {count} tracks to {folder}"))
+
+    def toggle_low_latency(self):
+        self.low_latency_mode = not self.low_latency_mode
+        limit = self.low_latency_samples if self.low_latency_mode else 0
+        self.project_sound.low_latency_samples = limit
+        self.update_playing_effects()
+        self.window.statusBar().showMessage(
+            "Low-Latency Monitoring on: high-latency inserts bypassed" if self.low_latency_mode
+            else "Low-Latency Monitoring off"
+        )
+
+    def toggle_mono_master(self):
+        self.change(lambda: setattr(self.model, "mono_master", not self.model.mono_master), live=True, rerender=True)
+        self.window.statusBar().showMessage("Master Mono check on" if self.model.mono_master else "Master Stereo")
+
+    def set_ripple_mode(self, mode):
+        if mode in ("off", "track", "all"):
+            self.ripple_mode = mode
+            self.window.statusBar().showMessage(f"Ripple editing: {mode.title()}")
+
+    def freeze_track(self, row=None):
+        """Non-destructively freeze a track to audio so its instrument and inserts free CPU & RAM."""
+        row = self.selection[0] if row is None else row
+        if not 0 <= row < len(self.model.tracks):
+            return
+        track = self.model.tracks[row]
+        if track.frozen:
+            self.unfreeze_track(row)
+            return
+        if not track.clips:
+            self.window.fail("Add regions to the track before freezing it.")
+            return
+        _, settings = self.window.current()
+        samples = self.window.workstation.samples
+
+        def render_freeze():
+            from audio.engine_session import render_mix
+            from tempfile import NamedTemporaryFile
+            import soundfile as sf
+            from pathlib import Path
+
+            data = render_mix(self.model, samples, settings.model_copy(update={"tail_seconds": 1.0}), row)
+            with NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+                tmp_path = Path(tmp.name)
+            try:
+                sf.write(tmp_path, data, settings.sample_rate, format="WAV", subtype="FLOAT")
+                return samples.import_arrangement_file(tmp_path, f"{track.name} (Frozen)")
+            finally:
+                tmp_path.unlink(missing_ok=True)
+
+        def done(sample_id):
+            def apply():
+                self.model.tracks[row].frozen = True
+                self.model.tracks[row].frozen_sample_id = sample_id
+            self.change(apply)
+            self.window.statusBar().showMessage(f"Froze track '{track.name}'")
+
+        self.window.start(f"Freezing {track.name}…", render_freeze, done)
+
+    def unfreeze_track(self, row=None):
+        row = self.selection[0] if row is None else row
+        if not 0 <= row < len(self.model.tracks):
+            return
+        track = self.model.tracks[row]
+        if not track.frozen:
+            return
+
+        def apply():
+            self.model.tracks[row].frozen = False
+            self.model.tracks[row].frozen_sample_id = None
+
+        self.change(apply)
+        self.window.statusBar().showMessage(f"Unfroze track '{track.name}'")
 
     def export_midi(self):
         """Export the selected instrument track, or all of them when an audio track is selected."""

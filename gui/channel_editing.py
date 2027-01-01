@@ -479,7 +479,22 @@ class ChannelEditing:
         self.change(lambda: self.store_bus(key, update))
 
     def set_bus_output(self, letter, pair):
-        self.set_bus(letter, {"output_pair": pair})
+        self.set_bus(letter, {"output_pair": pair, "output_bus": None})
+
+    def set_bus_output_bus(self, letter, target_bus):
+        if target_bus == letter:
+            return
+        # Reject cycles before mutating.
+        seen = {letter}
+        cur = target_bus
+        while cur is not None:
+            if cur in seen:
+                self.window.fail(f"Cannot route Bus {letter} to Bus {target_bus}: that creates a feedback cycle.")
+                return
+            seen.add(cur)
+            cfg = self.model.groups.get(cur)
+            cur = cfg.output_bus if cfg is not None else None
+        self.set_bus(letter, {"output_bus": target_bus, "output_pair": None})
 
     def set_output(self, row, bus):
         if self.model.tracks[row].group != bus:

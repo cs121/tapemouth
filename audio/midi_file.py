@@ -18,9 +18,13 @@ class MidiPart:
     hint: str = ""  # track and instrument name, when they describe this part alone
     notes: list = field(default_factory=list)
     wheels: dict = field(default_factory=dict)
+    cc: dict = field(default_factory=dict)
 
     def curves(self):
-        return {name: control_points(pairs, NEUTRAL.get(name, 0.0)) for name, pairs in self.wheels.items()}
+        result = {name: control_points(pairs, NEUTRAL.get(name, 0.0)) for name, pairs in self.wheels.items()}
+        if self.cc:
+            result["cc"] = {num: control_points(pairs, 0.0) for num, pairs in self.cc.items() if pairs}
+        return result
 
 
 @dataclass
@@ -101,7 +105,7 @@ def read_midi(data):
 def read_track(reader, division, song):
     """Add one part for every channel and instrument of the track."""
     time, status, name, instrument = 0, 0, "", ""
-    held, parts, programs, wheels = {}, {}, {}, {}
+    held, parts, programs, wheels, ccs = {}, {}, {}, {}, {}
 
     def release(channel, pitch, end):
         start, velocity, program = held.pop((channel, pitch))
@@ -158,6 +162,8 @@ def read_track(reader, division, song):
             elif (wheel := decode_wheel(command, first, second)) is not None and time / division < MAX_AUTOMATION_BEAT:
                 name_of_wheel, value = wheel
                 wheels.setdefault(channel, {}).setdefault(name_of_wheel, []).append((time / division, value))
+            elif command == 0xB0 and first not in (120, 123) and time / division < MAX_AUTOMATION_BEAT:
+                ccs.setdefault(channel, {}).setdefault(first, []).append((time / division, second / 127.0))
         else:
             raise ValueError("The MIDI file contains an event without a status.")
     for channel, pitch in tuple(held):
@@ -167,6 +173,7 @@ def read_track(reader, division, song):
         if len(found) == 1:  # otherwise it is the name of the song
             part.name, part.hint = name, f"{name} {instrument}".strip()
         part.wheels = wheels.get(part.channel, {})
+        part.cc = ccs.get(part.channel, {})
         part.notes.sort(key=lambda note: (note.start, note.pitch))
         song.parts.append(part)
 
@@ -228,6 +235,12 @@ def write_midi(arrangement, rows=None):
                         changes.append((min(clip.beats, total - repeat), NEUTRAL.get(control, 0)))
                     events += [(round((clip.beat + repeat + beat) * DIVISION), 2, wheel_message(control, channel, value))
                                for beat, value in changes]
+                for cc_num, pts in getattr(clip, "cc", {}).items():
+                    for pt in pts:
+                        if repeat + pt.beat < total:
+                            val = max(0, min(127, round(pt.value * 127)))
+                            events.append((round((clip.beat + repeat + pt.beat) * DIVISION), 2,
+                                           bytes([0xB0 | channel, int(cc_num), val])))
                 repeat += clip.beats
         chunks.append(encode_track(events))
     header = b"MThd" + (6).to_bytes(4, "big") + (1).to_bytes(2, "big") + len(chunks).to_bytes(2, "big")

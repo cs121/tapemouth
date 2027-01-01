@@ -464,7 +464,7 @@ private:
                 }
                 strip(g, t, work, n, position, heard, row);
             });
-        for (const int row : g.order) route(g.tracks[static_cast<size_t>(row)], n);
+        for (const int row : g.order) route(g.tracks[static_cast<size_t>(row)], n, static_cast<double>(position - g.tracks[static_cast<size_t>(row)].latency));
         for (const auto& stage : g.bus_stages) {
             each(stage, [&](int b) {
                 const auto at = static_cast<size_t>(b);
@@ -474,7 +474,7 @@ private:
                       at + 1 == g.buses.size() ? static_cast<int>(g.tracks.size()) : kMaxTracks + 1 + b);
                 for (int i = 0; i < 2 * n; ++i) mixes[at][static_cast<size_t>(i)] = static_cast<double>(bus_work[i]);
             });
-            for (const int b : stage) route(g.buses[static_cast<size_t>(b)], n);
+            for (const int b : stage) route(g.buses[static_cast<size_t>(b)], n, static_cast<double>(position - g.buses[static_cast<size_t>(b)].latency));
         }
         if (solo >= 0) {
             const Strip& s = *g.tracks[solo].strip;
@@ -547,20 +547,46 @@ private:
                 (!e->out_length || e->out_at - (at + count) >= e->out_length) && at + count <= e->frames - e->cut;
             const double speed = e->rate > 0 ? e->rate : 1.0;
             if (e->stretch_mode == 1 && speed != 1.0) {
-                // Stateless, allocation-free 2x-overlapping Hann OLA pitch-preserving time stretch.
-                constexpr int64_t kGrain = 4096, kHop = 2048;
+                // Allocation-free 2x-overlapping Hann WSOLA with bounded phase-alignment search.
+                constexpr int64_t kGrain = 4096, kHop = 2048, kSearch = 128, kCmp = 64;
                 const int64_t src_len = e->source_frames > 0 ? e->source_frames : e->frames;
                 const int64_t g_min = (at / kHop) - 1;
                 const int64_t g_max = (at + count - 1) / kHop;
                 float accum[2 * kQuantum]{};
                 float gscratch[2 * kQuantum];
+                float ref_buf[kCmp];
+                float cand_buf[kCmp];
+                auto read_mono = [&](int64_t idx) -> float {
+                    if (idx < 0 || idx >= src_len) return 0.f;
+                    if (e->audio) return 0.5f * (e->audio[2 * idx] + e->audio[2 * idx + 1]);
+                    float tmp[2]{};
+                    e->stream->read_rt(e->stream_offset + idx, tmp, 1);
+                    return 0.5f * (tmp[0] + tmp[1]);
+                };
                 for (int64_t g = g_min; g <= g_max; ++g) {
                     const int64_t g_start = g * kHop;
                     const int64_t k0 = std::max<int64_t>(at, g_start);
                     const int64_t k1 = std::min<int64_t>(at + count, g_start + kGrain);
                     if (k0 >= k1) continue;
+                    int64_t src_nominal = rounded(static_cast<double>(g_start) * speed);
+                    int64_t best_shift = 0;
+                    if (g > 0 && e->audio && src_nominal > kSearch && src_nominal + kSearch + kCmp < src_len) {
+                        const int64_t prev_tail = rounded(static_cast<double>((g - 1) * kHop) * speed) + kHop;
+                        if (prev_tail >= 0 && prev_tail + kCmp < src_len) {
+                            for (int64_t m = 0; m < kCmp; ++m) ref_buf[m] = read_mono(prev_tail + m);
+                            double best_corr = -1e30;
+                            for (int64_t s = -kSearch; s <= kSearch; s += 4) {
+                                double corr = 0.0;
+                                for (int64_t m = 0; m < kCmp; m += 2) {
+                                    cand_buf[m] = read_mono(src_nominal + s + m);
+                                    corr += static_cast<double>(ref_buf[m]) * static_cast<double>(cand_buf[m]);
+                                }
+                                if (corr > best_corr) { best_corr = corr; best_shift = s; }
+                            }
+                        }
+                    }
                     const int64_t len = k1 - k0;
-                    const int64_t src_base = rounded(static_cast<double>(g_start) * speed) + (k0 - g_start);
+                    const int64_t src_base = src_nominal + best_shift + (k0 - g_start);
                     if (e->stream) {
                         e->stream->read_rt(e->stream_offset + src_base, gscratch, len);
                     }
@@ -735,6 +761,24 @@ private:
             if (e->audio || e->stream || age >= e->gate) continue;
             Start note;
             note.pitch = static_cast<int>(e->pitch), note.velocity = e->velocity, note.gain = e->left, note.gate = e->gate, note.age = age;
+            // Extend built-in synth/sampler note release when CC 64 (sustain pedal) is held at note-off.
+            if (e->control && t.events && e->control <= static_cast<int64_t>(t.events->controls.size())) {
+                const Control& ctrl = t.events->controls[static_cast<size_t>(e->control - 1)];
+                for (const auto& [number, curve] : ctrl.raw) {
+                    if (number == 64 && !curve.empty()) {
+                        const double end_frame = static_cast<double>(e->start + e->gate);
+                        if (curve_at(curve, end_frame) >= 0.5) {
+                            for (const Point& pt : curve) {
+                                if (pt.frame > end_frame && pt.value < 0.5) {
+                                    note.gate = std::min<int64_t>(static_cast<int64_t>(pt.frame - e->start), e->gate + 60 * int64_t(rate));
+                                    break;
+                                }
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
             note.turn = e->turn, note.control = e->control, note.articulation = e->articulation, note.tied = e->tied != 0;
             note.chance = static_cast<uint32_t>(e->start);
             start(t, note);
@@ -1047,6 +1091,10 @@ private:
         for (const Effect& e : t.effects) has_midi_effect |= e.midi >= 0;
         const bool sleeping = !has_midi_effect && s.quiet > 10 * rate;
         double frame = static_cast<double>(position - t.latency);
+        if (t.pre_gain != 1.0) {
+            const auto pg = static_cast<float>(t.pre_gain);
+            for (int i = 0; i < 2 * n; ++i) data[i] *= pg;
+        }
         if (!sleeping) {
             const NoteSink* prev_midi = nullptr;
             for (const Effect& e : t.effects) {
@@ -1123,13 +1171,14 @@ private:
         for (int i = 0; i < n; ++i) s.output.push(data + 2 * i);
     }
 
-    void route(const Channel& t, int n) {
+    void route(const Channel& t, int n, double frame) {
         const Strip& s = *t.strip;
         const uint32_t send_mask = s.live_send_mask.load(std::memory_order_acquire);
         for (const Route& r : t.routes) {
             double* mix = mixes[r.bus].data();
             const double level = (send_mask & (uint32_t(1) << r.bus))
-                ? s.live_send[r.bus].load(std::memory_order_relaxed) : r.level;
+                ? s.live_send[r.bus].load(std::memory_order_relaxed)
+                : (!r.level_curve.empty() ? std::clamp(curve_at(r.level_curve, frame), 0.0, 2.0) : r.level);
             for (int i = 0; i < n; ++i) {
                 const float* x = (r.early ? s.key : s.output).back(r.delay + n - 1 - i);
                 mix[2 * i] += static_cast<double>(x[0]) * level;
@@ -1161,7 +1210,12 @@ private:
             if (rolling && frame < g.fade_in) gain *= std::max(0.0, static_cast<double>(frame) / static_cast<double>(g.fade_in));
             if (rolling && g.fade_out && frame >= g.frames - g.fade_out)
                 gain *= std::max(0.0, static_cast<double>(g.frames - 1 - frame) / static_cast<double>(g.fade_out));
-            output[2 * i] = static_cast<float>(mix[2 * i] * gain), output[2 * i + 1] = static_cast<float>(mix[2 * i + 1] * gain);
+            if (g.mono_master) {
+                const float m = static_cast<float>(0.5 * (mix[2 * i] + mix[2 * i + 1]) * gain);
+                output[2 * i] = m, output[2 * i + 1] = m;
+            } else {
+                output[2 * i] = static_cast<float>(mix[2 * i] * gain), output[2 * i + 1] = static_cast<float>(mix[2 * i + 1] * gain);
+            }
         }
     }
 

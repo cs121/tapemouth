@@ -22,7 +22,7 @@ enum Request {
     kRecordStart, kRecordStop, kPatch
 };
 constexpr uint32_t kMagic = 0x41455247;
-constexpr uint32_t kProtocolVersion = 2;
+constexpr uint32_t kProtocolVersion = 3;
 constexpr size_t kMaxMessage = size_t(1) << 30;
 
 struct HostView : juce::Component {

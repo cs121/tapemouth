@@ -74,7 +74,7 @@ class EngineSession:
         mix, clock = self.mix, self.mix.clock
         message = Message().key(self.key, self.mixes, self.seeks, self.cycles)
         message.whole(mix.frames, self.target, self.first, self.last if self.loop else mix.frames, *self.fades,
-                      mix.latency, self.preroll, self.loop, self.endless, self.click, self.playing)
+                      mix.latency, self.preroll, self.loop, self.endless, self.click, self.playing, mix.mono_master)
         message.array(np.column_stack((clock.beats, clock.times, clock.bpms)), "<f8", 3)
         message.array([(start, 4 / beat, count) for start, (count, beat) in zip(clock.starts, clock.signatures)], "<f8", 3)
         message.whole(len(mix.tracks), len(mix.buses))

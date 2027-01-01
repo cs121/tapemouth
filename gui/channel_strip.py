@@ -295,9 +295,19 @@ class ChannelStrip(QFrame):
         if self.kind == "bus":
             bus = self.view.bus(self.key)
             current = bus.output_pair
+            current_bus = bus.output_bus
             action = menu.addAction("Stereo Out", lambda: self.view.set_bus_output(self.key, None))
             action.setCheckable(True)
-            action.setChecked(current is None)
+            action.setChecked(current is None and current_bus is None)
+            menu.addSeparator()
+            bus_menu = menu.addMenu("Send to Bus")
+            for letter in BUSES:
+                if letter == self.key:
+                    continue
+                entry = bus_menu.addAction(self.view.bus_name(letter),
+                                           lambda letter=letter: self.view.set_bus_output_bus(self.key, letter))
+                entry.setCheckable(True)
+                entry.setChecked(current_bus == letter)
             device = self.view.window.preview.device
             channels = device.get("channels", []) if device else []
             pairs = max(len(channels) // 2, (current // 2 + 1) if current is not None else 0)
@@ -308,7 +318,7 @@ class ChannelStrip(QFrame):
                     label = f"Out {first + 1}–{first + 2}"
                     entry = menu.addAction(label, lambda first=first: self.view.set_bus_output(self.key, first))
                     entry.setCheckable(True)
-                    entry.setChecked(current == first)
+                    entry.setChecked(current == first and current_bus is None)
             menu.exec(self.below(self.output))
             return
         track = self.view.model.tracks[self.key]
@@ -384,7 +394,12 @@ class ChannelStrip(QFrame):
         elif self.kind == "bus":
             bus = model.groups.get(self.key, GroupBus())
             name, color, icon, gain, pan = view.bus_name(self.key), palette_color(3), "bus", bus.gain_db, 0
-            self.output.show_text("Stereo Out" if bus.output_pair is None else f"Out {bus.output_pair + 1}–{bus.output_pair + 2}")
+            if bus.output_bus is not None:
+                self.output.show_text(view.bus_name(bus.output_bus))
+            elif bus.output_pair is not None:
+                self.output.show_text(f"Out {bus.output_pair + 1}–{bus.output_pair + 2}")
+            else:
+                self.output.show_text("Stereo Out")
             self.mute.setChecked(bus.mute)
         elif self.kind == "vca":
             vca = view.vca(self.key)
