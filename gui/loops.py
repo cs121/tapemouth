@@ -6,8 +6,8 @@ Drums are written as sixteenth steps (`X` accent, `x` normal, `-` soft). Everyth
 from dataclasses import dataclass
 import re
 
-from audio.patches import PATCHES
 from models.arrangement import AudioTrack, MidiClip, MidiNote
+from services.sound_library import default_patch
 
 KINDS = ("Drums", "Percussion", "Bass", "Chords", "Melody")
 VOICES = {"k": 36, "s": 38, "c": 39, "h": 42, "o": 46, "p": 44, "r": 51, "x": 49, "l": 45, "m": 47, "t": 50, "i": 37, "b": 56,
@@ -73,7 +73,7 @@ class Loop:
         return found
 
     def track(self, model, beat=0):
-        sound, effects = next(entry for entry in PATCHES[self.patch[0]] if entry[0].patch == self.patch[1])
+        sound, effects = default_patch(*self.patch)
         return AudioTrack(name=self.name, kind="instrument", instrument=sound.model_copy(deep=True),
                           effects=[effect.model_copy(deep=True) for effect in effects], clips=[self.clip(model, beat)])
 

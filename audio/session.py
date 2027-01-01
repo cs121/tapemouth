@@ -2,8 +2,8 @@
 
 from random import Random
 
-from audio.patches import PATCHES
 from models.arrangement import AudioTrack, MidiClip, MidiNote
+from services.sound_library import default_patch
 
 PLAYERS = ("Drums", "Bass", "Keys")
 STYLES = ("Pop", "House", "Shuffle")
@@ -71,7 +71,7 @@ def session_tracks(model, first_bar, bars, degrees, players=PLAYERS, style="Pop"
                     for pitch in chord:
                         play(attack, min(last - attack, pulse * (0.96 if not j else 0.5)), 60 + pitch, -6)
 
-        instrument, effects = PATCHES["Drum Kit" if player == "Drums" else player][0]
+        instrument, effects = default_patch("Drum Kit" if player == "Drums" else player)
         name = f"{style} {player}"
         clip = MidiClip(name=name, beat=start, beats=end - start, notes=sorted(notes, key=lambda note: note.start))
         result.append(AudioTrack(name=name, kind="instrument", instrument=instrument.model_copy(deep=True),

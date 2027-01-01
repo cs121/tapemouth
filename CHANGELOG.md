@@ -1,8 +1,14 @@
 # Changelog
 
-## Unveröffentlicht
+## 2.5.0 (2027-01-01)
 
 - **Aufgeräumte Plug-in-Fenster**: **Motion** blendet Kurven und Spielquellen ein und aus, bei Effekten sind sie anfangs eingeklappt. Vintage Keys zeigt nur die Regler des gewählten Instruments, Vault Resonance hat zwei Seiten, Script FX bricht lange Zeilen um, und Motion FX zeigt seine Effektwahl als Menüs.
+- **Aufnahmen und Modelle statt berechneter Klänge**: 139 Instrumente und Kits klingen jetzt nach echten Aufnahmen (CC0 oder gemeinfrei) oder nach physikalischen Modellen, etwa Tonrad-Orgeln, Clavinet, Spieluhr und Panflöte. Sie gehören zum Programm. Alte Projekte klingen wie bisher.
+- **FM-Pianos entfernt**: Digital Keys und Glass FM Piano stehen nicht mehr in der Library. Projekte damit öffnen weiter.
+- **15 weitere Instrumente zum Herunterladen**: Solo Cello, Sitar, Dan Tranh, Tremolo und Pizzicato Strings, Steel String, Jazz und Distortion Guitar, Guitar Banjo, Renaissance Organ, Button Accordion, Ocarina, Hand Bells, Slit Drum und Wine Glasses.
+- **Echt vor nachgeahmt**: Ist ein aufgenommenes Instrument installiert, verschwindet seine Nachahmung aus der Library, und neue Spuren, Vorlagen, Loops, Session Players und MIDI-Import nehmen die Aufnahme.
+- **Virtuosity Drums**: Closed Hat spielt jetzt die geschlossene Hi-Hat, die offene liegt auf einer eigenen Taste. Wer das Kit schon installiert hat, entfernt es in der Library und lädt es neu. Das gilt auch für andere SFZ-Kits, deren Hi-Hat nur das Pedal öffnet.
+- **Live Loops bleiben im Takt**: Endet der Klang einer Szene vor ihrem letzten Schlag, wird der Loop nicht mehr verkürzt.
 - **Low-Latency Monitoring**: Das Side Chain bleibt beim richtigen Effekt, wenn ein Effekt davor übersprungen wird. Auch die Kanalzüge einzelner Trommeln überspringen jetzt Effekte mit langer Verzögerung.
 
 ## 2.4.0 (2027-01-01)

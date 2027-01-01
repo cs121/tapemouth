@@ -1,4 +1,4 @@
-# Testplan für die Abnahme von Hand (`2.4.0`)
+# Testplan für die Abnahme von Hand (`2.5.0`)
 
 Dieser Testplan definiert die **manuelle Abnahme** vor der breiten Veröffentlichung der Tapemouth-Beta. Automatisierte Unit-, Integrations- und Soak-Tests decken die Engine und UI headless ab; folgende Prüfungen erfordern reale Audio-Hardware, reale Monitore und lizenzierte kommerzielle VST3-Plug-ins.
 

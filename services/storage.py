@@ -28,6 +28,11 @@ def replace_file(temp, path):
             sleep(0.02 * 2 ** attempt)
 
 
+def default_sounds():
+    """Recordings that come with the program. The folder is read only, and a build without them has none."""
+    return Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1])) / "default-sounds"
+
+
 def sounds_root():
     """Installed kits, shared by every library of this computer."""
     if "AETHERFORGE_SOUNDS" in os.environ:

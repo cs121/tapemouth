@@ -21,6 +21,7 @@ Tapemouth steht unter der [GNU Affero General Public License, Version 3](LICENSE
 | CET-Farbtabellen von Peter Kovesi, in PyQtGraph enthalten | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | Farbverläufe |
 | [ONNX Runtime](https://onnxruntime.ai) | MIT | Rechnet das Modell für **Separate into Stems** |
 | [Python](https://www.python.org) mit OpenSSL, libffi und weiteren Bibliotheken | PSF-2.0, Apache-2.0, MIT und weitere | Laufzeit |
+| Aufnahmen von FreePats, Versilian Studios, Karoryfer Samples, Jeff Learman und Neil Bickford, Liste mit Quellen in `_internal/default-sounds/CREDITS.txt` | CC0 1.0, jSteelDrum Unlicense | mitgelieferte Instrumente |
 | [PyInstaller](https://pyinstaller.org) | GPL-2.0 oder später mit Ausnahme für gepackte Programme | Startprogramm des Pakets |
 
 Die Lizenztexte liegen dem Paket im Ordner `_internal/licenses` bei, auch die der hier nicht einzeln genannten Python-Pakete. Der Text der SIL Open Font License steht in `_internal/verovio/data/fonts/Tinos-OFL.txt`. Qt, PySide6, Verovio und libsndfile sind als eigene Dateien enthalten und lassen sich austauschen. Ihren Quelltext gibt es bei den verlinkten Projekten.

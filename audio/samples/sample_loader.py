@@ -10,7 +10,7 @@ import numpy as np
 import soundfile as sf
 
 from models.arrangement import MAX_ARRANGEMENT_SECONDS, MAX_SOURCE_FRAMES
-from services.storage import atomic_write, replace_file, sounds_root
+from services.storage import atomic_write, default_sounds, replace_file, sounds_root
 
 FORMATS = {"WAV", "WAVEX", "AIFF", "FLAC", "OGG", "MP3"}
 AUDIO_SUFFIXES = (".wav", ".aif", ".aiff", ".flac", ".ogg", ".mp3")
@@ -134,12 +134,10 @@ class SampleLibrary:
         return f"{name}  ·  {sample_id}"
 
     def path_for(self, sample_id):
-        path = self.directory / sample_id
-        if not path.is_file():
-            path = sounds_root() / "samples" / sample_id
-        if not path.is_file():
-            raise ValueError(f"Sample {sample_id} is missing. Import the original audio first.")
-        return path
+        for folder in (self.directory, sounds_root() / "samples", default_sounds() / "samples"):
+            if (path := folder / sample_id).is_file():
+                return path
+        raise ValueError(f"Sample {sample_id} is missing. Import the original audio first.")
 
     def load(self, sample_id):
         return read_sample(self.path_for(sample_id))

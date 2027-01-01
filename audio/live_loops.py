@@ -37,6 +37,8 @@ def render_scene(model, active, bar, bars, samples, settings, cancelled=None):
         model.tracks[row].clips.append(clip)
     first, last = (round(model.clock.seconds(model.clock.downbeat(i)) * settings.sample_rate) for i in (bar, bar + bars))
     output = render_mix(model, samples, settings, cancelled=cancelled)[first:last]
+    if len(output) < last - first:  # the sounds end before the scene does
+        output = np.pad(output, ((0, last - first - len(output)), (0, 0)))
     if settings.channels == 1:
         output = output.mean(axis=1, keepdims=True)
     return np.clip(output, -1, 1)

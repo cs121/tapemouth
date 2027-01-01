@@ -26,6 +26,6 @@ def track_icon(track):
     if track.plugin_instrument:
         return "keyboard"
     instrument = track.instrument
-    if instrument.kind in ("drums", "sampler"):
-        return instrument.kind
-    return PATCH_ICONS.get(instrument.patch, "keyboard")
+    if instrument.kind == "drums":
+        return "drums"
+    return PATCH_ICONS.get(instrument.patch, "sampler" if instrument.kind == "sampler" else "keyboard")

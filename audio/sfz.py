@@ -188,6 +188,25 @@ class Region:
         return self.tune + (key - self.center) * self.keytrack
 
 
+def drum_regions(path):
+    """({key: [regions]}, pedalled) of what a kit plays with its starting settings. When only the pedal opens the hi-hat,
+    a pressed pedal gives the closed one and a released pedal the open one, each on its own key."""
+    closed, opened = HATS[0], HATS[-1]
+    found, hats, moved = defaultdict(list), {closed: [], opened: []}, False
+    for opcodes in regions(path):
+        region = Region(opcodes, path.parent)
+        if region.used and region.immediate:
+            for key in region.keys:
+                found[key].append(region)
+        for key, pedal in ((closed, 127), (opened, 0)):
+            region = Region({**opcodes, "set_cc4": pedal}, path.parent)
+            if region.used and region.immediate and closed in region.keys:
+                hats[key].append(region)
+                moved |= number(opcodes, "locc4", 0) > 0 or number(opcodes, "hicc4", 127) < 127
+    pedalled = moved and opened not in found and all(hats.values())
+    return {**found, **hats} if pedalled else dict(found), pedalled
+
+
 def microphones(strokes):
     """Regions that sound together are the microphones of one stroke. Their folders name them."""
     names = {}
@@ -229,12 +248,9 @@ def read_layers(key, found, names, mics, load):
 def read_sfz(path, samples, cancelled=None, skip_missing=False):
     """Import a drum kit with its recordings into the sample library. `skip_missing` leaves out absent recordings."""
     path = Path(path)
-    found = defaultdict(list)
-    for opcodes in regions(path):
-        region = Region(opcodes, path.parent)
-        if region.used and region.immediate and not (skip_missing and not region.path.is_file()):
-            for key in region.keys:
-                found[key].append(region)
+    found, pedalled = drum_regions(path)
+    if skip_missing:
+        found = {key: present for key, played in found.items() if (present := [region for region in played if region.path.is_file()])}
     if not found:
         raise ValueError("This SFZ file plays no drums with its starting settings.")
     strokes = []
@@ -259,7 +275,7 @@ def read_sfz(path, samples, cancelled=None, skip_missing=False):
     pieces = []
     groups = {key: {region.group for region in played if region.group} for key, played in found.items()}
     offs = {key: {region.off_by for region in played if region.off_by} for key, played in found.items()}
-    chokes = any(offs[key] & groups[other] for key in HATS if key in found for other in HATS if other in found)
+    chokes = not pedalled and any(offs[key] & groups[other] for key in HATS if key in found for other in HATS if other in found)
     for key, played in sorted(found.items()):
         played = [region for region in played if names[region.path] in mics]
         if not played:

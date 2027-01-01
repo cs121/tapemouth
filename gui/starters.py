@@ -3,9 +3,9 @@
 from random import Random
 from uuid import uuid4
 
-from audio.patches import PATCHES
 from gui.plugins import channel_settings, configured
 from models.arrangement import Arrangement, AudioTrack, GroupBus, Marker, MidiClip, MidiNote, VolumePoint
+from services.sound_library import default_patch
 
 KICK, SNARE, CLAP, HAT, CRASH, OPEN_HAT, TOM = 36, 38, 39, 42, 49, 46, 45
 
@@ -20,7 +20,7 @@ def audio(name, setting=None, **values):
 
 
 def instrument(name, category, patch, *more, **values):
-    sound, effects = next(entry for entry in PATCHES[category] if entry[0].patch == patch)
+    sound, effects = default_patch(category, patch)
     return AudioTrack(name=name, kind="instrument", instrument=sound.model_copy(deep=True),
                       effects=[*(effect.model_copy(deep=True) for effect in effects), *more], **values)
 
@@ -47,7 +47,7 @@ def beat():
     drums = instrument("Drums", "Drum Kit", "808 Kit")
     bass = instrument("808", "Bass", "808 Sub")
     return Arrangement(hall_style="hall", bpm=90, tracks=[
-        drums, bass, instrument("Keys", "Keys", "Digital Keys", gain_db=-4, reverb_send=0.2),
+        drums, bass, instrument("Keys", "Keys", "Lo-Fi Keys", gain_db=-4, reverb_send=0.2),
         instrument("Pluck", "Pluck", "Glass Pluck", gain_db=-6, reverb_send=0.2),
         audio("Vocal", ("Voice", "Rap")),
     ], master_effects=strip("Mastering", "Song Loud"))

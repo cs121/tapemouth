@@ -26,7 +26,7 @@ from models.layer import NoiseLayer
 from models.preset import ExportSettings, SoundSpecification
 from models.project import Project
 from services.project_pack import sample_keys
-from services.sound_library import PACKS, SoundLibrary, download, inside_pack, recordings
+from services.sound_library import PACKS, Pack, SoundLibrary, download, inside_pack, needed, recordings
 from sound import render_region
 from test_tracks_workspace import RATE, desk, instrument_track, note
 
@@ -159,6 +159,19 @@ def test_sfz_import(samples, tmp_path):
         file.write_text(f"<region> key=36 sample={path}")
         with pytest.raises(ValueError, match="outside"):
             read_sfz(file, samples)
+
+
+def test_a_pedal_hat_gets_a_closed_and_an_open_key(samples, tmp_path):
+    for name, level in (("closed", 0.1), ("half", 0.2), ("open", 0.3)):
+        tone(tmp_path, f"{name}.wav", level)
+    (tmp_path / "kit.sfz").write_text("<global> key=42 loop_mode=one_shot\n<region> sample=open.wav hicc4=40\n"
+                                      "<region> sample=half.wav locc4=41 hicc4=90\n<region> sample=closed.wav locc4=91")
+    kit = read_sfz(tmp_path / "kit.sfz", samples)
+    assert [(piece.note, piece.stops) for piece in kit.pieces] == [(42, [46]), (46, [42])]
+    for key, level in ((42, 0.1), (46, 0.3)):
+        assert play(kit, [note(key, 0, 1, 127)], samples)[1000] == pytest.approx(level, abs=1e-3)
+    pack = Pack("Kit", "a/b", "0", "", (("Kit", "kit.sfz"),), 1)
+    assert set(needed(pack, {"open.wav", "half.wav", "closed.wav"}, tmp_path)) == {"open.wav", "closed.wav"}
 
 
 def test_numbered_files_become_layers(samples, tmp_path):

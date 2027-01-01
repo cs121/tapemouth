@@ -9,7 +9,6 @@ from PySide6.QtWidgets import QInputDialog, QMenu
 from app.theme import PALETTE
 from audio.arrangement import render_order, side_chain_sources
 from audio.engine_session import render_arrangement
-from audio.patches import PATCHES
 from audio.renderer import wav_bytes
 from gui.automation_writing import INSTRUMENT, control_label, curve_of, device, device_kind, hosted_control, store_curve
 from gui.drum_designer import edit_drum_kit, import_sfz
@@ -27,7 +26,7 @@ from models.instrument import Instrument
 from models.midi_fx import MAX_MIDI_FX, MIDI_FX_NAMES, MidiFx
 from models.preset import ExportSettings
 from models.processing import EFFECT_FIELDS, shown_fields
-from services.sound_library import available_patches
+from services.sound_library import available_patches, default_patch
 
 HALL_SIZES = (("Closet", 0.05), ("Room", 0.15), ("Chamber", 0.3), ("Hall", 0.6), ("Cathedral", 1.2), ("Cavern", 2.0))
 
@@ -60,7 +59,7 @@ class ChannelEditing:
         if plugin is not None:
             instrument = Instrument(patch=plugin.name[:80])
         if instrument is None:
-            instrument, effects = PATCHES["Keys"][0]
+            instrument, effects = default_patch("Keys")
         self.insert_tracks([AudioTrack(name=(name or instrument.patch)[:100], kind="instrument",
                                        instrument=instrument.model_copy(deep=True), plugin_instrument=plugin,
                                        effects=[effect.model_copy(deep=True) for effect in effects])])

@@ -2,7 +2,7 @@
 
 import re
 
-from services.sound_library import available_patches
+from services.sound_library import STAND_INS, available_patches
 
 DRUM_CHANNEL = 9
 DRUMS = -1  # stands for a drum kit among the program numbers
@@ -22,7 +22,7 @@ LOUD_KITS = ("Big Rusty Drums", "Virtuosity Drums", "Rock Room Kit")
 PROGRAMS = (
     # piano
     PIANO, ("Steinway Grand Piano", *PIANO), ("Electric Grand Piano", *PIANO), UPRIGHT,
-    E_PIANO, ("Glass FM Piano",), ("Harpsichord", "Harpsi Wire"), ("Funk Clav",),
+    E_PIANO, E_PIANO, ("Harpsichord", "Harpsi Wire"), ("Funk Clav",),
     # chromatic percussion
     ("Celeste Synth",), ("Glockenspiel", "Synth Glockenspiel"), ("Synth Music Box",), ("Vibraphone", "Synth Vibraphone"),
     ("Marimba", "Synth Marimba"), ("Xylophone", "Synth Xylophone"), ("Tubular Bells", "Tubular Church"),
@@ -123,7 +123,8 @@ def has_chords(notes):
 
 
 def choose(part, patches):
-    options = [patches[name] for name in wanted(part) if name in patches]
+    names = dict.fromkeys(name for name in wanted(part) for name in (STAND_INS.get(name), name))
+    options = [patches[name] for name in names if name in patches]
     shares = [sounding(instrument, part.notes) for instrument, _ in options]
     # A single stray hit is no reason to give up a recorded kit, but a melody needs all its notes.
     enough = 0.9 if options[0][0].kind == "drums" else 1

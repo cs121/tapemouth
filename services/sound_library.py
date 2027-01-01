@@ -15,10 +15,10 @@ import urllib.request
 from audio.drum_kit import stroke_key
 from audio.patches import PATCHES, Patch
 from audio.sampler import MAPS
-from audio.sfz import Region, includes, read_instrument, read_sfz, regions
+from audio.sfz import Region, drum_regions, includes, read_instrument, read_sfz, regions
 from audio.samples.sample_loader import SampleLibrary
 from models.instrument import Instrument
-from services.storage import atomic_write, sounds_root
+from services.storage import atomic_write, default_sounds, sounds_root
 
 HEADERS = {"User-Agent": "AetherForge-Audio"}
 MAX_FILE = 64 * 1024 * 1024
@@ -80,6 +80,11 @@ PACKS = (
             ("Mallets", "Tubular Bells", f"{MALLETS}/Tubular Bells 1.sfz", 62),
             ("Mallets", "Hand Chimes", f"{MALLETS}/Hand Chimes.sfz", 41),
             ("Mallets", "Kalimba", "Idiophones/Plucked Idiophones/Kalimba, Kenya.sfz", 21),
+            ("Keys", "Renaissance Organ", f"{EDGE}/Renaissance Organ - Keyswitch.sfz", 146),
+            ("Strings", "Dan Tranh", f"{ZITHERS}/Dan Tranh - Keyswitch.sfz", 101),
+            ("Mallets", "Hand Bells", f"{MALLETS}/Hand Bells, Nepalese.sfz", 2),
+            ("Mallets", "Slit Drum", f"{MALLETS}/Slit Drum.sfz", 2),
+            ("Mallets", "Wine Glasses", "Idiophones/Friction Idiophones/Wine Glasses - Keyswitch.sfz", 44),
             ("Mallets", "Timpani", "Membranophones/Struck Membranophones/Timpani 1 - Keyswitch.sfz", 78)),
     *source("sgossner/VSCO-2-CE", "6dd651d55dde97fd4028699be9d4481f26917891",
             "VSCO 2 Community Edition by Versilian Studios, CC0 1.0",
@@ -112,7 +117,46 @@ PACKS = (
             ("Bass", "Electric Bass", "growlybass_clean.sfz", 175)),
     *source("sfzinstruments/karoryfer.meatbass", "ac9e859564bda286ab5ec672d00ff1aa2fef2895", "Meatbass by Karoryfer Samples, CC0 1.0",
             ("Bass", "Upright Bass", "Programs/04_pizz.sfz", 121)),
+    *source("sfzinstruments/karoryfer-bigcat.cello", "6fd75fbfc1dbb3109bf26220ba1adea46188a18b",
+            "Cello by Karoryfer Samples and Bigcat Instruments, CC0 1.0",
+            ("Strings", "Solo Cello", "Programs/01- Bowed (velocity layer).sfz", 94)),
+    *source("sfzinstruments/ganjo", "ccff5cd5cd3b513873a48994c07724d9d3c39e1c", "Ganjo from sfzinstruments, CC0 1.0",
+            ("Guitar", "Guitar Banjo", "ganjo.sfz", 23)),
+    *source("sfzinstruments/Discord-SFZ-GM-Bank", "7a9c478fe331f94f246d33332f0adedb25bbbe27",
+            "Martin HD28 by Jeff Learman for the Discord GM Bank, CC0 1.0",
+            ("Guitar", "Steel String Guitar", "Discord GM/Melodic/026-Acoustic Guitar (steel).sfz", 3)),
+    *source("sfzinstruments/Discord-SFZ-GM-Bank", "7a9c478fe331f94f246d33332f0adedb25bbbe27",
+            "Orchestra strings by Versilian Studios for the Discord GM Bank, CC0 1.0",
+            ("Strings", "Tremolo Strings", "Discord GM/Melodic/045-Tremolo Strings.sfz", 11),
+            ("Strings", "Pizzicato Strings", "Discord GM/Melodic/046-Pizzicato Strings.sfz", 6)),
+    *source("sfzinstruments/Discord-SFZ-GM-Bank", "7a9c478fe331f94f246d33332f0adedb25bbbe27",
+            "Sitar by Dr. Narayan Bhagawan Raikar for the Discord GM Bank, CC0 1.0",
+            ("Strings", "Sitar", "Discord GM/Melodic/105-Sitar.sfz", 8)),
+    *source("freepats/electric-guitar-FSBS-dist2", "21261b8bcb02d1cbf52dc02f1b1636df52d4a947", "Electric Guitar FSBS by the FreePats project, CC0 1.0",
+            ("Guitar", "Distortion Guitar", "EGuitarFSBS-dist2 bridge 20220911.sfz", 136)),
+    *source("freepats/electric-guitar-FSBS-jazz", "9a5430a220725ee26f272f62de1381de8da982ed", "Electric Guitar FSBS by the FreePats project, CC0 1.0",
+            ("Guitar", "Jazz Guitar", "EGuitarFSBS-jazz bridge 20260807.sfz", 67)),
+    *source("freepats/button-accordion-HN", "d70d16456fd99305d1c24c612b205ab38846eb0f",
+            "Hohner accordion by Jeff Stauffer for the FreePats project, CC0 1.0",
+            ("Keys", "Button Accordion", "PRESET Button Accordion HN tuned.sfz", 4)),
+    *source("freepats/ocarina1", "241bdfde388624d9ea598ac183c3e50071c89924", "Ocarina by the FreePats project, CC0 1.0",
+            ("Winds & Brass", "Ocarina", "Ocarina 20241002.sfz", 4)),
 )
+# Computed imitations and the recorded instrument that takes their place as soon as it is installed
+STAND_INS = {
+    "Synth E-Piano": "Rhodes Piano", "Tine Piano": "Rhodes Piano", "Reed Piano": "Wurlitzer Piano", "Harpsi Wire": "Harpsichord",
+    "Cathedral Organ": "Pipe Organ", "Harmonium": "Button Accordion", "Synth Marimba": "Marimba",
+    "Synth String Bass": "Upright Bass", "Round Finger Bass": "Electric Bass",
+    "Synth Clean Electric": "Electric Guitar", "Synth Crunch Guitar": "Distortion Guitar", "Synth Lead Guitar": "Distortion Guitar",
+    "Synth Steel String": "Steel String Guitar", "Synth Banjo": "Guitar Banjo",
+    "Synth Ensemble": "Violin Section", "Synth Solo Violin": "Solo Violin", "Synth Solo Cello": "Solo Cello",
+    "Synth Tremolo Strings": "Tremolo Strings", "Synth Pizzicato": "Pizzicato Strings", "Synth Harp": "Concert Harp",
+    "Synth Koto": "Dan Tranh", "Sitar Wire": "Sitar",
+    "Synth Flute": "Flute", "Synth Clarinet": "Clarinet", "Synth Oboe": "Oboe", "Synth Saxophone": "Tenor Saxophone", "Synth Trumpet": "Trumpet",
+    "Synth French Horns": "French Horn", "Synth Low Brass": "Trombone", "Synth Harmonica": "Harmonica",
+    "Synth Vibraphone": "Vibraphone", "Synth Xylophone": "Xylophone", "Synth Kalimba": "Kalimba", "Synth Glockenspiel": "Glockenspiel",
+    "Tubular Church": "Tubular Bells",
+}
 CATEGORIES = ("Piano", "Keys", "Bass", "Guitar", "Strings", "Winds & Brass", "Mallets", "Lead", "Pad", "Pluck", "Game FX", "Drum Kit")
 
 
@@ -196,9 +240,12 @@ def needed(pack, files, folder):
     names, root = {}, folder.resolve()
     for _, program in pack.patches:
         path = folder / program
-        for opcodes in regions(path):
-            region = Region(opcodes, path.parent)
-            if region.used and (region.immediate or pack.category != "Drum Kit") and region.path.is_relative_to(root):
+        if pack.category == "Drum Kit":
+            played = [region for found in drum_regions(path)[0].values() for region in found]
+        else:
+            played = [region for opcodes in regions(path) if (region := Region(opcodes, path.parent)).used]
+        for region in played:
+            if region.path.is_relative_to(root):
                 name = region.path.relative_to(root).as_posix()
                 if name in files and not name.startswith(pack.skip or "\0"):
                     names[name] = None
@@ -217,20 +264,39 @@ def parsed(path, changed):
     return Patch.model_validate_json(path.read_bytes())
 
 
+def default_patch(category, name=None):
+    """(instrument, effects) of a built-in sound, or the recording that takes its place."""
+    built_in = next(entry for entry in PATCHES[category] if name in (None, entry[0].patch))
+    names = built_in[0].patch, STAND_INS.get(built_in[0].patch)
+    for library in libraries():
+        for recorded in filter(None, names):
+            with suppress(OSError, ValueError):  # not there, or damaged
+                entry = library.load(recorded)
+                return entry.instrument, entry.effects
+    return built_in
+
+
+def libraries():
+    """What the user installed goes before what comes with the program."""
+    return SoundLibrary(), SoundLibrary(default_sounds())
+
+
 def available_patches():
     """{category: [(instrument, effects)]} with the installed recorded instruments first."""
-    library, found = SoundLibrary(), {category: [] for category in CATEGORIES}
+    found = {category: [] for category in CATEGORIES}
     categories = {inst.patch: category for category, items in PATCHES.items() for inst, _ in items}
     categories |= {name: pack.category for pack in PACKS for name, _ in pack.patches}
     replaced = set()
-    for name in library.names():
+    for library, name in ((library, name) for library in libraries() for name in library.names()):
+        if name in replaced:
+            continue
         try:
             entry = library.load(name)
         except (OSError, ValueError):  # one damaged file must not hide the others
             continue
         found[categories.get(name, "Drum Kit" if entry.instrument.kind == "drums" else "Keys")].append((entry.instrument, entry.effects))
         replaced.add(entry.instrument.patch)
-    return {category: [*recorded, *(item for item in PATCHES.get(category, ()) if item[0].patch not in replaced)]
+    return {category: [*recorded, *(item for item in PATCHES.get(category, ()) if replaced.isdisjoint((item[0].patch, STAND_INS.get(item[0].patch))))]
             for category, recorded in found.items()}
 
 

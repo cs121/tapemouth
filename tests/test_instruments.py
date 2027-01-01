@@ -3,6 +3,8 @@
 import hashlib
 import json
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 import soundfile as sf
@@ -11,6 +13,7 @@ from pydantic import ValidationError
 import services.sound_library as library
 from audio.engine_session import render_mix
 from audio.patches import PATCHES
+from audio.session import session_tracks
 from audio.sampler import MAPS, detect_note, find_loop, map_files, note_in
 from audio.samples.sample_loader import SampleLibrary
 from audio.sfz import is_drum_kit, read_instrument
@@ -22,6 +25,7 @@ from models.layer import NoiseLayer
 from models.preset import ExportSettings, SoundSpecification
 from models.project import Project
 from models.sample_map import Articulation, SampleMap, Zone
+from packaging_hooks import default_sounds, modelled_sounds
 from services.project_pack import sample_keys
 from sound import listen
 from test_tracks_workspace import desk  # noqa: F401 (a fixture)
@@ -343,3 +347,82 @@ def test_instrument_window_edits_the_track(desk, tmp_path):
     Zone.model_validate(page.zone.model_dump())
     view.load_patch(0, PATCHES["Drum Kit"][0][0], ())
     assert not window.isVisible()
+
+def test_an_installed_recording_becomes_the_default(samples, tmp_path, monkeypatch):
+    monkeypatch.setenv("AETHERFORGE_SOUNDS", str(tmp_path / "sounds"))
+    monkeypatch.setattr("sys._MEIPASS", str(tmp_path), raising=False)  # without the recordings of this folder
+    built_in = PATCHES["Keys"][0][0]
+    assert library.default_patch("Keys")[0] is built_in and library.default_patch("Bass", "808 Sub")[0].patch == "808 Sub"
+    zone = Zone(sample_id=tone(library.SoundLibrary().samples, tmp_path, 440), root=69)
+    recorded = library.Patch(instrument=Instrument(patch=built_in.patch, sample_map=SampleMap(zones=[zone]), **HELD))
+    path = library.SoundLibrary().patches / f"{built_in.patch}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(recorded.model_dump_json(), encoding="utf-8")
+    assert library.default_patch("Keys")[0].kind == "sampler"
+    assert session_tracks(Arrangement(), 1, 1, [1], players=("Keys",))[0].instrument.sample_map.zones == [zone]
+    path.write_text("damaged", encoding="utf-8")
+    library.parsed.cache_clear()
+    assert library.default_patch("Keys")[0] is built_in
+
+def test_recordings_that_come_with_the_program(samples, tmp_path, monkeypatch):
+    monkeypatch.setenv("AETHERFORGE_SOUNDS", str(tmp_path / "sounds"))
+    monkeypatch.setattr("sys._MEIPASS", str(tmp_path), raising=False)
+    shipped, own = library.SoundLibrary(tmp_path / "default-sounds"), library.SoundLibrary()
+    for place, frequency in (shipped, 440), (own, 880):
+        zone = Zone(sample_id=tone(place.samples, tmp_path, frequency), root=69)
+        recorded = library.Patch(instrument=Instrument(patch="Warm Pad", sample_map=SampleMap(zones=[zone]), **HELD))
+        place.patches.mkdir(parents=True)
+        (place.patches / "Warm Pad.json").write_text(recorded.model_dump_json(), encoding="utf-8")
+        found = [inst for inst, _ in library.available_patches()["Pad"] if inst.patch == "Warm Pad"]
+        assert [inst.sample_map.zones for inst in found] == [[zone]] and library.default_patch("Pad", "Warm Pad")[0] == found[0]
+        assert np.abs(play(found[0], [(69, 0, 1, 100)], samples)).max() > 0.01
+    assert shipped.names() == ["Warm Pad"]
+
+def test_a_recorded_instrument_hides_its_imitation(samples, tmp_path, monkeypatch):
+    monkeypatch.setenv("AETHERFORGE_SOUNDS", str(tmp_path / "sounds"))
+    monkeypatch.setattr("sys._MEIPASS", str(tmp_path), raising=False)
+    computed, packs = {inst.patch for entries in PATCHES.values() for inst, _ in entries}, {pack.name for pack in library.PACKS}
+    assert set(library.STAND_INS) <= computed and set(library.STAND_INS.values()) <= packs and not computed & packs
+    own = library.SoundLibrary()
+    own.patches.mkdir(parents=True)
+    zone = Zone(sample_id=tone(own.samples, tmp_path, 440), root=69)
+    recorded = library.Patch(instrument=Instrument(patch="Flute", sample_map=SampleMap(zones=[zone]), **HELD))
+    assert "Synth Flute" in {inst.patch for inst, _ in library.available_patches()["Winds & Brass"]}
+    (own.patches / "Flute.json").write_text(recorded.model_dump_json(), encoding="utf-8")
+    names = {inst.patch for inst, _ in library.available_patches()["Winds & Brass"]}
+    assert "Flute" in names and "Synth Flute" not in names
+    assert library.default_patch("Winds & Brass", "Synth Flute")[0].patch == "Flute"
+
+
+def test_every_default_sound_replaces_a_computed_one():
+    computed = {inst.patch: inst for entries in PATCHES.values() for inst, _ in entries}
+    names = [name for sounds in default_sounds.SOUNDS.values() for name in sounds]
+    assert len(names) == len(set(names)) and set(names) | set(library.STAND_INS) == set(computed)
+    assert set(default_sounds.SOUNDS) <= {*default_sounds.SOURCES, *default_sounds.MADE, *default_sounds.MODELS}
+    assert all(len(version) == 40 for _, version, _, _ in default_sounds.SOURCES.values())
+    zones = [Zone(sample_id="0" * 64, low=low, high=low + 11, root=low + 6, turn=turn, turns=3) for low in (36, 48, 60) for turn in range(3)]
+    wobble = default_sounds.melodic(computed["Growl Bass"], SampleMap(zones=default_sounds.stretched(zones)), "", -7, False)
+    assert wobble.kind == "sampler" and wobble.lfo1_sync == "1/2" and {move.target for move in wobble.modulations} <= {"cutoff", "drive"}
+    assert {(zone.low, zone.high, zone.turns) for zone in wobble.sample_map.zones} == {(0, 47, 2), (48, 59, 2), (60, 127, 2)}
+    knock = Zone(sample_id="1" * 64, low=20, high=21, root=20)
+    assert knock.sample_id not in {zone.sample_id for zone in default_sounds.stretched([knock, *zones])}
+
+
+@pytest.mark.parametrize("name", ["organ-jazz", "toy-piano", "pan-flute", "whistle"])
+def test_models_are_in_tune_and_loop_without_a_seam(name):
+    root, _, _, sound, loop = list(modelled_sounds.recordings_of(name))[3]
+    steady = sound[loop[0]:loop[1]] if loop else sound[:modelled_sounds.RATE]
+    level, bins = np.abs(np.fft.rfft(steady)), np.fft.rfftfreq(len(steady), 1 / modelled_sounds.RATE)
+    near = np.abs(bins - modelled_sounds.hertz(root)) < 0.03 * modelled_sounds.hertz(root)
+    assert level[near].max() > 0.3 * level.max() and abs(12 * np.log2(bins[near][level[near].argmax()] / modelled_sounds.hertz(root))) < 0.1
+    if loop:
+        assert np.abs(np.diff(sound[loop[0] - 20:loop[0] + 20])).max() <= 1.05 * np.abs(np.diff(steady)).max()
+
+
+def test_a_reduced_drum_keeps_its_dynamics(samples, tmp_path):
+    hits = []
+    for high, peak in ((50, 0.1), (100, 0.4), (127, 0.8)):
+        sf.write(tmp_path / f"{high}.wav", peak * np.sin(np.arange(4800) / 9) * np.exp(-np.arange(4800) / 900), 48000)
+        hits.append((high, [[SimpleNamespace(path=tmp_path / f"{high}.wav", gain=1.0)]]))
+    gains = [layer.gains[0] for layer in default_sounds.piece(samples, 38, hits).layers]
+    assert gains == sorted(gains) and gains[0] < 0.4 and gains[-1] == pytest.approx(1)

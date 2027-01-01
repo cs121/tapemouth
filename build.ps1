@@ -8,12 +8,16 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Audio engine build failed" }
     & $python packaging_hooks/licenses.py build/licenses
     if ($LASTEXITCODE -ne 0) { throw "Collecting the licence texts failed" }
+    if (-not (Test-Path 'default-sounds\CREDITS.txt')) {
+        & $python packaging_hooks/default_sounds.py
+        if ($LASTEXITCODE -ne 0) { throw "Fetching the default sounds failed" }
+    }
     # Resolve Windows and wheel DLLs without inheriting unrelated tools' DLL directories.
     $env:Path = "$(Split-Path $python);$env:WINDIR\System32;$env:WINDIR"
     & $python -m PyInstaller --noconfirm --onedir --windowed --name Tapemouth --collect-submodules uvicorn `
         --icon "gui/assets/tapemouth.ico" --add-data "gui/assets/tapemouth.ico;gui/assets" --add-data "gui/assets/help;gui/assets/help" `
         --add-binary "build/engine/aether-engine_artefacts/Release/aether-engine.exe;native" `
-        --add-data "build/engine/VST3;VST3" `
+        --add-data "build/engine/VST3;VST3" --add-data "default-sounds;default-sounds" `
         --add-data "LICENSE;." --add-data "THIRD_PARTY.md;." --add-data "build/licenses;licenses" `
         --collect-all _soundfile_data --additional-hooks-dir packaging_hooks main.py
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed with exit code $LASTEXITCODE" }
