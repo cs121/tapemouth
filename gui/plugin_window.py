@@ -261,6 +261,9 @@ class ChannelEq(QWidget):
         table.addWidget(self.gain, 0, len(effect.bands), 6, 1)
         self.show_model(effect)
 
+    def offer_assignment(self, assign):
+        self.gain.offer_assignment(assign)
+
     def follow(self, reduction, sound, rate):
         self.graph.follow(sound, rate)
 
@@ -340,6 +343,7 @@ class PluginWindow(QFrame):
         self.body.setObjectName("PluginBody")
         self.body.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.body.edited.connect(self.edit)
+        self.body.offer_assignment(lambda name: view.assign_insert(target, index, name))
         self.body.pressed.connect(lambda: view.begin_mix_gesture(self))
         self.body.released.connect(lambda: view.end_mix_gesture(self))
         layout.addWidget(self.body, 1)

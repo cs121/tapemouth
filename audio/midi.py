@@ -216,14 +216,16 @@ def take_events(notes):
 
 
 class MidiInput:
+    controller = None  # called with (channel, number, 0 to 127) first; True means that it is used up
     control = None  # called with ("pitch_bend", -1 to 1) or (another of CONTROLS, 0 to 1)
     cc = None  # called with (channel, controller, value 0 to 1) for any CC except 120/123
     poly_pressure = None  # called with (channel, note, pressure 0 to 1) for 0xA0
 
     raw = None  # optional callback(message) -> bool; returning True consumes the message (e.g. MCU)
 
-    def __init__(self, device, enqueue, control=None, cc=None, poly_pressure=None, raw=None):
+    def __init__(self, device, enqueue, control=None, controller=None, cc=None, poly_pressure=None, raw=None):
         supported()
+        self.controller = controller
         self.active = set()
         self.sustained = {}  # {channel: released keys that the pedal still holds}
         self.enqueue = enqueue
@@ -247,6 +249,10 @@ class MidiInput:
                 self.cc(message & 15, controller, ((message >> 16) & 127) / 127)
         if message & 0xFFF0 == SUSTAIN_PEDAL:
             self.press_pedal(message & 15, (message >> 16) & 127 >= 64)
+            return
+        number = (message >> 8) & 127
+        if message & 0xF0 == 0xB0 and number < 120 and self.controller is not None and (
+                self.controller(message & 15, number, (message >> 16) & 127)):
             return
         wheel = decode_wheel(message & 0xF0, (message >> 8) & 127, (message >> 16) & 127)
         if wheel is not None:

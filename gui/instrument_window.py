@@ -1,5 +1,6 @@
 """Instrument window: every parameter of the synthesizer and the sampler of the selected track, with its keyboard map."""
 
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -8,7 +9,7 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
                                QScrollArea, QTabWidget, QVBoxLayout, QWidget)
 
-from audio.sampler import map_files, with_loops, zone_file
+from audio.sampler import MAPS, map_files, partner, with_loops, zone_file
 from audio.wavetables import FRAMES, SIZE, harmonics_of, recorded, table_file
 from gui.chrome import caption, clear, discard
 from gui.controls import LabelledKnob
@@ -168,6 +169,7 @@ class Oscillator(QFrame):
             knob.knob.pressed.connect(self.window.press)
             knob.knob.released.connect(self.window.release)
             knob.knob.changed.connect(lambda value, name=name: self.window.edit({name: value}))
+            knob.knob.assign = partial(self.window.view.assign_instrument, name)
             line.addWidget(knob)
             self.knobs[name] = knob
         line.addStretch()
@@ -270,7 +272,8 @@ class Modulations(QFrame):
         layout = QHBoxLayout(box)
         layout.setContentsMargins(0, 0, 0, 0)
         box.source = combo(SOURCE_NAMES, "lfo 1", lambda value: self.change(index, source=value))
-        box.target = combo(TARGET_NAMES, "pitch", lambda value: self.change(index, target=value))
+        names = TARGET_NAMES if self.window.instrument.kind == "sampler" else {key: name for key, name in TARGET_NAMES.items() if key != "morph"}
+        box.target = combo(names, "pitch", lambda value: self.change(index, target=value))
         box.source.setAccessibleName(f"Modulation {index + 1} source")
         box.target.setAccessibleName(f"Modulation {index + 1} target")
         box.amount = LabelledKnob("", -1, 1, 0, lambda value: f"{value * 100:+.0f} %", size=30, bipolar=True, color=VIOLET)
@@ -487,7 +490,11 @@ class SamplePage(QWidget):
         self.remove.clicked.connect(self.remove_zone)
         self.credit = caption("")
         self.credit.setWordWrap(True)
-        layout.addLayout(row(self.credit, None, self.remove))
+        self.partner = QPushButton("Morph With…")
+        self.partner.setAutoDefault(False)
+        self.partner.setToolTip("Turn this recording into a second one with a knob, a modulation or a controller")
+        self.partner.clicked.connect(self.change_partner)
+        layout.addLayout(row(self.credit, None, self.partner, self.remove))
 
     @property
     def source(self):
@@ -529,8 +536,13 @@ class SamplePage(QWidget):
                 self.groups.append(group)
                 self.side.addWidget(group)
             self.side.addStretch()
+            self.morph = self.window.knobs("Morph", ("morph",), VIOLET)
+            self.side.insertWidget(self.side.count() - 1, self.morph)
         for group in self.groups:
             group.show_model(zone)
+        self.morph.setVisible(instrument.morphs)
+        self.morph.show_model(instrument)
+        self.partner.setText(f"Remove Morph: {zone.morph.name}" if zone.morph else "Morph With…")
 
     def choose(self, number, velocity):
         self.selected = number
@@ -559,6 +571,28 @@ class SamplePage(QWidget):
 
     def remove_zone(self):
         self.store(self.source.with_zones(zone for number, zone in enumerate(self.source.zones) if number != self.selected))
+
+    def change_partner(self):
+        window, zone, source, number = self.window, self.zone, self.source, self.selected
+        if zone.morph:
+            return self.edit_zone({"morph": None}, step=True)
+        name, _ = QFileDialog.getOpenFileName(self, "Morph With", "", AUDIO_FILTER)
+        if not name or window.busy:
+            return
+        track, instrument = window.track, window.instrument
+
+        def work():
+            changed = zone.model_copy(update={"morph": partner(Path(name), zone, window.samples)})
+            update = {"sample_map": source.with_zones(changed if place == number else other for place, other in enumerate(source.zones)),
+                      "morph": instrument.morph if instrument.morphs else 0.5}
+            MAPS.load(instrument.model_copy(update=update), window.samples)
+            return update
+
+        def finished(update):
+            if window.track is track and window.instrument == instrument:
+                window.edit(update, step=True)
+
+        window.view.window.start("Preparing the morph…", work, finished)
 
     def store(self, source, step=True):
         self.window.edit({"sample_map": source}, step=step)
@@ -674,6 +708,7 @@ class InstrumentWindow(QDialog):
         group.pressed.connect(self.press)
         group.released.connect(self.release)
         group.edited.connect(self.edit)
+        group.offer_assignment(self.view.assign_instrument)
         return group
 
     def part(self, widget):

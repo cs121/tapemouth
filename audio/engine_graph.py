@@ -44,7 +44,7 @@ SYNTH_FIELDS = ("osc1", "osc2", "voices", "osc_mix", "osc2_pitch", "detune", "wi
                 "filter1", "filter2", "cutoff2", "resonance2", "parallel", "key_track", "velocity_track", "filter_attack",
                 "filter_sustain", "filter_release", "lfo1_shape", "lfo1_rate", "lfo1_fade", "lfo2_shape", "lfo2_rate",
                 "lfo2_fade", "mode", "glide", "layer", "articulation", "one_shot",
-                "grains", "grain_size", "grain_spray", "grain_speed")  # native/graph.h: Synth
+                "grains", "grain_size", "grain_spray", "grain_speed", "morph")  # native/graph.h: Synth
 CHOICES = {name: {value: float(number) for number, value in enumerate(values)} for names, values in (
     (("osc1", "osc2"), get_args(Waveform)), (("warp_mode1", "warp_mode2"), get_args(Warp)),
     (("filter1", "filter2"), get_args(FilterType)), (("lfo1_shape", "lfo2_shape"), get_args(LfoShape)),
@@ -488,7 +488,7 @@ class Compiler:
         found = {number: draft for (index, number), draft in drafts.items() if index == row}
         played = playable(track)
         known = self.known.get(row)
-        apart = bool(track.drum_channels) and not track.is_multi_out_plugin  # the plug-in takes a single MIDI stream
+        apart = bool(track.drum_channels) and track.is_drums  # a plug-in takes a single MIDI stream
         known = known if known is not None and known[5] == apart else None
         if keep and known is not None and known[3] is clock:
             return known[4]
@@ -554,8 +554,6 @@ class Compiler:
                 channel.synth = synth_values(track.instrument, clock.bpms[0])
                 if (plugin := track.played_plugin) is not None:
                     loaded = self.plugins.load(plugin, (owner, "instrument"), rate, True)
-                    if not track.is_slice_plugin and loaded.outputs:
-                        plugin.output_buses = min(16, max(1, len(loaded.outputs)))
                     channel.steers = Curves(plugin, clock, rate).steers(loaded.numbers)
                     channel.source, channel.plugin = INSTRUMENT_PLUGIN, (identity(owner, "source", loaded.key), loaded.key)
                     channel.total = loaded.latency
@@ -574,6 +572,9 @@ class Compiler:
             channels.append(channel)
             if track.drum_channels:
                 drums[row] = self.drum_strips(track, row, events, clock, rows)
+                for _, _, strip in drums[row] if channel.source == INSTRUMENT_PLUGIN else ():
+                    strip.total = loaded.latency  # the outputs of a plug-in are late, not their sum
+                    channel.total = 0
         order = self.connect(channels, arrangement.tracks, drums, order, rows)
 
         shared = track_index is None

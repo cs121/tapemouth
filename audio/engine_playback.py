@@ -35,7 +35,7 @@ def _effect_topology(effect):
                       for k, pts in sorted(effect.plugin.parameter_automation.items())),
                 effect.mix, effect.sidechain, effect.midi_source)
     if not _patchable_effect(effect):
-        return (effect.model_dump_json(),)
+        return (effect.kind, effect.enabled, effect.style, _freeze_value(effect))
     return (
         effect.kind, effect.enabled, effect.style, effect.oversample, effect.true_peak, effect.ir_sample_id, effect.room_part,
         effect.sidechain, effect.midi_source, effect.sync, effect.sync_right,
@@ -43,6 +43,27 @@ def _effect_topology(effect):
         tuple((p.beat, p.mix) for p in effect.automation),
         tuple((k, tuple((p.beat, p.mix) for p in pts)) for k, pts in sorted(effect.macro_automation.items())),
         tuple((k, tuple((p.beat, p.value) for p in pts)) for k, pts in sorted(effect.parameter_automation.items())),
+    )
+
+
+def _freeze_value(v):
+    if isinstance(v, list):
+        return tuple(_freeze_value(x) for x in v)
+    if isinstance(v, dict):
+        return tuple(sorted((k, _freeze_value(val)) for k, val in v.items()))
+    if hasattr(v, "__dict__") and hasattr(type(v), "model_fields"):
+        return tuple((k, _freeze_value(val)) for k, val in v.__dict__.items())
+    return v
+
+
+def _instrument_key(inst):
+    """Fast hashable signature for Instrument without Pydantic JSON serialization."""
+    if inst is None:
+        return None
+    d = inst.__dict__
+    return tuple((k, _freeze_value(v)) for k, v in d.items()
+                 if k not in ("sample_map", "drum_kit")) + (
+        id(d.get("sample_map")), id(d.get("drum_kit")),
     )
 
 
@@ -86,9 +107,7 @@ def _snapshot(model, rate):
         strip_gains[strip_id] = (float(ctrl.gains[0]), float(ctrl.gains[1]))
         if track.pre_sends:
             has_pre_send_mute.append((row, bool(ctrl.gains[0] or ctrl.gains[1])))
-        inst_key = None
-        if track.kind == "instrument" and track.instrument is not None:
-            inst_key = track.instrument.model_dump_json()
+        inst_key = _instrument_key(track.instrument) if track.kind == "instrument" else None
         drum_topo = tuple(
             (group, tuple(_effect_topology(e) for e in ch.effects))
             for group, ch in track.drum_channels.items()

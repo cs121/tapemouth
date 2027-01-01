@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QFileDialog, QInputDialog
 from audio.engine_graph import places
 from audio.engine_plugins import enlist, register, registered
 from audio.engine_process import BEGIN, CHANGE, END, LATENCY_CHANGED, plugin_touches
-from audio.plugin_catalog import PluginCatalog, standard_folders
+from audio.plugin_catalog import SUFFIXES, PluginCatalog, standard_folders
 from audio.sound_instruments import SOUND_EFFECTS, sound_effect
 from gui.automation_writing import INSTRUMENT, automation_mode
 from gui.plugin_manager import PluginManager, PluginPicker
@@ -117,16 +117,30 @@ class PluginHosting:
             if (loaded := self.running_plugin(spec)) is not None or monotonic() > deadline:
                 self.awaited = None
                 if loaded is not None:
-                    if loaded.instrument and spec.name != "Slice Sampler" and loaded.outputs:
-                        buses = min(16, max(1, len(loaded.outputs)))
-                        if spec.output_buses != buses:
-                            spec.output_buses = buses
-                            self.mixer.refresh(self.model, self.selection[0])
-                            self.inspector.refresh()
+                    self.note_outputs()
                     self.window.statusBar().showMessage("Ready")
                     self.show_window(loaded)
         if touches := plugin_touches():
             self.take_touches(touches)
+        self.note_outputs()
+
+    def note_outputs(self):
+        """An instrument tells the names of its outputs once it is loaded. Each can have a strip of its own."""
+        for row, track in enumerate(self.model.tracks):
+            spec = track.plugin_instrument
+            if spec is None:
+                continue
+            loaded = self.project_sound.plugin(spec, (("track", track.uid or row), "instrument"))
+            if loaded is None or loaded.outputs == spec.outputs:
+                continue
+
+            def note(model, key=spec.plugin_id, outputs=loaded.outputs):
+                for other in model.tracks:
+                    if other.plugin_instrument is not None and other.plugin_instrument.plugin_id == key:
+                        other.plugin_instrument.outputs = list(outputs)
+
+            self.window.note_fact(note)
+            self.show_channels()
 
     # ------------------------------------------------------------- controls
     def take_touches(self, touches):
@@ -147,6 +161,8 @@ class PluginHosting:
             track = self.model.tracks[target[1]] if target[0] == "track" else None
             if track is not None:
                 self.last_touched = track, (slot, name)
+                if what == BEGIN:
+                    self.touched_hosted(track, slot, name)
             writes = track is not None and self.playback is not None and automation_mode(track) in ("touch", "latch")
             if what == BEGIN:
                 self.begin_mix_gesture(spec)
@@ -228,7 +244,8 @@ class PluginHosting:
 
     def choose_hosted_file(self, instrument, choose):
         folder = next((folder for folder in standard_folders() if folder.is_dir()), Path.home())
-        path, _ = QFileDialog.getOpenFileName(self, "Add a plug-in", str(folder), "Plug-ins (*.vst3 *.component)")
+        plugin_filter = "Plug-ins (*.vst3 *.component)" if len(SUFFIXES) > 1 else "VST3 Plug-ins (*.vst3)"
+        path, _ = QFileDialog.getOpenFileName(self, "Add a plug-in", str(folder), plugin_filter)
         if not path:
             return
         # A bundle is a folder. The chosen file lies somewhere inside it.

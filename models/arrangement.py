@@ -4,12 +4,12 @@ from typing import Literal, get_args
 from pydantic import ConfigDict, Field, model_validator
 
 from models.base import Model
-from models.instrument import Instrument
+from models.instrument import DRUM_GROUPS, Instrument
 from models.chords import ChordMark
 from models.musical_time import MAX_EVENTS, MusicalTime
 from models.midi_fx import MAX_MIDI_FX, MidiFx
 from models.preset import SoundSpecification
-from models.processing import Effect, ExternalPlugin
+from models.processing import MAX_OUTPUTS, Effect, ExternalPlugin
 from models.slice_kit import SliceKit
 
 MAX_TRACKS = 128
@@ -374,13 +374,18 @@ SCENES = 8
 
 
 class DrumChannel(Model):
-    """The channel strip of one group of drums. It feeds the strip of its track."""
+    """The channel strip of one group of drums or one output of a plug-in. It feeds the strip of its track."""
 
     gain_db: float = Field(0, ge=-80, le=12)
     pan: float = Field(0, ge=-1, le=1)
     mute: bool = False
     solo: bool = False
     effects: list[Effect] = Field(default_factory=list, max_length=MAX_INSERTS)
+
+
+PADS = tuple(f"Pad {number}" for number in range(1, 17))  # of the Slice Sampler
+OUTPUTS = tuple(f"Out {number}" for number in range(1, MAX_OUTPUTS + 1))  # of other plug-in instruments
+StripGroup = Literal[(*DRUM_GROUPS, *PADS, *OUTPUTS)]
 
 
 class AudioTrack(Model):
@@ -416,11 +421,7 @@ class AudioTrack(Model):
     mix_group: int = Field(0, ge=0, le=8, description="Tracks of one group share fader moves, mute and solo")
     vca: int = Field(0, ge=0, le=MAX_VCAS, description="Number of the VCA fader that offsets the level")
     reverb_send: float = Field(0, ge=0, le=1)
-    drum_mix: dict[Literal["Kick", "Snare", "Hi-Hat", "Toms", "Cymbals", "Percussion",
-                           "Pad 1", "Pad 2", "Pad 3", "Pad 4", "Pad 5", "Pad 6", "Pad 7", "Pad 8",
-                           "Pad 9", "Pad 10", "Pad 11", "Pad 12", "Pad 13", "Pad 14", "Pad 15", "Pad 16",
-                           "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8",
-                           "Out 9", "Out 10", "Out 11", "Out 12", "Out 13", "Out 14", "Out 15", "Out 16"], DrumChannel] = Field(
+    drum_mix: dict[StripGroup, DrumChannel] = Field(
         default_factory=dict, description="Empty while the kit is mixed as a whole")
     drums_open: bool = Field(False, description="Show the strips of the drums in the mixer")
 
@@ -450,15 +451,21 @@ class AudioTrack(Model):
     def is_multi_out_plugin(self):
         plugin = self.plugin_instrument
         return (self.kind == "instrument" and plugin is not None and plugin.enabled
-                and (self.is_slice_plugin or plugin.output_buses > 1))
+                and (self.is_slice_plugin or len(plugin.outputs) > 1))
 
     @property
     def mixer_groups(self):
         if self.is_slice_plugin:
-            return tuple(f"Pad {n}" for n in range(1, 17))
-        if self.is_multi_out_plugin:
-            return tuple(f"Out {n}" for n in range(1, self.plugin_instrument.output_buses + 1))
+            return PADS
+        plugin = self.plugin_instrument
+        if self.kind == "instrument" and plugin is not None and plugin.enabled:
+            return OUTPUTS[:len(plugin.outputs)] if len(plugin.outputs) > 1 else ()
         return self.instrument.drum_groups if self.is_drums else ()
+
+    def group_name(self, group):
+        """An output of a plug-in has the name that its maker gave it."""
+        names = self.plugin_instrument.outputs if group in OUTPUTS and self.plugin_instrument is not None else ()
+        return next((name for key, name in zip(OUTPUTS, names) if key == group), group)
 
     @property
     def drum_channels(self):

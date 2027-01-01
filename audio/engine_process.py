@@ -19,6 +19,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 NAME = "aether-engine.exe" if os.name == "nt" else "aether-engine"
 MAGIC = 0x41455247
+PROTOCOL_VERSION = 2
 TIMEOUT = 60
 (CREATE, CLOSE, EVENTS, RESPONSE, DROP, GRAPH, COMMAND, RENDER, PLAY, HALT, DEVICES, DEVICE, SOUND, PLUGIN_SCAN,
  PLUGIN_LOAD, PLUGIN_STATE, PLUGIN_EDITOR, PLUGIN_DROP, LATENCY, PLUGIN_PARAMETERS, FEED, FEED_STOP,
@@ -135,9 +136,17 @@ class EngineProcess:
                 raise EngineError("The audio engine did not start.") from exc
         self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.socket.settimeout(None)
-        if self.receive(4 + len(token)) != struct.pack("<I", MAGIC) + token.encode():
+        handshake = self.receive(8 + len(token))
+        magic, version = struct.unpack_from("<II", handshake, 0)
+        if magic != MAGIC or handshake[8:] != token.encode():
             self.process.kill()
             raise EngineError("Another program answered in place of the audio engine.")
+        if version != PROTOCOL_VERSION:
+            self.process.kill()
+            raise EngineError(
+                f"Audio engine binary is out of date (protocol {version}, expected {PROTOCOL_VERSION}). "
+                "Run python native/build.py."
+            )
         self.thread = Thread(target=self.listen, name="AetherForge engine", daemon=True)
         self.thread.start()
 

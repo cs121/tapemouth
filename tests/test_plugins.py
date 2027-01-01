@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import shutil
+import sys
 from threading import current_thread, main_thread
 from time import monotonic, sleep
 
@@ -14,6 +15,7 @@ from audio.engine_process import PLUGIN_LOAD, PLUGIN_PARAMETERS, EngineError, En
 from audio.engine_session import render_mix
 from audio.plugin_catalog import PluginCatalog
 from audio.preview_manager import PreviewManager
+from audio.samples.sample_loader import SampleLibrary
 from gui.automation_writing import INSTRUMENT
 from gui.plugin_manager import PluginManager, PluginPicker
 from models.arrangement import Arrangement, AudioTrack, GroupBus, MidiClip
@@ -396,3 +398,55 @@ def test_a_removed_plugin_comes_back_as_it_was(desk, tmp_path):
     assert loaded.read_state() == loaded.state  # nobody is there to answer any more
     desk.window.undo()
     np.testing.assert_allclose(render_mix(view.model, samples, ExportSettings())[RATE], 0.25, atol=1e-5)
+
+
+def test_every_output_of_an_instrument_has_its_own_strip(desk):
+    view, samples = desk.view, desk.window.workstation.samples
+    spec, _ = register(samples, BUILT["tone"])
+    view.set_model(Arrangement(bpm=120, tracks=[instrument_track(
+        plugin_instrument=spec, clips=[MidiClip(name="A", beats=4, notes=[note(60, 0, 2), note(74, 1, 1)])])]))
+    desk.window.checkpoint()
+    settings = ExportSettings(tail_seconds=0)
+    whole = render_mix(view.model, samples, settings)
+    assert not view.model.tracks[0].mixer_groups and whole[3 * RATE // 4, 0] == pytest.approx(0.75, abs=0.01)
+    view.select(0, -1)
+    view.play()
+    desk.wait()
+    steps = len(desk.window.history)
+    view.follow_plugins()
+    desk.window.checkpoint()
+    track = view.model.tracks[0]
+    assert len(desk.window.history) == steps and track.plugin_instrument.outputs == ["Output", "High"]
+    view.show_panel("mixer")
+    view.toggle_drum_strips(0)
+    names = [strip.name.text() if hasattr(strip.name, "text") and callable(strip.name.text) else strip.name.text
+             for strip in view.mixer.drums.values()]
+    assert names == ["Output", "High"] and view.target_name(("drum", (0, "Out 2"))).endswith("· High")
+    np.testing.assert_allclose(render_mix(view.model, samples, settings), whole, atol=1e-6)
+    view.toggle_drum((0, "Out 1"), "mute")
+    second = render_mix(Arrangement.model_validate_json(view.model.model_dump_json()), samples, settings)
+    assert not second[:RATE // 2 - 2].any() and second[3 * RATE // 4, 0] == pytest.approx(0.25, abs=0.01)
+    view.toggle_drum((0, "Out 1"), "mute")
+    view.toggle_drum((0, "Out 1"), "solo")
+    np.testing.assert_allclose(render_mix(view.model, samples, settings) + second, whole, atol=1e-6)
+    track = view.model.tracks[0]
+    track.plugin_instrument.outputs = ["Output"]  # an older version of the plug-in had only one
+    assert not track.mixer_groups and not track.drum_channels
+    np.testing.assert_allclose(render_mix(view.model, samples, settings), whole, atol=1e-6)
+
+
+@pytest.mark.parametrize("binary, name", [("Tèst Gan".encode(), "Tèst Gan"), pytest.param(
+    "Tèst Gain".encode("latin-1"), "Tèst Gain", marks=pytest.mark.skipif(sys.platform != "win32", reason="names of older Windows plug-ins"))])
+def test_names_beyond_ascii(tmp_path, binary, name):
+    """Some makers write the name in the binary in the encoding of their own system."""
+    path = tmp_path / "Größe äöü" / BUILT["gain"].name
+    shutil.copytree(BUILT["gain"], path)
+    for file in path.glob("Contents/*/Test Gain.*"):
+        file.write_bytes(file.read_bytes().replace(b"Test Gain\0", binary + b"\0"))
+    for file in path.rglob("moduleinfo.json"):
+        file.write_text(file.read_text("utf-8").replace("Test Gain", name), "utf-8")
+    samples = SampleLibrary(tmp_path / "library")
+    spec, instrument = register(samples, path)
+    assert spec.name == name and not instrument
+    clip = MidiClip(name="A", beats=1, notes=[note(60, 0, 1)])
+    assert render_mix(Arrangement(tracks=[instrument_track(effects=[insert(spec)], clips=[clip])]), samples, ExportSettings()).any()

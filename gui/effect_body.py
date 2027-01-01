@@ -241,6 +241,7 @@ class EffectBody(QWidget):
     pressed = Signal()
     released = Signal()
     frames = 0  # of sound the picture needs
+    assign = None  # see ModelKnobs.offer_assignment
 
     def __init__(self, effect, bpm=120.0):
         super().__init__()
@@ -302,11 +303,18 @@ class EffectBody(QWidget):
                     getattr(knobs, signal).connect(getattr(self, signal))
                 line.addWidget(knobs)
                 self.groups.append(knobs)
+                if self.assign is not None:
+                    knobs.offer_assignment(self.assign)
             line.addStretch()
             column.addLayout(line)
         column.addStretch()
         self.row.addWidget(self.panel, 1)
         self.show_model(effect)
+
+    def offer_assignment(self, assign):
+        self.assign = assign
+        for group in self.groups:
+            group.offer_assignment(assign)
 
     @property
     def controls(self):

@@ -10,7 +10,7 @@ from audio.engine_process import PLUGIN_SCAN, ROOT, EngineError, EngineProcess, 
 from services.storage import atomic_write
 
 SCAN_TIMEOUT = 60
-SUFFIXES = (".vst3", ".component")
+SUFFIXES = (".vst3", ".component") if sys.platform == "darwin" else (".vst3",)
 
 
 def instrument_folder():

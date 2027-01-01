@@ -78,7 +78,8 @@ struct PluginNode : Node, NoteSink, juce::AudioPlayHead {
     std::vector<double> turned;
     int bent[16], sent[16][129];  // the last values per channel, so that only changes are sent
     struct Pair { int left = -1, right = -1; } input, side;  // channels of the buffer, equal for a mono bus
-    std::vector<Pair> outputs, all_outputs;
+    std::vector<Pair> outputs;
+    size_t mixed = 1;  // outputs that are heard while the instrument has a single strip
 
     PluginNode(std::shared_ptr<juce::AudioPluginInstance> instance, uint64_t key, double hz, bool instrument)
         : Node(kPlugin, hz, instrument ? 0 : instance->getLatencySamples()), plugin(std::move(instance)), id(key),
@@ -88,11 +89,10 @@ struct PluginNode : Node, NoteSink, juce::AudioPlayHead {
         buffer.setSize(std::max({2, plugin->getTotalNumInputChannels(), plugin->getTotalNumOutputChannels()}), kQuantum);
         midi.ensureSize(4096);
         input = pair(true, 0), side = pair(true, 1);
-        for (int bus = 0; bus < plugin->getBusCount(false); ++bus)
-            if (const Pair p = pair(false, bus); p.left >= 0) all_outputs.push_back(p);
-        // The other outputs of an instrument join the main one when not split. An effect may use them for its own purposes.
-        if (instrument && !pads()) outputs = all_outputs;
-        else if (!all_outputs.empty()) outputs.push_back(all_outputs[0]);
+        // The other outputs of an instrument join the main one. An effect may use them for its own purposes.
+        for (int bus = 0; bus < (instrument ? plugin->getBusCount(false) : 1); ++bus)
+            if (const Pair p = pair(false, bus); p.left >= 0) outputs.push_back(p);
+        mixed = pads() ? 1 : outputs.size();
     }
     // The Slice Sampler plays every pad on a bus of its own as well. Its main output already contains them.
     bool pads() const { return plugin->getTotalNumOutputChannels() == 34 && plugin->getName() == "Slice Sampler"; }
@@ -126,19 +126,17 @@ struct PluginNode : Node, NoteSink, juce::AudioPlayHead {
         }
         midi.clear();
         std::fill_n(x, 2 * n, 0.f);
-        for (const Pair& from : outputs) {
-            const float *l = part.getReadPointer(from.left), *r = part.getReadPointer(from.right);
-            for (int i = 0; i < n; ++i) x[2 * i] += std::isfinite(l[i]) ? l[i] : 0.f, x[2 * i + 1] += std::isfinite(r[i]) ? r[i] : 0.f;
-        }
+        for (size_t i = 0; i < mixed; ++i) add(outputs[i], x, n);
     }
-    void readPad(int bus, float* x, int n) const override {
-        if (bus < 0 || static_cast<size_t>(bus) >= all_outputs.size() || n > buffer.getNumSamples()) return;
-        const Pair& from = all_outputs[static_cast<size_t>(bus)];
+    void add(const Pair& from, float* x, int n) const {
         const float *l = buffer.getReadPointer(from.left), *r = buffer.getReadPointer(from.right);
-        for (int i = 0; i < n; ++i) {
-            x[2 * i] = std::isfinite(l[i]) ? l[i] : 0.f;
-            x[2 * i + 1] = std::isfinite(r[i]) ? r[i] : 0.f;
-        }
+        for (int i = 0; i < n; ++i) x[2 * i] += std::isfinite(l[i]) ? l[i] : 0.f, x[2 * i + 1] += std::isfinite(r[i]) ? r[i] : 0.f;
+    }
+    // One output for a strip of its own, and with `rest` also those from there on.
+    void read_output(int which, int rest, float* x, int n) const override {
+        if (n > buffer.getNumSamples()) return;
+        if (const auto i = static_cast<size_t>(which); i < outputs.size()) add(outputs[i], x, n);
+        if (rest > 0) for (auto i = static_cast<size_t>(rest); i < outputs.size(); ++i) add(outputs[i], x, n);
     }
     void turn(int control, double goal) override {  // only on a change, so that a hand on the control is not fought
         const auto at = static_cast<size_t>(control);
@@ -338,10 +336,11 @@ struct Instance {
             int64_t file;
             std::memcpy(&file, &z.audio, sizeof(file));
             if (file < 0 || file >= static_cast<int64_t>(files.size())) throw std::runtime_error("Missing recording");
-            z.audio = files[static_cast<size_t>(file)]->data(), z.frames = static_cast<double>(files[static_cast<size_t>(file)]->frames());
+            z.audio = files[static_cast<size_t>(file)]->data(), z.frames = std::floor(static_cast<double>(files[static_cast<size_t>(file)]->frames()) / std::max(1.0, z.steps));
             z.end = z.end > 0 ? std::min(z.end, z.frames) : z.frames;
             const bool fits = z.start >= 0 && z.start < z.end && z.loop_start >= 0 && z.loop_end <= z.end && z.loop_fade >= 0 &&
-                z.loop_fade <= std::max(0.0, z.loop_end - z.loop_start) && z.rate >= 1000 && z.turns >= 0 && z.release > 0 && z.full > 0 && z.low_key >= 0;
+                z.loop_fade <= std::max(0.0, z.loop_end - z.loop_start) && z.rate >= 1000 && z.turns >= 0 && z.release > 0 && z.full > 0 && z.low_key >= 0 &&
+                z.steps >= 1 && z.steps == std::floor(z.steps);
             if (!fits) throw std::runtime_error("Invalid sample zone");
             for (int key = static_cast<int>(z.low_key); key <= std::min(127, static_cast<int>(z.high_key)); ++key) map->keys[key].push_back(static_cast<int>(i));
         }
@@ -442,7 +441,8 @@ struct Instance {
         if (c.output_pair < -1 || c.output_pair > 30) throw std::runtime_error("Invalid output pair");
         const auto synth = in.list<double>();
         if (synth.size() == kSynthFields) std::memcpy(&c.synth, synth.data(), sizeof(Synth));
-        else throw std::runtime_error("Invalid instrument");
+        else throw std::runtime_error("Invalid instrument: expected " + std::to_string(kSynthFields)
+                                      + " fields, got " + std::to_string(synth.size()) + " (rebuild aether-engine)");
         if (const auto map = in.id()) {
             const auto found = maps.find(map);
             if (found == maps.end()) throw std::runtime_error("Missing recordings");
@@ -455,7 +455,7 @@ struct Instance {
                 table = found->second.get(), g.keep.push_back(found->second);
             }
         if (c.source == 1 && !(c.synth.voices >= 1 && c.synth.voices <= 7 && c.synth.decay > 0 && c.synth.release > 0 && c.synth.fm_decay > 0 &&
-                               c.synth.filter_decay > 0 && c.synth.filter_release > 0)) throw std::runtime_error("Invalid instrument");
+                               c.synth.filter_decay > 0 && c.synth.filter_release > 0)) throw std::runtime_error("Invalid instrument parameters");
         if (c.source == 1 && (is(c.synth.osc1, kString) || is(c.synth.osc2, kString))) {
             if (!c.strip->strings) c.strip->strings = std::make_shared<Strings>(rate);
             c.strings = c.strip->strings.get();
@@ -520,15 +520,14 @@ struct Instance {
             if (channel.source != 2 || channel.feeds.empty()) continue;
             const auto* node = dynamic_cast<const PluginNode*>(channel.plugin);
             if (!node) continue;
-            const bool is_pads = node->pads();
-            const size_t available = is_pads ? 16 : std::min<size_t>(16, node->all_outputs.size());
-            if (available <= 1 || channel.feeds.size() != available) continue;
+            const bool pads = node->pads();
             channel.split = true;
             g->split_instruments.push_back(int(i));
-            int bus = is_pads ? 1 : 0;
+            int bus = pads ? 1 : 0;
             for (const auto& feed : channel.feeds) {
                 auto& strip = g->tracks[size_t(feed.track)];
                 strip.pad_source = channel.plugin;
+                strip.pad_rest = bus == 0 ? static_cast<int>(channel.feeds.size()) : 0;
                 strip.pad_bus = bus++;
             }
         }

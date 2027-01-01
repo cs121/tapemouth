@@ -116,6 +116,43 @@ struct Drive {
     }
 };
 
+// Halves the rate of a stereo sum with two short allpass chains. Flat to 22 kHz at 48 kHz, 100 dB below that beyond 26 kHz.
+struct Halver {
+    static constexpr int kSize = 8;
+    double in[2][kSize]{}, out[2][kSize]{};
+
+    struct Design {  // elliptic half-band filter, see Valenzuela and Constantinides 1983
+        double c[kSize];
+        Design() {
+            constexpr int order = 2 * kSize + 1;
+            const double slope = std::tan((1 - 2 * 0.04) * kPi / 4), k = slope * slope, root = std::pow(1 - k * k, 0.25);
+            const double e = 0.5 * (1 - root) / (1 + root), e4 = e * e * e * e, q = e * (1 + e4 * (2 + e4 * (15 + 150 * e4)));
+            for (int n = 0; n < kSize; ++n) {
+                double above = 0, below = 0.5, sign = 1;
+                for (int i = 0; i < 8; ++i, sign = -sign) {
+                    above += sign * std::pow(q, i * (i + 1)) * std::sin((2 * i + 1) * (n + 1) * kPi / order);
+                    below -= sign * std::pow(q, (i + 1) * (i + 1)) * std::cos(2 * (i + 1) * (n + 1) * kPi / order);
+                }
+                const double w = above * std::pow(q, 0.25) / below, x = std::sqrt((1 - w * w * k) * (1 - w * w / k)) / (1 + w * w);
+                c[n] = (1 - x) / (1 + x);
+            }
+        }
+    };
+    static inline const Design kDesign;
+
+    void begin(int side, double x) { std::fill_n(in[side], kSize, x), std::fill_n(out[side], kSize, x); }
+
+    double tick(int side, double first, double second) {
+        double path[2] = {second, first};
+        for (int n = 0; n < kSize; ++n) {
+            double& s = path[n & 1];
+            const double y = in[side][n] + kDesign.c[n] * (s - out[side][n]);
+            in[side][n] = s, out[side][n] = s = y;
+        }
+        return 0.5 * (path[0] + path[1]);
+    }
+};
+
 struct Noise {
     uint32_t state = 0x9e3779b9;
     double next() {
@@ -350,7 +387,7 @@ struct Zone {
     const float* audio;  // travels as the number of the file
     double frames, rate, root, key_track, left, right, start, end, loop, loop_start, loop_end, loop_fade;
     double low_key, high_key, low_velocity, high_velocity, in_low, in_high, out_low, out_high;
-    double turn, turns, on_release, fall, group, stopped_by, articulation, track, shape, full, release;
+    double turn, turns, on_release, fall, group, stopped_by, articulation, track, shape, full, release, steps;  // `steps` recordings of one length lie behind each other
 
     bool plays(int pitch, int velocity, int64_t count, int64_t style, bool released) const {
         return pitch >= low_key && pitch <= high_key && velocity >= low_velocity && velocity <= high_velocity &&
@@ -365,7 +402,7 @@ struct Zone {
         return gain;
     }
 };
-static_assert(sizeof(Zone) == 32 * 8);
+static_assert(sizeof(Zone) == 33 * 8);
 
 struct SampleMap {
     std::vector<Zone> zones;
@@ -386,33 +423,44 @@ struct Reader32 {  // reads a zone
         if (at >= z.loop_end) at = z.loop_start + std::fmod(at - z.loop_start, length);
     }
 
-    static void frame(const Zone& z, const float* band, double at, bool loops, float* out) {
+    // `place` lies between the first and the last step of a morph.
+    static void frame(const Zone& z, const float* band, double at, bool loops, double place, float* out) {
+        const auto step = static_cast<int64_t>(place), size = 2 * static_cast<int64_t>(z.frames);
+        const auto part = static_cast<float>(place - static_cast<double>(step));
+        frame(z, z.audio + step * size, band, at, loops, out);
+        if (part <= 0) return;
+        float other[2];
+        frame(z, z.audio + (step + 1) * size, band, at, loops, other);
+        out[0] += part * (other[0] - out[0]), out[1] += part * (other[1] - out[1]);
+    }
+
+    static void frame(const Zone& z, const float* audio, const float* band, double at, bool loops, float* out) {
         constexpr int before = Sinc::kTaps / 2 - 1;
         const auto place = static_cast<int64_t>(at), first = place - before;
         const double part = at - static_cast<double>(place);
         const auto last = static_cast<int64_t>(loops ? z.loop_end : z.end);
-        if (first >= 0 && first + Sinc::kTaps <= last) return Sinc::read(band, z.audio + 2 * first, part, out);
+        if (first >= 0 && first + Sinc::kTaps <= last) return Sinc::read(band, audio + 2 * first, part, out);
         float near[2 * Sinc::kTaps];  // around the ends of the file and of the loop
         const auto length = static_cast<int64_t>(z.loop_end - z.loop_start);
         for (int k = 0; k < Sinc::kTaps; ++k) {
             int64_t i = first + k;
             if (loops && i >= last) i = static_cast<int64_t>(z.loop_start) + (i - last) % length;
             const bool inside = i >= 0 && i < static_cast<int64_t>(z.frames);
-            near[2 * k] = inside ? z.audio[2 * i] : 0, near[2 * k + 1] = inside ? z.audio[2 * i + 1] : 0;
+            near[2 * k] = inside ? audio[2 * i] : 0, near[2 * k + 1] = inside ? audio[2 * i + 1] : 0;
         }
         Sinc::read(band, near, part, out);
     }
 
     // Returns false behind the end of the recording.
-    bool next(const Zone& z, const float* band, double step, bool held, double fade, float* out) {
+    bool next(const Zone& z, const float* band, double step, bool held, double fade, double place, float* out) {
         const bool loops = looped(z, held);
         if (loops) wrap(z);
         else if (at >= z.end - 1) return false;
-        frame(z, band, at, loops, out);
+        frame(z, band, at, loops, place, out);
         if (loops && z.loop_fade > 0 && at > z.loop_end - z.loop_fade) {  // the end of the loop turns into what precedes it
             const double p = (at - z.loop_end + z.loop_fade) / z.loop_fade, back = at - (z.loop_end - z.loop_start);
             float other[2];
-            frame(z, band, std::max(0.0, back), false, other);
+            frame(z, band, std::max(0.0, back), false, place, other);
             const auto x = static_cast<float>(1 - p), y = static_cast<float>(p);
             out[0] = out[0] * x + other[0] * y, out[1] = out[1] * x + other[1] * y;
         }

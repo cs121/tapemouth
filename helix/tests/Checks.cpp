@@ -2,6 +2,7 @@
 #include "genetics/Evolution.h"
 #include "genetics/Factory.h"
 #include "audio/Oscillators.h"
+#include "audio/Upsampler.h"
 #include "plugin/Text.h"
 #include <thread>
 #include "presets/State.h"
@@ -591,6 +592,40 @@ void fuzz() {
     CHECK(peak > .01f);
     std::cout << "Still below -120 dBFS after 49152 samples: " << stillQuiet << '\n';
 }
+// A tone below 20 kHz keeps its level when the rate doubles, and its mirror image stays inaudible.
+void upsampling() {
+    for (double hz : {100.,1000.,10000.,20000.}) {
+        dsp::Upsampler up;
+        const auto part=[&](double wanted,const std::vector<float>& y) {
+            double re=0,im=0,all=0;
+            for (size_t i=0;i<y.size();++i) {
+                const double window=.5-.5*std::cos(2*juce::MathConstants<double>::pi*i/y.size()), a=2*juce::MathConstants<double>::pi*wanted*i/96000;
+                re+=window*y[i]*std::cos(a); im+=window*y[i]*std::sin(a); all+=window;
+            }
+            return 2*std::sqrt(re*re+im*im)/all;
+        };
+        std::vector<float> y(19200);
+        for (int i=-4800;i<9600;++i) {
+            float a,b;
+            up.process(static_cast<float>(std::sin(2*juce::MathConstants<double>::pi*hz*i/48000)),a,b);
+            if (i>=0) { y[2*i]=a; y[2*i+1]=b; }
+        }
+        const double level=20*std::log10(part(hz,y)), image=20*std::log10(part(48000-hz,y)+1.e-12);
+        std::cout << "Doubled rate, " << hz << " Hz: " << level << " dB, image " << image << " dB\n";
+        CHECK(std::abs(level)<.01 && image<-90);
+    }
+    const auto loudness=[](int rate) { // every device rate plays the same sound
+        Synth s;
+        s.prepare(rate,generate(0,123).values);
+        s.midi(0x90,45,100);
+        std::vector<float> l(rate),r(rate);
+        s.render(l.data(),r.data(),rate);
+        double sum=0;
+        for (int i=0;i<rate;++i) sum+=square(l[i])+square(r[i]);
+        return 10*std::log10(sum/rate);
+    };
+    CHECK(std::abs(loudness(96000)-loudness(48000))<.05 && std::abs(loudness(192000)-loudness(48000))<.05);
+}
 void benchmark() {
     Synth s;
     float l[2048],r[2048];
@@ -801,7 +836,7 @@ int main(int argc, char** argv) try {
         save(file.getSiblingFile(file.getFileNameWithoutExtension()+"-Morph.png"));
     } else {
         CHECK(op.empty());
-        genetics(); engine(); analog(); plugin(); sessions(); tempoSync(); morphTest(); editorInteraction(); evolution(); growth();
+        genetics(); upsampling(); engine(); analog(); plugin(); sessions(); tempoSync(); morphTest(); editorInteraction(); evolution(); growth();
         Processor processor;
         std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());
         labInteraction(processor,*editor);

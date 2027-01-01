@@ -83,6 +83,18 @@ def test_oscillators_do_not_alias(samples):
         assert power[~harmonic & (bins > 30) & (bins < 18000)].sum() < limit * power.sum(), osc
 
 
+def test_fm_and_hard_warps_do_not_alias(samples):
+    fm = dict(fm=2, fm_ratio=1, fm_decay=8)
+    for osc, limit in (dict(osc1="saw", **fm), 1e-6), (dict(osc1="square", **fm), 1e-6), (dict(osc1="wavetable", shape1=0.66, **fm), 1e-6), (
+            dict(osc1="wavetable", shape1=0.66, warp_mode1="sync", warp1=0.77), 1e-6), (
+            dict(osc1="wavetable", shape1=0.66, warp_mode1="pulse", warp1=0.5), 1e-6):
+        audio = play(Instrument(**osc, **PLAIN), [(69, 0, 4, 127)], samples)
+        power = np.abs(np.fft.rfft(audio[4800:4800 + RATE].mean(axis=1) * np.blackman(RATE))) ** 2
+        bins = np.arange(len(power))
+        harmonic = np.abs(bins - 440 * np.round(bins / 440)) < 8
+        assert power[~harmonic & (bins > 30) & (bins < 18000)].sum() < limit * power.sum(), osc
+
+
 def test_drive_leaves_no_offset(samples):
     bass = Instrument(osc1="saw", osc2="square", shape2=0.6, sub=0.5, drive=0.5, **PLAIN | {"osc_mix": 0.5, "cutoff": 900})
     audio = play(bass, [(48, 0, 8, 127)], samples)[RATE:3 * RATE].mean(axis=1)

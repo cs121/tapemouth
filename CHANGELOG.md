@@ -1,6 +1,13 @@
 # Changelog
 
-## Unveröffentlicht
+## 2.3.0 (2027-01-01)
+
+- **MIDI-Controller zuweisen**: Rechtsklick auf einen Regler oder Fader → **Assign MIDI Controller…**, am Keyboard drehen, fertig. **Settings → MIDI Controllers…** (Strg+L) zeigt alle Zuweisungen. Sie gelten in jedem Projekt, Klangregler folgen der gewählten Spur. Ein Regler übernimmt ohne Sprung.
+- **Einzelausgänge**: Hat ein VST3-Instrument mehrere Ausgänge, öffnet der Pfeil im Kanalzug für jeden einen eigenen Zug mit Fader, Panorama, Mute, Solo und Effekten.
+- **Morphen im Sampler**: **Morph With…** verbindet eine Aufnahme mit einer zweiten. Der Regler **Morph** führt stufenlos von der einen zur anderen, auch per LFO, Hüllkurve, Anschlag oder Modulationsrad. Die zweite Aufnahme wird automatisch auf die Tonhöhe der ersten gestimmt.
+- VST3-Plug-ins mit Umlauten im Namen laden jetzt auch dann, wenn ihre Datei den Namen in einer älteren Kodierung enthält.
+
+## 2.2.0 (2027-01-01)
 
 - **ElevenLabs-Samples für Gitarren, 808s, Bässe, Pads und VST3-Quellen (304 Credits verbraucht):**
   - 24 spielbare Instrumente wurden gesampelt, auf `-1,5 dBFS` normalisiert, FFT-tonhöhenkalibriert, mit Loops versehen und ersetzen ihre Synth-Gegenstücke nahtlos in der Library (ohne Duplikate): 8 Gitarren (`Synth Clean Electric`, `Synth Crunch Guitar`, `Synth Lead Guitar`, `Synth Palm Mute`, `Synth Twelve String`, `Synth Slide Guitar`, `Synth Ukulele`, `Synth Banjo`), 10 Bässe/808s (`808 Sub`, `Trap Glide 808`, `Synth String Bass`, `Round Finger Bass`, `Picked Bass`, `Muted Bass`, `Slap Machine`, `Metal Bass`, `Analog Bass`, `Reese Bass`) und 6 Pads (`Warm Pad`, `Synth Choir`, `Evolving Spectrum`, `Glass Pad`, `Cold Void`, `Tape Memory`).
@@ -46,6 +53,8 @@
   - Material Resonator: gestimmte Körper für E-Piano, Celesta, Kalimba, Handpan und Vibraphon, dazu **Pickup** und **Tremolo**.
   - Vault Resonance: Streicher, Chor, Flöte, Orchester und Drähte als **Source**, **Tape** für den Klang alter Tonbänder.
   - Euclidean Drone: zehn neue Quellen mit **Reel**, von Kurzwelle und altem Klavier bis zu Rhythmen für Techno.
+- HELIX braucht bei 96 kHz nur noch die Hälfte und bei 192 kHz ein Viertel der Rechenzeit. Bei voller Polyphonie konnte es dort zu Aussetzern kommen. Der Klang ist jetzt bei jeder Abtastrate derselbe.
+- Synthesizer: FM auf Sägezahn, Rechteck, Dreieck und Wavetable sowie die Warps **Sync** und **Pulse** erzeugen kaum noch Störtöne neben der gespielten Tonhöhe. In mittlerer Lage sinken sie bei FM von rund −20 auf unter −70 dB.
 
 ## 2.1.1 (2026-12-31)
 

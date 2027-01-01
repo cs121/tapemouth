@@ -6,6 +6,7 @@ from audio.live_arpeggiator import LiveArpeggiator
 from audio.midi_fx import live_notes, split_arpeggiator
 from audio.midi import MidiInput, input_ports, resolve_port
 from gui.mcu import McuController
+from gui.midi_controllers import MidiControllers
 from gui.midi_settings import MidiSettings
 from gui.musical_typing import MusicalTyping
 from models.arrangement import (
@@ -80,7 +81,7 @@ class MidiTake:
                 for start, length, pitch, velocity in self.notes if first - 0.1 <= start < last][:MAX_NOTES]
 
 
-class MidiRecording:
+class MidiRecording(MidiControllers):
     """Mixin for ArrangementView."""
 
     def init_midi(self):
@@ -311,6 +312,7 @@ class MidiRecording:
     def open_midi(self):
         """Open the MIDI input chosen in the settings."""
         self.close_midi()
+        self.hardware.clear()  # the knobs of another keyboard stand elsewhere
         try:
             midi_settings = MidiSettings.load(self.window.workstation.root / "midi.json")
             self.mcu.enabled = midi_settings.mcu
@@ -320,8 +322,8 @@ class MidiRecording:
             device = resolve_port(name, input_ports())
             self.open_sound()
             self.midi_input = MidiInput(device, self.play_note, self.play_control,
-                                        cc=self.play_midi_cc, poly_pressure=self.play_poly_pressure,
-                                        raw=self.play_raw_midi)
+                                        controller=self.take_controller, cc=self.play_midi_cc,
+                                        poly_pressure=self.play_poly_pressure, raw=self.play_raw_midi)
         except (OSError, ValueError) as exc:
             self.window.statusBar().showMessage(f"MIDI input: {exc}")
 

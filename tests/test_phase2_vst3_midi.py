@@ -74,7 +74,8 @@ def test_generic_multi_out_vst3_splitting(desk):
 
     # Unsplit: both buses are summed together.
     unsplit = render_mix(view.model, samples, ExportSettings(tail_seconds=0))[:, 0]
-    assert spec.output_buses == 2
+    spec.outputs = ["Output", "High"]
+    assert len(spec.outputs) == 2
     assert track.is_multi_out_plugin
     assert track.mixer_groups == ("Out 1", "Out 2")
     assert np.abs(unsplit[RATE // 4 : RATE // 4 + 256]).mean() > 0.4

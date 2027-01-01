@@ -86,6 +86,7 @@ class ArrangementView(RegionEditing, ChannelEditing, PluginHosting,
     stepped = Signal(object, int, int)  # a played key for step input, possibly from the MIDI thread
     midi_cc_received = Signal(int, int, float)  # a raw CC message from the MIDI driver thread
     midi_mcu_received = Signal(int, int, int)  # a raw MCU short message from the MIDI driver thread
+    controller_turned = Signal(int, int)  # from the MIDI thread
 
     def __init__(self, window):
         super().__init__()
@@ -123,6 +124,7 @@ class ArrangementView(RegionEditing, ChannelEditing, PluginHosting,
         self.mcu = McuController(self)
         self.midi_mcu_received.connect(self.mcu.handle_message)
         self.init_midi()
+        self.init_controllers()
         self.build()
         self.set_model(self.model)
 
@@ -489,7 +491,7 @@ class ArrangementView(RegionEditing, ChannelEditing, PluginHosting,
         token = self.master_volume
         token.sliderPressed.connect(partial(self.begin_mix_gesture, token))
         token.sliderReleased.connect(partial(self.end_mix_gesture, token))
-        token.valueChanged.connect(lambda value: self.set_mix_value(None, "master_db", value / 10, token))
+        token.valueChanged.connect(lambda value: self.set_channel_value(("master", None), "gain_db", value / 10, token))
         attach_midi_learn(self.master_volume, self, ("channel", "master", None, "gain_db"), "Master Volume")
         self.view_bar = bar_row(self.master_volume, segmented(self.browser_toggle))
 

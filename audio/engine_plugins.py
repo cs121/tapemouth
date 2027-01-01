@@ -11,7 +11,7 @@ from uuid import uuid4
 from audio.engine_process import (PLUGIN_DROP, PLUGIN_EDITOR, PLUGIN_LOAD, PLUGIN_PARAMETERS, PLUGIN_PROGRAM, PLUGIN_STATE, EngineError,
                                   Message, shared)
 from audio.plugin_catalog import SUFFIXES, PluginCatalog, examine
-from models.processing import ExternalPlugin, PluginControl
+from models.processing import MAX_OUTPUTS, ExternalPlugin, PluginControl
 from services.storage import atomic_write
 
 LOAD_TIMEOUT = 300  # some plug-ins ask for a licence before they are ready
@@ -39,7 +39,8 @@ def register(samples, path):
     """Only called after the user chose a local file. Return (plug-in, is it an instrument)."""
     path = Path(path).resolve(strict=True)
     if path.suffix.lower() not in SUFFIXES:
-        raise ValueError("Choose a VST3 plug-in or, on macOS, an Audio Unit (.component).")
+        raise ValueError("Choose a VST3 plug-in or, on macOS, an Audio Unit (.component)." if len(SUFFIXES) > 1
+                         else "Choose a VST3 plug-in (.vst3).")
     found = examine(shared(), path)
     PluginCatalog.of(samples).record(path, found)
     return enlist(samples, path, found[0]), found[0]["instrument"]
@@ -68,6 +69,12 @@ def plain(name):
     return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
 
 
+def distinct(names):
+    """The names of the outputs as the mixer shows them."""
+    names = [name.strip()[:60] or f"Out {number}" for number, name in enumerate(names, 1)]
+    return [name if names.count(name) == 1 else f"{name} {number}" for number, name in enumerate(names, 1)]
+
+
 @dataclass
 class Loaded:
     key: int
@@ -79,7 +86,7 @@ class Loaded:
     programs: list = field(default_factory=list)  # settings that come with the plug-in
     sidechain: bool = False
     midi: bool = False
-    outputs: list = field(default_factory=list)
+    outputs: list = field(default_factory=list)  # names of the outputs of an instrument
     dropped: bool = False
 
     def __post_init__(self):
@@ -108,6 +115,10 @@ class Loaded:
 
     def choose_program(self, number):
         self.process.ask(PLUGIN_PROGRAM, Message().key(self.key).whole(number))
+
+    def turn(self, number, value=-1.0):
+        """Move a control, or only ask for its position. Return where it stands now."""
+        return self.process.ask(PLUGIN_PARAMETERS, Message().key(self.key).whole(1, number).real(value)).real()
 
     def control(self, number, value=None):
         """(id, name and value) as a project remembers a control."""
@@ -164,7 +175,7 @@ class PluginRack:
             raise ValueError(f"{spec.name} is not {'an instrument' if instrument else 'an effect'}.")
         loaded = Loaded(key, info["latency"], instrument, self.process, controls=info["parameters"],
                         programs=info["programs"], sidechain=info["sidechain"],
-                        midi=info.get("midi", False), outputs=info.get("outputs", []))
+                        midi=info.get("midi", False), outputs=distinct(info["outputs"][:MAX_OUTPUTS]))
         if spec.state:
             loaded.write_state(spec.state)
         elif spec.parameters:  # projects from before plug-ins kept their complete state

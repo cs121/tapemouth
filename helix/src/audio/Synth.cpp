@@ -1,6 +1,7 @@
 #include "Synth.h"
 #include "Grains.h"
 #include "Tempo.h"
+#include "Upsampler.h"
 #include <vector>
 
 namespace helix {
@@ -99,6 +100,11 @@ struct Synth::Engine {
     std::array<Channel,16> channels{};
     Delay delay;
     Colour colourL, colourR;
+    // The voices run at 44.1 to 88 kHz. Above that only their sum is raised to the device's rate.
+    static constexpr int maxStages = 3;
+    std::array<std::array<Upsampler,2>,maxStages> raise{};
+    std::array<std::array<float,2>,1<<maxStages> ready{};
+    int stages = 0, taken = 0;
     Genes target{}, p{};
     Coefficients c;
     uint64_t serial = 0;
@@ -110,6 +116,8 @@ struct Synth::Engine {
         channels = {};
         delay.reset();
         colourL = colourR = {};
+        for (auto& stage : raise) for (auto& side : stage) side.reset();
+        taken = 0;
         clock = 0;
         serial = 0;
         meter = 0;
@@ -271,6 +279,20 @@ struct Synth::Engine {
         meter = std::max({std::abs(l),std::abs(r),meter*meterFall});
         ++clock;
     }
+    void next(float& l, float& r) noexcept {
+        if (taken == 0) {
+            frame(ready[0][0],ready[0][1]);
+            for (int s=0; s<stages; ++s) for (size_t side=0; side<2; ++side) {
+                std::array<float,1<<maxStages> from;
+                for (int i=0; i<1<<s; ++i) from[i] = ready[i][side];
+                for (int i=0; i<1<<s; ++i) raise[s][side].process(from[i],ready[2*i][side],ready[2*i+1][side]);
+            }
+        }
+        l = ready[taken][0];
+        r = ready[taken][1];
+        if (stages > 0) { l = std::clamp(l,-.96f,.96f); r = std::clamp(r,-.96f,.96f); } // between two limited samples
+        taken = (taken+1) & ((1<<stages)-1);
+    }
 };
 
 Synth::Synth() : engine(std::make_unique<Engine>()) { prepare(48000, initial().values); }
@@ -278,6 +300,7 @@ Synth::~Synth() = default;
 void Synth::prepare(double rateHz, const Values& v) {
     auto& e = *engine;
     e.sr = static_cast<float>(std::isfinite(rateHz) ? std::clamp(rateHz, 8000., 384000.) : 48000.);
+    for (e.stages = 0; e.stages < Engine::maxStages && e.sr >= 88000; ++e.stages) e.sr *= .5f;
     e.glide = 1-std::exp(-1/(.005f*e.sr));
     e.fall = std::exp(-1/(.026f*e.sr));
     e.meterFall = std::exp(-1/(.21f*e.sr));
@@ -327,6 +350,6 @@ void Synth::midi(int status, int a, int b) noexcept {
     }
 }
 void Synth::render(float* l, float* r, int frames) noexcept {
-    for (int i=0; i<frames; ++i) engine->frame(l[i],r[i]);
+    for (int i=0; i<frames; ++i) engine->next(l[i],r[i]);
 }
 }
