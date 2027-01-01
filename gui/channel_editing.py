@@ -483,6 +483,9 @@ class ChannelEditing:
         """The buses that a bus can feed without a circle."""
         return [bus for bus in BUSES if key not in self.model.bus_path(bus)]
 
+    def set_bus_output(self, letter, pair):
+        self.set_bus(letter, {"output_pair": pair, "output": None})
+
     def set_output(self, row, bus):
         if self.model.tracks[row].group != bus:
             self.change(lambda: setattr(self.model.tracks[row], "group", bus))
@@ -623,6 +626,31 @@ class ChannelEditing:
         for row, track in [(None, None), *self.side_chain_tracks(target)]:
             action = menu.addAction("None" if track is None else f"{row + 1}  {track.name}",
                                     partial(self.set_side_chain, target, index, row))
+            action.setCheckable(True)
+            action.setChecked(used == (track.uid if track is not None else "") and (track is None or bool(track.uid)))
+
+    def set_midi_source(self, target, index, row):
+        """Drive an insert plug-in with the MIDI of an instrument track; None disables MIDI input."""
+        effects = list(self.effects_of(target))
+
+        def apply():
+            uid = ""
+            if row is not None:
+                track = self.model.tracks[row]
+                uid = track.uid = track.uid or uuid4().hex
+            effects[index] = effects[index].model_copy(update={"midi_source": uid})
+            self.store_effects(target, effects)
+
+        self.change(apply)
+
+    def fill_midi_source(self, menu, target, index):
+        menu.clear()
+        used = self.effects_of(target)[index].midi_source
+        sources = [(None, None), *((row, track) for row, track in enumerate(self.model.tracks)
+                                   if track.kind == "instrument")]
+        for row, track in sources:
+            action = menu.addAction("None" if track is None else f"{row + 1}  {track.name}",
+                                    partial(self.set_midi_source, target, index, row))
             action.setCheckable(True)
             action.setChecked(used == (track.uid if track is not None else "") and (track is None or bool(track.uid)))
 

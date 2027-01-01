@@ -66,14 +66,14 @@ Stand 01.01.2027. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 | Logic Pro | Tapemouth | Stand |
 | --- | --- | --- |
 | Kanalzüge, Sends, Busse, Stereo-Ausgang | 16 Busse und ein gemeinsamer Hall, Sends vor oder nach dem Fader | ja |
-| Channel EQ, Compressor, Limiter, Noise Gate, Hall, Delay, Modulation | vorhanden, mit Modellen: Compressor vier, Hall vier, Vintage EQ drei, Stereo Delay drei. Dazu Multiband Compressor, De-Esser, Transient Shaper, Auto Filter, Guitar Amp und Rotor Cabinet. Als eigene VST3-Effekte Tonhöhenkorrektur, Vocoder, Beat-Effekt, Resonanzunterdrückung, spektrales Side Chain, Mastering Assistant, Vocal Rider, Phasenabgleich, Reparatur von Aufnahmen und Effekte aus eigenem Text. Hardware Insert für externe Geräte. Spektrum im EQ, Anzeige der Pegelminderung | ja |
+| Channel EQ, Compressor, Limiter, Noise Gate, Hall, Delay, Modulation | vorhanden, mit Modellen: Compressor vier, Hall vier, Vintage EQ drei, Stereo Delay drei. Dazu Multiband Compressor, De-Esser, Transient Shaper, Auto Filter, Guitar Amp (mit optionalem Cab-IR-Lader) und Rotor Cabinet. Channel EQ mit optionalem dynamischem Band-Modus und Spektrum, Limiter mit 4×-True-Peak-Oversampling, Anzeige der Pegelminderung. Als eigene VST3-Effekte Tonhöhenkorrektur, Vocoder, Beat-Effekt, Resonanzunterdrückung, spektrales Side Chain, Mastering Assistant, Vocal Rider, Phasenabgleich, Reparatur von Aufnahmen und Effekte aus eigenem Text. Hardware Insert für externe Geräte | ja |
 | Gruppen | acht Gruppen für Volume, Mute und Solo, dazu VCA-Fader | ja |
 | Drumkit mit Kanalzug je Trommel | sechs Züge für Kick, Snare, Hi-Hat, Toms, Becken und Percussion, dazu der Zug des Kits | ja |
 | Side Chain | Compressor, Noise Gate, Auto Filter und VST3-Plug-ins, Quelle ist jede andere Spur | ja |
 | Audio Units und VST | VST3 als Instrument und in jedem Insert-Slot von Spuren, Bussen und Ausgang, mit Automation aller Regler, Songtempo, Side Chain, Einstellungen und Latenzausgleich, getrennter Prozess, Plug-in-Manager mit Suche und Sperre. Ausgänge eines Instruments gemeinsam oder in eigenen Kanalzügen | ja |
 | Level Meter, Loudness Meter, Correlation, Tuner | Spektrum, LUFS, True Peak, Korrelation, Stimmgerät | ja |
 | Smart Tempo | Tempo einer Region erkennen, auch schwankend, Projekt oder Region anpassen, Regionen folgen dem Projekttempo. Keine Anpassung schon während der Aufnahme | teilweise |
-| Stem Splitter | Drums, Bass, Voice, Guitar, Piano und Other mit trainiertem Modell, das einmalig geladen wird | ja |
+| Stem Splitter | Drums, Bass, Voice, Guitar, Piano und Other mit trainiertem Modell (automatische GPU-Provider-Erkennung mit CPU-Fallback), das einmalig geladen wird | ja |
 | Varispeed | – | nein |
 | Flex Time, Flex Pitch | Schläge mit Markern verschieben und quantisieren, einzelne Tonhöhen in einstimmigen Aufnahmen bearbeiten. Verfahren für Akkorde, Schlagzeug, Einzelstimmen mit Formanten und Bandeffekt | teilweise |
 | Dolby Atmos | 3D-Panner mit festen Objekten, ADM-BWF-Austausch und 7.1.4-Export, kein Dolby-Encoder | teilweise |
@@ -87,7 +87,7 @@ Der Aufwand steht hier in keinem Verhältnis zum Nutzen für dieses Werkzeug: Vi
 
 ## Leistung
 
-Seit dem 29.12.2026 rechnet eine eigene Engine in Echtzeit. Messung auf einem Intel Core Ultra 7 165H bei 48 kHz mit vier Minuten langen Instrumentenspuren, jede mit Compressor, jede zweite zusätzlich mit Hall:
+Seit dem 29.12.2026 rechnet eine eigene Engine in Echtzeit. Seit dem aktuellen Stand werden Fader-, Panorama-, Mute-/Solo-/VCA- und nicht-automatisierte Insert-Regleränderungen lock-free über `kPatch` ohne Graph-Neukompilierung gepatcht (~3 ms bei 64 Spuren statt 39 ms), und der Threadpool skaliert dynamisch auf bis zu 16 Threads. Frühere Messung auf einem Intel Core Ultra 7 165H bei 48 kHz mit vier Minuten langen Instrumentenspuren, jede mit Compressor, jede zweite zusätzlich mit Hall:
 
 | | vorher, 24 Spuren | jetzt, 24 Spuren | jetzt, 64 Spuren |
 | --- | --- | --- | --- |

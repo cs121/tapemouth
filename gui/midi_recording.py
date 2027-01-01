@@ -5,6 +5,8 @@ from audio.engine_playback import track_strip
 from audio.live_arpeggiator import LiveArpeggiator
 from audio.midi_fx import live_notes, split_arpeggiator
 from audio.midi import MidiInput, input_ports, resolve_port
+from gui.mcu import McuController
+from gui.midi_controllers import MidiControllers
 from gui.midi_settings import MidiSettings
 from gui.musical_typing import MusicalTyping
 from models.arrangement import (
@@ -99,7 +101,7 @@ class MidiTake:
                 for start, length, *rest in self.notes if first - 0.1 <= start < last][:MAX_NOTES]
 
 
-class MidiRecording:
+class MidiRecording(MidiControllers):
     """Mixin for ArrangementView."""
 
     def init_midi(self):
@@ -315,6 +317,21 @@ class MidiRecording:
         elif self.capture is not None and self.playback is self.capture.playback:
             self.capture.touch(key, *values)
 
+    def play_midi_cc(self, channel, controller, value):
+        """Any MIDI CC message. Arrives on the MIDI driver's thread and is queued to the GUI thread."""
+        self.midi_cc_received.emit(channel, controller, float(value))
+
+    def play_raw_midi(self, message):
+        """Intercept Mackie Control (MCU) messages before note/wheel handling."""
+        if self.mcu.enabled and McuController.is_mcu_message(message):
+            self.midi_mcu_received.emit(message & 0xFF, (message >> 8) & 0x7F, (message >> 16) & 0x7F)
+            return True
+        return False
+
+    def play_poly_pressure(self, _channel, pitch, value):
+        """Polyphonic aftertouch per key. Arrives on the MIDI driver's thread."""
+        self.live.poly_pressure(pitch, value)
+
     def toggle_typing(self):
         if self.typing is None:
             self.typing = MusicalTyping(self.window)
@@ -332,14 +349,16 @@ class MidiRecording:
         self.close_midi()
         self.hardware.clear()  # the knobs of another keyboard stand elsewhere
         try:
-            settings = MidiSettings.load(self.window.workstation.root / "midi.json")
-            name = settings.input
+            midi_settings = MidiSettings.load(self.window.workstation.root / "midi.json")
+            self.mcu.enabled = midi_settings.mcu
+            name = midi_settings.input
             if name is None:
                 return
             device = resolve_port(name, input_ports())
             self.open_sound()
             self.midi_input = MidiInput(device, self.play_note, self.play_control, self.take_controller,
-                                        self.play_touch if settings.mpe else None)
+                                        self.play_touch if midi_settings.mpe else None, cc=self.play_midi_cc,
+                                        poly_pressure=self.play_poly_pressure, raw=self.play_raw_midi)
         except (OSError, ValueError) as exc:
             self.window.statusBar().showMessage(f"MIDI input: {exc}")
 

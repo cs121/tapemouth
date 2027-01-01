@@ -17,6 +17,7 @@ from gui.automation_writing import automation_mode
 from gui.chrome import clear, discard
 from gui.controls import EqThumbnail, Fader, Knob, LevelMeter, Slot, db_text, level_db
 from gui.icons import pixmap
+from gui.midi_learn import attach_midi_learn
 from gui.plugins import effect_name, plugin_menu
 from gui.track_icons import track_icon
 from models.arrangement import BUSES, MAX_INSERTS, GroupBus
@@ -82,7 +83,7 @@ class NameLabel(QWidget):
     def show_name(self, text, color, fold=None):
         if (text, color, fold) != (self.text, self.color, self.fold):
             self.text, self.color, self.fold = text, color, fold
-            self.setToolTip(text if fold is None else f"{text}\nClick the arrow to {'hide' if fold else 'show'} a channel strip for each drum")
+            self.setToolTip(text if fold is None else f"{text}\nClick the arrow to {'hide' if fold else 'show'} individual channel strips")
             self.update()
 
     def paintEvent(self, event):
@@ -205,6 +206,17 @@ class ChannelStrip(QFrame):
             widget.setSizePolicy(policy)
             widget.setVisible(visible)
 
+        attach_midi_learn(self.fader, view, ("channel", self.kind, self.key, "gain_db"),
+                          lambda: f"{self.name.text or self.kind.title()} · Volume")
+        if track or drum:
+            attach_midi_learn(self.pan, view, ("channel", self.kind, self.key, "pan"),
+                              lambda: f"{self.name.text or self.kind.title()} · Pan")
+            attach_midi_learn(self.solo, view, ("channel", self.kind, self.key, "solo"),
+                              lambda: f"{self.name.text or self.kind.title()} · Solo")
+        if self.kind in ("track", "drum", "bus", "vca"):
+            attach_midi_learn(self.mute, view, ("channel", self.kind, self.key, "mute"),
+                              lambda: f"{self.name.text or self.kind.title()} · Mute")
+
     def slot_area(self):
         box = clear(QWidget())
         column = QVBoxLayout(box)
@@ -279,19 +291,28 @@ class ChannelStrip(QFrame):
             self.view.toggle_recording_panel()
 
     def output_menu(self):
+        menu = QMenu(self)
+        pair = self.view.bus(self.key).output_pair if self.kind == "bus" else None
         if self.kind == "bus":
             current, buses = self.view.bus(self.key).output, self.view.outputs_of_bus(self.key)
-            choose = lambda bus: self.view.set_bus(self.key, {"output": bus})
+            choose = lambda bus: self.view.set_bus(self.key, {"output": bus, "output_pair": None})
         else:
             current, buses = self.view.model.tracks[self.key].group, BUSES
             choose = lambda bus: self.view.set_output(self.key, bus)
-        menu = QMenu(self)
         for bus in (None, *buses):
             action = menu.addAction("Stereo Out" if bus is None else self.view.bus_name(bus), lambda bus=bus: choose(bus))
             action.setCheckable(True)
-            action.setChecked(current == bus)
+            action.setChecked(current == bus and pair is None)
             if bus is None:
                 menu.addSeparator()
+        if self.kind == "bus":
+            channels = (self.view.window.preview.device or {}).get("channels", [])
+            menu.addSeparator()
+            for number in range(max(len(channels) // 2, pair // 2 + 1 if pair is not None else 0)):
+                first = 2 * number
+                entry = menu.addAction(f"Out {first + 1}–{first + 2}", lambda first=first: self.view.set_bus_output(self.key, first))
+                entry.setCheckable(True)
+                entry.setChecked(pair == first)
         menu.exec(self.below(self.output))
 
     def insert_menu(self, slot):
@@ -311,6 +332,8 @@ class ChannelStrip(QFrame):
             loaded = self.view.running_plugin(effect.plugin)
             if effect.sidechain or loaded is not None and loaded.sidechain:
                 self.view.fill_side_chain(menu.addMenu("Side Chain"), self.target, slot.index)
+            if effect.midi_source or loaded is not None and loaded.midi:
+                self.view.fill_midi_source(menu.addMenu("MIDI Input"), self.target, slot.index)
         menu.exec(self.below(slot))
 
     def click_insert(self, slot):
@@ -355,7 +378,8 @@ class ChannelStrip(QFrame):
         elif self.kind == "bus":
             bus = model.groups.get(self.key, GroupBus())
             name, color, icon, gain, pan = view.bus_name(self.key), palette_color(3), "bus", bus.gain_db, 0
-            self.output.show_text("Stereo Out" if bus.output is None else view.bus_name(bus.output))
+            self.output.show_text(view.bus_name(bus.output) if bus.output is not None else
+                                  "Stereo Out" if bus.output_pair is None else f"Out {bus.output_pair + 1}–{bus.output_pair + 2}")
             self.mute.setChecked(bus.mute)
         elif self.kind == "vca":
             vca = view.vca(self.key)

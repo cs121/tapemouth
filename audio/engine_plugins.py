@@ -39,7 +39,8 @@ def register(samples, path):
     """Only called after the user chose a local file. Return (plug-in, is it an instrument)."""
     path = Path(path).resolve(strict=True)
     if path.suffix.lower() not in SUFFIXES:
-        raise ValueError("Choose a VST3 plug-in or, on macOS, an Audio Unit (.component).")
+        raise ValueError("Choose a VST3 plug-in or, on macOS, an Audio Unit (.component)." if len(SUFFIXES) > 1
+                         else "Choose a VST3 plug-in (.vst3).")
     found = examine(shared(), path)
     PluginCatalog.of(samples).record(path, found)
     return enlist(samples, path, found[0]), found[0]["instrument"]
@@ -84,6 +85,7 @@ class Loaded:
     controls: list = field(default_factory=list)  # {id, name, value, automatable} of every control
     programs: list = field(default_factory=list)  # settings that come with the plug-in
     sidechain: bool = False
+    midi: bool = False
     outputs: list = field(default_factory=list)  # names of the outputs of an instrument
     dropped: bool = False
 
@@ -172,7 +174,8 @@ class PluginRack:
             self.process.ask(PLUGIN_DROP, Message().key(key))
             raise ValueError(f"{spec.name} is not {'an instrument' if instrument else 'an effect'}.")
         loaded = Loaded(key, info["latency"], instrument, self.process, controls=info["parameters"],
-                        programs=info["programs"], sidechain=info["sidechain"], outputs=distinct(info["outputs"][:MAX_OUTPUTS]))
+                        programs=info["programs"], sidechain=info["sidechain"],
+                        midi=info.get("midi", False), outputs=distinct(info["outputs"][:MAX_OUTPUTS]))
         if spec.state:
             loaded.write_state(spec.state)
         elif spec.parameters:  # projects from before plug-ins kept their complete state

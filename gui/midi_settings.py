@@ -13,6 +13,7 @@ class MidiSettings(BaseModel):
     channel: int = Field(default=1, ge=1, le=16)
     thru: bool = False
     mpe: bool = False
+    mcu: bool = False
 
     @classmethod
     def load(cls, path):
@@ -34,6 +35,7 @@ def edit_midi_settings(parent, path):
     mpe = QCheckBox("Keyboard sends MPE")
     mpe.setToolTip("Every note has its own bend, pressure and slide. The keyboard sends them on channels 2 to 16\n"
                    "with a bend range of 48 semitones, as MPE has it.")
+    mcu = QCheckBox("Mackie Control (MCU) surface mode")
     status = QLabel()
     status.setWordWrap(True)
     try:
@@ -44,6 +46,7 @@ def edit_midi_settings(parent, path):
     channel.setValue(settings.channel)
     thru.setChecked(settings.thru)
     mpe.setChecked(settings.mpe)
+    mcu.setChecked(settings.mcu)
 
     def refresh():
         for combo, saved, enumerate_ports in ((inputs, settings.input, input_ports),
@@ -65,7 +68,7 @@ def edit_midi_settings(parent, path):
 
     def save():
         selected = MidiSettings(input=inputs.currentData(), output=outputs.currentData(),
-                                channel=channel.value(), thru=thru.isChecked(), mpe=mpe.isChecked())
+                                channel=channel.value(), thru=thru.isChecked(), mpe=mpe.isChecked(), mcu=mcu.isChecked())
         try:
             atomic_write(path, selected.model_dump_json().encode("utf-8"))
         except OSError as exc:
@@ -78,6 +81,7 @@ def edit_midi_settings(parent, path):
     form.addRow("Output channel", channel)
     form.addRow("Note Thru", thru)
     form.addRow("Expression", mpe)
+    form.addRow("Control Surface", mcu)
     refresh_button = QPushButton("Refresh Devices")
     refresh_button.clicked.connect(refresh)
     form.addRow(refresh_button)

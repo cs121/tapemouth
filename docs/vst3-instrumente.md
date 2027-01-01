@@ -58,7 +58,7 @@ In Tapemouth stehen die Effekte im Menü jedes Insert-Slots unter **Tapemouth VS
 - **Motion FX** hat ein Feld mit je einem Effekt für **Across** und **Upward**: Filter, Echo, Hall, Repeat, Flanger und weitere. Ziehen bewegt beide zugleich, **Path** führt den Punkt im Songtempo auf einer Bahn. In der linken unteren Ecke bleibt der Klang unberührt. Ohne Verzögerung.
 - **Script FX** ist ein Effekt aus Text. Er wird für jedes Sample gerechnet, **Run** oder Strg+Eingabe übernimmt Änderungen im laufenden Song. [Sprache](#script-fx).
 
-Voice Tuner, Chord Vocoder und Beat Bender nehmen in Hosts, die MIDI an Effekte senden, auch Noten an: gehaltene Töne geben die Zieltöne oder den Akkord vor, beim Beat Bender löst C1 (MIDI 36) bis G♯1 je eine Wirkung aus. Stompboxes folgt dem Modulationsrad und dem Druck. Tapemouth selbst schickt derzeit kein MIDI an Insert-Slots.
+Voice Tuner, Chord Vocoder und Beat Bender nehmen in Hosts, die MIDI an Effekte senden, auch Noten an: gehaltene Töne geben die Zieltöne oder den Akkord vor, beim Beat Bender löst C1 (MIDI 36) bis G♯1 je eine Wirkung aus. Stompboxes folgt dem Modulationsrad und dem Druck. In Tapemouth wählt **MIDI Input** im Menü des Insert-Slots die Instrumentenspur, deren Noten und Live-Tasten den Effekt steuern.
 
 ### Script FX
 

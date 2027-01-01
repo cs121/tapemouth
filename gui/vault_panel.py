@@ -17,6 +17,7 @@ from audio.cancellation import check_cancelled
 from audio.buffer_playback import BufferPlayback
 from audio.midi import MidiInput, MidiOutput, input_ports, output_ports, resolve_port, take_events
 from audio.renderer import waveform
+from audio.samples.sample_loader import AUDIO_FILTER
 from audio.synthesis.vault_performance import VaultPlayer, prepare_calls
 from gui.parameter_panel import ParameterPanel
 from gui.live_render import LiveRender
@@ -450,8 +451,7 @@ class VaultPanel(QDialog):
             self.update_playing_sound()
 
     def import_bank(self):
-        filenames, _ = QFileDialog.getOpenFileNames(self, "Import call recordings",
-                                                    filter="Audio (*.wav *.aiff *.aif *.flac)")
+        filenames, _ = QFileDialog.getOpenFileNames(self, "Import call recordings", filter=AUDIO_FILTER)
         if not filenames:
             return
         if len(self.bank) + len(filenames) > MAX_CALL_SAMPLES:

@@ -7,6 +7,13 @@
 #include <memory>
 #include <vector>
 
+struct StreamReader;
+
+constexpr int kMaxEffectDelay = 32000;
+constexpr int kHeldRing = 32768;      // > kMaxEffectDelay
+constexpr int kMaxRouteDelay = 65000;
+constexpr int kStripRing = 65536;     // > kMaxRouteDelay + kQuantum (128)
+
 struct Point {
     double frame, value;
 };
@@ -37,7 +44,7 @@ struct IrStep {
 
 // One insert. `delay` holds the signal back until the key track has caught up, `key_delay` holds the key back.
 struct Effect {
-    int kind = 0, key = -1, delay = 0, key_delay = 0, latency = 0;
+    int kind = 0, key = -1, delay = 0, key_delay = 0, latency = 0, midi = -1;
     Node* node = nullptr;
     std::vector<Param> params;
     Param mix;
@@ -49,14 +56,22 @@ struct Effect {
 // Something that sounds at a place on the timeline: a pass of a region, a drum stroke, or without audio a note for the
 // instrument or plug-in. `reach` is the latest end of this and all earlier events. `turn` counts the strokes of a key,
 // `tied` continues the note before, `touch` is the Control that belongs to this note alone.
-struct Event {
+struct WireEvent {
     int64_t start, frames, gate, reach;
     const float* audio;
     double left, right, velocity;
     double in_length, in_at, in_power, out_length, out_at, out_power;
     int64_t cut, pitch, turn, control, articulation, tied, touch;
+    double rate;
+    int64_t source_frames;
+    int64_t stretch_mode;  // 0 = normal/tape varispeed, 1 = real-time pitch-preserving Hann OLA
 };
-static_assert(sizeof(Event) == 21 * 8);
+static_assert(sizeof(WireEvent) == 24 * 8);
+
+struct Event : WireEvent {
+    const StreamReader* stream = nullptr;
+    int64_t stream_offset = 0;
+};
 
 // Pitch bend in semitones, wheel depth, level, and the controllers of a plug-in during one pass of a MIDI region.
 // For a single note (MPE) `depth` is the pressure and `level` the slide, both from 0 to 1.
@@ -106,6 +121,8 @@ struct Channel {
     uint64_t structure = 0;
     std::shared_ptr<const Events> events;
     int source = 0;  // 0 plays recordings only, 1 the synthesizer and the sampler, 2 a plug-in
+    int midi_channel = 1;
+    int output_pair = -1;  // hardware stereo output pair index for buses, or -1 for Stereo Out
     Synth synth{};
     const Wavetable* tables[2]{};
     const SampleMap* samples = nullptr;

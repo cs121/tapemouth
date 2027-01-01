@@ -15,7 +15,7 @@ from audio.calibration import measure
 from audio.samples.sample_loader import SampleLibrary
 from audio.devices import AudioSettings
 from audio.engine_plugins import registry
-from audio.engine_process import EVENTS, GRAPH, EngineProcess, shared
+from audio.engine_process import EVENTS, GRAPH, PATCH, EngineProcess, shared
 from audio.engine_graph import Compiler
 from audio.engine_session import EngineSession, render_mix
 from audio.recording import BUFFER_SECONDS, DiskTake
@@ -39,11 +39,11 @@ def test_only_changes_reach_the_engine(desk, monkeypatch):
     view.play()
     desk.wait()
     desk.pull(0.1)
-    sent, ask = [], EngineProcess.ask
-    monkeypatch.setattr(EngineProcess, "ask", lambda self, request, *args: (sent.append(request), ask(self, request, *args))[1])
+    sent, send = [], EngineProcess.send
+    monkeypatch.setattr(EngineProcess, "send", lambda self, request, *args: (sent.append(request), send(self, request, *args))[1])
     view.change(lambda: setattr(view.model.tracks[0], "gain_db", -3), live=True)
     desk.pull(0.1)
-    assert EVENTS not in sent and sent.count(GRAPH) >= 1
+    assert EVENTS not in sent and (sent.count(PATCH) >= 1 or sent.count(GRAPH) >= 1)
     view.change(lambda: setattr(view.model.tracks[1].clips[0], "beat", 2))
     desk.pull(0.1)
     assert sent.count(EVENTS) == 1

@@ -8,13 +8,63 @@ Tapemouth steht unter der [GNU Affero General Public License, Version 3](LICENSE
 | [Steinberg ASIO SDK](https://github.com/audiosdk/asio), in JUCE enthalten | GPLv3 | ASIO-Treiber unter Windows |
 | [Steinberg VST3 SDK](https://github.com/steinbergmedia/vst3sdk), in JUCE enthalten | MIT | VST3-Plug-ins |
 | [PySide6 / Qt](https://www.qt.io) | LGPL-3.0 | Oberfläche |
+| [Qt Virtual Keyboard](https://doc.qt.io/qt-6/qtvirtualkeyboard-index.html) | GPL-3.0, nicht LGPL | Bildschirmtastatur. PyInstaller nimmt sie mit Qt in das Windows-Paket auf (`Qt6VirtualKeyboard.dll`, `qtvirtualkeyboardplugin.dll`), Tapemouth ruft sie nicht auf |
 | [Verovio](https://www.verovio.org) | LGPL-3.0 | Notensatz |
+| Schriften [Bravura](https://github.com/steinbergmedia/bravura), [Leipzig](https://github.com/rism-digital/leipzig) und Tinos, in Verovio enthalten | SIL Open Font License 1.1 | Notenzeichen und Text in Partituren |
 | NumPy, SciPy | BSD und weitere freie Lizenzen | Berechnungen |
+| OpenBLAS mit LAPACK und GCC-Laufzeit, in NumPy und SciPy enthalten | BSD, GCC-Laufzeit GPL-3.0 mit Laufzeitausnahme | Lineare Algebra |
 | python-soundfile, Uvicorn | BSD | Audiodateien, lokale API |
+| [libsndfile](https://github.com/libsndfile/libsndfile), mit python-soundfile geliefert | LGPL-2.1 | Lesen und Schreiben von Audiodateien |
+| [LAME](https://lame.sourceforge.io) und [mpg123](https://www.mpg123.de), in libsndfile enthalten | LGPL-2.0 oder später, LGPL-2.1 | MP3 schreiben und lesen |
+| FLAC, Ogg, Vorbis, Opus, in libsndfile enthalten | BSD | weitere Audioformate |
 | FastAPI, Pydantic, PyQtGraph, pyloudnorm | MIT | API, Datenmodelle, Kurven, Lautheit |
+| CET-Farbtabellen von Peter Kovesi, in PyQtGraph enthalten | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | Farbverläufe |
 | [ONNX Runtime](https://onnxruntime.ai) | MIT | Rechnet das Modell für **Separate into Stems** |
+| [Python](https://www.python.org) mit OpenSSL, libffi und weiteren Bibliotheken | PSF-2.0, Apache-2.0, MIT und weitere | Laufzeit |
+| [PyInstaller](https://pyinstaller.org) | GPL-2.0 oder später mit Ausnahme für gepackte Programme | Startprogramm des Pakets |
 
-Die Lizenztexte liegen dem Windows-Paket im Ordner `_internal/licenses` bei. Qt, PySide6 und Verovio sind dort als eigene Dateien enthalten und lassen sich austauschen. Ihren Quelltext gibt es bei den verlinkten Projekten.
+Die Lizenztexte liegen dem Paket im Ordner `_internal/licenses` bei, auch die der hier nicht einzeln genannten Python-Pakete. Der Text der SIL Open Font License steht in `_internal/verovio/data/fonts/Tinos-OFL.txt`. Qt, PySide6, Verovio und libsndfile sind als eigene Dateien enthalten und lassen sich austauschen. Ihren Quelltext gibt es bei den verlinkten Projekten.
+
+### Bibliotheken in JUCE
+
+Je nach Programmteil sind zlib (Zlib), HarfBuzz (MIT), SheenBidi (Apache-2.0), LunaSVG und PlutoVG (MIT), libpng (libpng-2.0), jpeglib (IJG), WebP (BSD) sowie FLAC, Ogg, Vorbis und Opus (BSD) eingebunden. Das [Inventar von JUCE](https://github.com/juce-framework/JUCE/blob/9.0.7/JUCE.spdx.json) nennt Versionen und Fundorte.
+
+This software is based in part on the work of the Independent JPEG Group.
+
+Lizenztext von libFLAC, der im Ordner `_internal/licenses` fehlt:
+
+```text
+libFLAC - Free Lossless Audio Codec library
+Copyright (C) 2000-2009  Josh Coalson
+Copyright (C) 2011-2023  Xiph.Org Foundation
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+- Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+
+- Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+- Neither the name of the Xiph.Org Foundation nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE FOUNDATION OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
 
 ## Klänge
 

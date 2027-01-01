@@ -241,7 +241,8 @@ def write_midi(arrangement, rows=None):
     for row, track in enumerate(arrangement.tracks):
         if track.kind != "instrument" or (rows is not None and row not in rows):
             continue
-        channel = 9 if track.instrument.kind == "drums" else (len(chunks) - 1) % 9
+        channel = track.midi_channel - 1 if track.midi_channel != 1 else (
+            9 if track.instrument.kind == "drums" else (len(chunks) - 1) % 9)
         events = [(0, 0, meta(3, track.name.encode()))]
         mpe = any(note.touch is not None for clip in track.clips if not clip.mute for note in clip.notes)
         if mpe:

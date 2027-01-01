@@ -135,7 +135,8 @@ def test_desktop_drone_module_creates_and_edits_layers(tmp_path, monkeypatch):
     monkeypatch.setattr(window.preview, "start_output", lambda rate, channels, cb, finished:
                         played.append((len(cb.__self__.audio), rate, cb.__self__.loop)))
     try:
-        modules = next(action.menu() for action in window.menuBar().actions() if action.text() == "&Sound")
+        menu_actions = window.menuBar().actions()
+        modules = next(action.menu() for action in menu_actions if action.text() == "&Sound")
         assert "Euclidean Drone…" in [action.text() for action in modules.actions()]
         assert "euclidean-drone" not in [window.generators.item(row).data(Qt.ItemDataRole.UserRole)
                                         for row in range(window.generators.count())]

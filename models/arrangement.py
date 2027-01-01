@@ -13,8 +13,8 @@ from models.processing import MAX_OUTPUTS, Effect, ExternalPlugin
 from models.slice_kit import SliceKit
 
 MAX_TRACKS = 128
-MAX_CLIPS = 256
-MAX_NOTES = 8192
+MAX_CLIPS = 1024
+MAX_NOTES = 65536
 MAX_CONTROL_POINTS = 20000
 CONTROLS = ("pitch_bend", "modulation", "aftertouch", "expression", "breath")
 NEUTRAL = {"expression": 1.0}  # where a controller rests, 0 for all others
@@ -26,7 +26,7 @@ MAX_MARKERS = 128
 MAX_ARRANGEMENT_SECONDS = 7200
 MAX_START_BEAT = 16000  # 4000 bars of 4/4
 MIN_EDIT_LENGTH = 0.001
-MAX_AUTOMATION_POINTS = 1024
+MAX_AUTOMATION_POINTS = 16384
 MAX_AUTOMATION_BEAT = MAX_START_BEAT + (MAX_ARRANGEMENT_SECONDS + 5) * 5
 MAX_SAMPLE_EDITS = 64
 MAX_TAKES = 32
@@ -453,6 +453,7 @@ class AudioTrack(Model):
     alternative: int = Field(0, ge=0, description="Index of the active alternative")
     kind: Literal["audio", "instrument"] = "audio"
     uid: str = Field("", pattern=r"^(?:[a-f0-9]{32})?$", description="Set once the track feeds a side chain or holds a plug-in")
+    midi_channel: int = Field(1, ge=1, le=16, description="MIDI output channel (1-16) for software instruments")
     instrument: Instrument | None = None
     color: int | None = Field(None, ge=0, lt=64)
     icon: str = Field("", max_length=20)
@@ -492,6 +493,12 @@ class AudioTrack(Model):
     def has_pads(self):
         plugin = self.plugin_instrument
         return self.kind == "instrument" and plugin is not None and plugin.enabled and plugin.name in PAD_PLUGINS
+
+    @property
+    def is_multi_out_plugin(self):
+        plugin = self.plugin_instrument
+        return (self.kind == "instrument" and plugin is not None and plugin.enabled
+                and (self.has_pads or len(plugin.outputs) > 1))
 
     @property
     def mixer_groups(self):
@@ -569,6 +576,7 @@ class GroupBus(Model):
     name: str = Field("", max_length=40)
     mute: bool = False
     output: GroupID | None = Field(None, description="Bus that it feeds instead of the stereo output")
+    output_pair: int | None = Field(None, ge=0, le=30, description="Hardware stereo output pair (even channel index), or None for Stereo Out")
 
 
 class VcaFader(Model):

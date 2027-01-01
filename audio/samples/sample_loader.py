@@ -14,6 +14,8 @@ from services.storage import atomic_write, replace_file, sounds_root
 
 FORMATS = {"WAV", "WAVEX", "AIFF", "FLAC", "OGG", "MP3"}
 AUDIO_SUFFIXES = (".wav", ".aif", ".aiff", ".flac", ".ogg", ".mp3")
+AUDIO_FILTER = f"Audio ({' '.join(f'*{suffix}' for suffix in AUDIO_SUFFIXES)})"
+AUDIO_MIDI_FILTER = f"Audio and MIDI ({' '.join(f'*{suffix}' for suffix in (*AUDIO_SUFFIXES, '.mid', '.midi'))})"
 OVERVIEW_BLOCKS = 4000
 MAX_BYTES = 64 * 1024 * 1024
 MAX_SAMPLE_SECONDS = 30
@@ -42,7 +44,12 @@ def validate_arrangement_audio(handle):
     for block in handle.blocks(blocksize=65536, dtype="float32", always_2d=True):
         validate_audio(block)
         frames_read += len(block)
-    if frames_read != handle.frames:
+    if handle.format == "MP3":
+        limit = min(MAX_SOURCE_FRAMES, handle.samplerate * MAX_ARRANGEMENT_SECONDS)
+        if not 0 < frames_read <= limit:
+            seconds = limit / handle.samplerate
+            raise ValueError(f"Use a nonempty audio file up to {seconds:g} seconds at this sample rate.")
+    elif frames_read != handle.frames:
         raise ValueError("The audio file ended before its declared duration.")
 
 
@@ -164,12 +171,16 @@ class SampleLibrary:
             block_size = max(1, ceil(audio.frames / OVERVIEW_BLOCKS))
             batch_size = block_size * max(1, 262144 // block_size)
             peaks = []
+            total_frames = 0
             for batch in audio.blocks(blocksize=batch_size, dtype="float32", always_2d=True):
+                total_frames += len(batch)
                 starts = np.arange(0, len(batch), block_size)
                 lows = np.minimum.reduceat(batch, starts, axis=0).min(axis=1)
                 highs = np.maximum.reduceat(batch, starts, axis=0).max(axis=1)
                 peaks.append(np.column_stack((lows, highs)))
-            return audio.frames / audio.samplerate, np.clip(np.concatenate(peaks), -1, 1)
+            if not peaks:
+                raise ValueError("Sample contains no audio.")
+            return total_frames / audio.samplerate, np.clip(np.concatenate(peaks), -1, 1)
 
 
 

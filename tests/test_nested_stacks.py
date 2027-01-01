@@ -19,7 +19,9 @@ RATE = 48000
 
 def test_buses_feed_each_other_in_time(tmp_path):
     workstation = Workstation(tmp_path / "data")
-    sound = 0.1 * np.random.default_rng(1).uniform(-1, 1, (RATE, 2))
+    spectrum = np.fft.rfft(np.random.default_rng(1).uniform(-1, 1, (RATE, 2)), axis=0)
+    spectrum[10000:] = 0  # a limiter that looks between the samples dampens the highest octave
+    sound = 0.1 * np.fft.irfft(spectrum, RATE, axis=0)
     sf.write(tmp_path / "noise.wav", sound, RATE, subtype="FLOAT")
     sample = workstation.samples.import_file(tmp_path / "noise.wav")
 
@@ -34,7 +36,8 @@ def test_buses_feed_each_other_in_time(tmp_path):
     # Every way takes its own time, and all of them meet: a limiter inside, one outside, and a track without any.
     late = [new_effect("limiter")]
     mixed = rendered({"B": inner.model_copy(update={"effects": late}), "A": outer.model_copy(update={"effects": late})}, "B", "A", None)
-    np.testing.assert_allclose(mixed[:RATE], plain[:RATE] * 1.75, atol=2e-4)
+    inside = slice(100, RATE - 100)  # not its hard edges
+    np.testing.assert_allclose(mixed[inside], plain[inside] * 1.75, atol=5e-4)
     assert not rendered({"B": inner, "A": outer.model_copy(update={"mute": True})}, "B").any()
     chain = {key: GroupBus(output=after) for key, after in zip("PCAG", "CAG")} | {"G": GroupBus()}
     np.testing.assert_allclose(rendered(chain, "P"), plain, atol=1e-5)

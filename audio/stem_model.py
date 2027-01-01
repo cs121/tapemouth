@@ -90,6 +90,13 @@ def apart(data, run, progress=lambda share: None):
     return parts
 
 
+def select_providers(available):
+    """Choose the best available ONNX Runtime execution provider, falling back to CPU."""
+    preferred = ("CUDAExecutionProvider", "DmlExecutionProvider", "CoreMLExecutionProvider", "CPUExecutionProvider")
+    chosen = [provider for provider in preferred if provider in available]
+    return chosen or ["CPUExecutionProvider"]
+
+
 def work(folder):
     """The other process: read mix.npy, write one file for every stem and print how far it is."""
     folder = Path(folder)
@@ -100,7 +107,15 @@ def work(folder):
     options.add_session_config_entry("session.intra_op.allow_spinning", "0")  # waiting threads leave the processor to others
     options.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_DISABLE_ALL  # takes five gigabytes and gains nothing
     options.enable_cpu_mem_arena = False  # would keep four more
-    session = onnxruntime.InferenceSession((folder / "model.txt").read_text(encoding="utf-8"), options, providers=["CPUExecutionProvider"])
+    model_path = (folder / "model.txt").read_text(encoding="utf-8")
+    available = onnxruntime.get_available_providers() if hasattr(onnxruntime, "get_available_providers") else ()
+    providers = select_providers(available)
+    try:
+        session = onnxruntime.InferenceSession(model_path, options, providers=providers)
+    except Exception:
+        if providers == ["CPUExecutionProvider"]:
+            raise
+        session = onnxruntime.InferenceSession(model_path, options, providers=["CPUExecutionProvider"])
     rate = int((folder / "rate.txt").read_text())
     mix = np.load(folder / "mix.npy")
     parts = apart(resampled(mix, rate, RATE), lambda x: session.run(["stems"], {"mix": x})[0], lambda share: print(f"{share:.4f}", flush=True))

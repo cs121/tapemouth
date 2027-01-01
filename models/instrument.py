@@ -17,7 +17,8 @@ Source = Literal["envelope 2", "lfo 1", "lfo 2", "velocity", "key", "wheel", "ra
 Target = Literal["pitch", "pitch 2", "shape 1", "shape 2", "warp 1", "warp 2", "mix", "fm", "noise", "cutoff", "cutoff 2",
                  "resonance", "drive", "volume", "pan", "morph"]
 WAVETABLES = ("Basic Shapes", "Pulse Width", "Harmonic Sweep", "Resonant Saw", "Vowels", "Choir", "Digital FM", "Metal",
-              "Organ", "Glass", "Growl", "Sync Sweep", "Hollow", "Spectral", "Digital Dust", "Bright Stack")
+              "Organ", "Glass", "Growl", "Sync Sweep", "Hollow", "Spectral", "Digital Dust", "Bright Stack",
+              "Bowed String", "Brass Bell", "Woodwind Reed", "Electric Piano")
 DRAWN = "drawn:"  # up to eight spectra, 32 harmonics each, a hexadecimal digit per harmonic
 TABLE = "|".join((*WAVETABLES, "[a-f0-9]{64}", f"{DRAWN}[a-f0-9]{{32}}(?:-[a-f0-9]{{32}}){{0,7}}"))
 

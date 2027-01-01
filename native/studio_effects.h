@@ -347,14 +347,15 @@ struct VintageEqNode : Node {
 };
 
 // Amplifier and loudspeaker for guitars. Option 1 clean, 2 crunch, 3 lead, 4 bass.
-// Parameters: gain, bass, middle, treble, output level, 1 with loudspeaker.
+// Parameters: gain, bass, middle, treble, output level, 1 with loudspeaker. Supports optional Cabinet IR.
 struct AmpNode : Node {
     int style;
     double first = 1, second = 1, level = 1, direct[2]{};
-    bool speaker = true;
+    bool speaker = true, use_ir = false;
     Biquad tight, voice, bass, middle, treble, box[5];
     BiquadState states[10];
     Oversampler over{4};
+    std::unique_ptr<Convolver> cab;
     AmpNode(double rate, int style) : Node(kAmp, rate, Oversampler::delay(4)), style(std::clamp(style, 1, 4)) {
         const bool low = this->style == 4;
         static constexpr double kTight[] = {60, 110, 160, 30}, kVoice[] = {700, 900, 1100, 500}, kLift[] = {1, 4, 7, 2};
@@ -367,6 +368,17 @@ struct AmpNode : Node {
         box[4] = Biquad::design(Shape::Lowpass, low ? 3400 : 4700, rate, 0.75);
     }
     bool discrete(int index) const override { return index == 5; }
+    void enable_ir() {  // non-audio thread only
+        if (!cab) cab = std::make_unique<Convolver>(rate);
+    }
+    void respond(const Ir* ir) override {
+        if (!cab) { use_ir = false; return; }
+        if (ir != cab->next) {
+            cab->next = ir;
+            use_ir = ir != nullptr;
+            if (!use_ir) cab->reset();
+        }
+    }
     void update(const double* p, Moment) override {
         static constexpr double kFrom[] = {0, 10, 20, 0}, kRange[] = {24, 28, 34, 30};
         const double gain = kFrom[style - 1] + kRange[style - 1] * p[0];
@@ -384,7 +396,8 @@ struct AmpNode : Node {
         });
         states[2].run(bass, x, n), states[3].run(middle, x, n), states[4].run(treble, x, n);
         if (speaker) {
-            for (int b = 0; b < 5; ++b) states[5 + b].run(box[b], x, n);
+            if (use_ir && cab && cab->next) cab->run(x, n);
+            else for (int b = 0; b < 5; ++b) states[5 + b].run(box[b], x, n);
         }
         for (int i = 0; i < 2 * n; ++i) {
             double& still = direct[i & 1];

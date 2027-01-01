@@ -19,10 +19,12 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 NAME = "aether-engine.exe" if os.name == "nt" else "aether-engine"
 MAGIC = 0x41455247
+PROTOCOL_VERSION = 3
 TIMEOUT = 60
 (CREATE, CLOSE, EVENTS, RESPONSE, DROP, GRAPH, COMMAND, RENDER, PLAY, HALT, DEVICES, DEVICE, SOUND, PLUGIN_SCAN,
  PLUGIN_LOAD, PLUGIN_STATE, PLUGIN_EDITOR, PLUGIN_DROP, LATENCY, PLUGIN_PARAMETERS, FEED, FEED_STOP,
- INPUT, DESCRIBE, PANEL, LISTEN, ADVANCE, SAMPLES, WAVETABLE, PLUGIN_PROGRAM, INSPECT, PING) = range(1, 33)
+ INPUT, DESCRIBE, PANEL, LISTEN, ADVANCE, SAMPLES, WAVETABLE, PLUGIN_PROGRAM, INSPECT,
+ RECORD_START, RECORD_STOP, PATCH, PING) = range(1, 36)
 TOUCH = np.dtype([("plugin", "<u8"), ("what", "<i8"), ("control", "<i8"), ("value", "<f8")])
 BEGIN, CHANGE, END, LATENCY_CHANGED = range(4)  # what happened in the window of a plug-in
 LEVELS = 548
@@ -107,11 +109,13 @@ class EngineProcess:
         self.closed = False
         self.on_failure = None
         self.on_input = None  # called with (InputBlock) on the thread of this connection
+        self.on_record_status = None  # called with (RecordStatus) while recording natively in C++
         self.device = None  # what the open device reported
         self.opened = None  # the settings it was opened with, None once it has to be opened again
         self.last_words = b""  # what the engine wrote when it crashed
         self.touches = deque(maxlen=4096)  # (plug-in, what, control, value) until the application looks
         self.loss = None  # why the device stopped, until the application has reacted
+        self.transport_toggles = 0
         path = binary()
         if not path.is_file():
             raise EngineError("The audio engine is missing. Run python native/build.py.")
@@ -132,9 +136,17 @@ class EngineProcess:
                 raise EngineError("The audio engine did not start.") from exc
         self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.socket.settimeout(None)
-        if self.receive(4 + len(token)) != struct.pack("<I", MAGIC) + token.encode():
+        handshake = self.receive(8 + len(token))
+        magic, version = struct.unpack_from("<II", handshake, 0)
+        if magic != MAGIC or handshake[8:] != token.encode():
             self.process.kill()
             raise EngineError("Another program answered in place of the audio engine.")
+        if version != PROTOCOL_VERSION:
+            self.process.kill()
+            raise EngineError(
+                f"Audio engine binary is out of date (protocol {version}, expected {PROTOCOL_VERSION}). "
+                "Run python native/build.py."
+            )
         self.thread = Thread(target=self.listen, name="AetherForge engine", daemon=True)
         self.thread.start()
 
@@ -175,6 +187,11 @@ class EngineProcess:
                     self.opened, self.loss = None, Unpacked(payload).text()
                 elif status == 4:
                     self.touches.extend(np.frombuffer(payload, TOUCH).tolist())
+                elif status == 5:
+                    if self.on_record_status is not None:
+                        self.on_record_status(RecordStatus(payload))
+                elif status == 6:
+                    self.transport_toggles += 1
                 elif status:
                     self.failure = Unpacked(payload).text()
                 else:
@@ -240,11 +257,14 @@ class EngineProcess:
         """Channel names and buffer sizes of a device. With `panel` its own settings window opens."""
         return json.loads(self.ask(PANEL if panel else DESCRIBE, Message().text(driver).text(name).whole(source), 600).text())
 
-    def advance(self, frames, sound=None):
+    def advance(self, frames, sound=None, output_channels=None):
         """Run the device "Manual" for some frames, record `sound` with it and return what it played."""
         sound = np.zeros((frames, 0), np.float32) if sound is None else np.asarray(sound, np.float32)
-        answer = self.ask(ADVANCE, Message().whole(frames, sound.shape[1]).array(sound, "<f4"), 600)
-        return np.frombuffer(answer.view, "<f4", answer.whole(), answer.at).reshape(-1, (self.device or {}).get("open_outputs", 2))
+        message = Message().whole(frames, sound.shape[1]).array(sound, "<f4")
+        if output_channels is None:
+            output_channels = (self.device or {}).get("open_outputs", 2)
+        answer = self.ask(ADVANCE, message.whole(output_channels), 600)
+        return np.frombuffer(answer.view, "<f4", answer.whole(), answer.at).reshape(-1, output_channels)
 
     def close_device(self):
         self.open_device(rate=0)
@@ -276,6 +296,20 @@ class InputBlock:
         stamp, song, rolling, self.lost, width, count = struct.unpack_from("<6q", payload)
         self.data = np.frombuffer(payload, "<f4", count, 48).reshape(-1, width)
         self.end = stamp, song, bool(rolling)
+
+
+class RecordStatus:
+    """Progress and per-channel peak snapshot from the C++ WAV writer."""
+
+    def __init__(self, payload):
+        unpacked = Unpacked(payload)
+        self.frames = unpacked.whole()
+        self.has_begin = bool(unpacked.whole())
+        self.begin = unpacked.real()
+        self.overflow = bool(unpacked.whole())
+        self.problem = unpacked.text()
+        width = unpacked.whole()
+        self.peaks = np.frombuffer(unpacked.view, "<f4", width, unpacked.at).copy()
 
 
 class Unpacked:
@@ -337,6 +371,15 @@ def plugin_touches():
     while process is not None and process.touches:
         found.append(process.touches.popleft())
     return found
+
+
+def transport_toggle_requested():
+    """True if a VST3 plug-in window requested Play/Stop via Spacebar since the last call."""
+    process = _shared
+    if process is None or process.transport_toggles <= 0:
+        return False
+    process.transport_toggles -= 1
+    return True
 
 
 def shared():

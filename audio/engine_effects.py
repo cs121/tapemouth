@@ -51,7 +51,7 @@ def latency(kind, rate, option):
     if kind in (COMPRESSOR, GATE):
         return 48
     if kind == LIMITER:
-        return (max(3, round(rate * 0.003)) | 1) - 1 + 32
+        return (max(3, round(rate * 0.003)) | 1) - 1 + 32 + (20 if option > 1 else 0)
     if kind == DRIVE:
         return 20 if option > 1 else 0
     if kind in (VINTAGE_EQ, AMP):
@@ -73,11 +73,12 @@ class EffectSpec:
     key: int = -1
     delay: int = 0
     key_delay: int = 0
+    midi: int = -1
     steers: list = field(default_factory=list)  # (control of the plug-in, frames, values)
 
     def write(self, message):
         message.key(self.node).whole(self.kind, self.option).key(self.plugin)
-        message.whole(self.key, self.delay, self.key_delay, self.latency)
+        message.whole(self.key, self.delay, self.key_delay, self.latency, self.midi)
         write_param(message, self.mix)
         message.whole(len(self.params))
         for param in self.params:
@@ -190,15 +191,16 @@ def describe(effect, owner, clock, rate, automated=True):
             if index < len(effect.bands):
                 band = effect.bands[index]
                 params += [fixed(SHAPES[band.shape]), fixed(band.enabled),
-                           *(read(f"band{index}.{part}") for part in ("frequency", "gain_db", "q"))]
+                           *(read(f"band{index}.{part}") for part in ("frequency", "gain_db", "q", "dynamic_db", "threshold"))]
             else:
-                params += [fixed(SHAPES["peak"]), fixed(0), fixed(1000), fixed(0), fixed(0.71)]
+                params += [fixed(SHAPES["peak"]), fixed(0), fixed(1000), fixed(0), fixed(0.71), fixed(0), fixed(-18)]
     elif kind in (COMPRESSOR, GATE):
         fields = EFFECT_FIELDS[name]
         params = [read(part) if part in fields else fixed({"makeup_db": 0, "detector_hz": 20}.get(part, effect.parameter(part)))
                   for part in ("threshold", "ratio", "knee", "attack_ms", "release_ms", "makeup_db", "detector_hz")]
         option = style + 1 if kind == COMPRESSOR else 1
     elif kind == LIMITER:
+        option = 4 if effect.true_peak else 1
         params = [read("makeup_db"), read("threshold"), read("release_ms")]
     elif kind == TREMOLO:
         params = [read("rate"), read("amount")]
@@ -222,6 +224,8 @@ def describe(effect, owner, clock, rate, automated=True):
         option = style if kind == REVERB else style + 1
         params = [fixed(effect.speaker) if part == "speaker" else read(part, lambda x: DECAY * x) if (kind, part) == (REVERB, "time") else read(part)
                   for part in PLAIN[kind]]
+        if kind == AMP and effect.ir_sample_id:
+            responses = [(0.0, ("convolution", effect.ir_sample_id, 2.0, False, rate))]
     elif kind == HARDWARE:
         option = effect.round_trip
         params = [read("send_db"), read("return_db"), fixed(effect.send_output), fixed(effect.return_input), fixed(effect.mono_path)]

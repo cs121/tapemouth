@@ -10,52 +10,63 @@ from gui.spatial_mixer import SpatialDialog
 from gui.studio_dialogs import PlayersDialog, StackDialog, TimingDialog
 
 
-class Studio:
+class StudioController:
+    def __init__(self, view):
+        self.view = view
+
     def toggle_stack(self, key):
+        view = self.view
+
         def toggle():
-            bus = self.model.groups[key]
+            bus = view.model.groups[key]
             bus.collapsed = not bus.collapsed
-            if bus.collapsed and any(key in self.model.bus_path(self.model.tracks[i].group) for i, _ in self.selected_clips | {self.selection}
+            if bus.collapsed and any(key in view.model.bus_path(view.model.tracks[i].group) for i, _ in view.selected_clips | {view.selection}
                                      if i >= 0):
-                self.select(next(iter(self.timeline.shown_rows()), -1), -1)
-        self.change(toggle, live=True)
+                view.select(next(iter(view.timeline.shown_rows()), -1), -1)
+
+        view.change(toggle, live=True)
 
     def stack_level(self, key):
-        return float(max(channel_level(self.playback, ("bus", key))))
+        return float(max(channel_level(self.view.playback, ("bus", key))))
 
     def solo_stack(self, key, state):
+        view = self.view
+
         def solo():
-            for track in self.model.tracks:
-                if key in self.model.bus_path(track.group):
+            for track in view.model.tracks:
+                if key in view.model.bus_path(track.group):
                     track.solo = state
-        self.change(solo, live=True)
+
+        view.change(solo, live=True)
 
     def stack_menu(self, key, position):
-        menu = QMenu(self)
-        collapsed = self.model.groups[key].collapsed
+        view = self.view
+        menu = QMenu(view)
+        collapsed = view.model.groups[key].collapsed
         menu.addAction("Open Track Stack" if collapsed else "Close Track Stack", lambda: self.toggle_stack(key))
-        menu.addAction("Rename…", lambda: self.rename_target(("bus", key)))
+        menu.addAction("Rename…", lambda: view.rename_target(("bus", key)))
         menu.addAction("Edit Members…", lambda: self.open_studio(StackDialog, key))
-        menu.addAction("Flatten Stack", lambda: self.change(lambda: self.dissolve_stack(key)))
+        menu.addAction("Flatten Stack", lambda: view.change(lambda: self.dissolve_stack(key)))
         menu.exec(position)
 
     def dissolve_stack(self, key):
-        bus = self.model.groups[key]
+        model = self.view.model
+        bus = model.groups[key]
         outer = bus.output
         bus.stack, bus.collapsed, bus.output = False, False, None
-        for track in self.model.tracks:
+        for track in model.tracks:
             if track.group == key:
                 track.group = outer
-        for other in self.model.groups.values():
+        for other in model.groups.values():
             if other.output == key:
                 other.output = outer
 
     def gather_stacks(self):
         """Order the tracks so that those of a stack, with the stacks inside it, stand together."""
         tree = {}
-        for row, track in enumerate(self.model.tracks):
+        for row, track in enumerate(self.view.model.tracks):
             place = tree
-            for key in self.timeline.stack_path(row):
+            for key in self.view.timeline.stack_path(row):
                 place = place.setdefault(key, {})
             place[row] = track
 
@@ -63,51 +74,59 @@ class Studio:
             for item in place.values():
                 yield from flat(item) if isinstance(item, dict) else (item,)
 
-        self.model.tracks = list(flat(tree))
+        self.view.model.tracks = list(flat(tree))
 
     def create_stack(self):
-        if self.model.tracks:
+        if self.view.model.tracks:
             self.open_studio(StackDialog)
 
     def fill_studio(self, menu):
-        clip = self.clip()
+        view = self.view
+        clip = view.clip()
         menu.addAction("Tempo Track && Time Signatures…", lambda: self.edit_timing())
         menu.addAction("Session Players…", lambda: self.open_studio(PlayersDialog))
-        menu.addAction("Live Loops…", lambda: self.open_studio(LoopGrid)).setEnabled(bool(self.model.tracks))
-        menu.addAction("Track Stacks…", self.create_stack).setEnabled(bool(self.model.tracks))
+        menu.addAction("Live Loops…", lambda: self.open_studio(LoopGrid)).setEnabled(bool(view.model.tracks))
+        menu.addAction("Track Stacks…", self.create_stack).setEnabled(bool(view.model.tracks))
         menu.addSeparator()
         menu.addAction("Flex Time…", self.flex_time).setEnabled(clip is not None and not clip.is_midi)
         menu.addAction("Flex Pitch…", self.flex_pitch).setEnabled(clip is not None and not clip.is_midi)
         menu.addAction("Score…", self.score).setEnabled(clip is not None and clip.is_midi)
         menu.addSeparator()
         menu.addAction("Spatial Audio · Atmos / ADM…", lambda: self.open_studio(SpatialDialog)).setEnabled(
-            bool(self.model.tracks))
+            bool(view.model.tracks))
 
     def open_studio(self, dialog, *args):
-        if self.recording:
+        view = self.view
+        if view.recording:
             return
-        self.window.stop()
-        editor = dialog(self, *args)
+        view.window.stop()
+        editor = dialog(view, *args)
         editor.exec()
         editor.deleteLater()
 
     def edit_timing(self, beat=None):
-        self.open_studio(TimingDialog, self.playhead_beat() if beat is None else beat)
+        self.open_studio(TimingDialog, self.view.playhead_beat() if beat is None else beat)
 
     def flex_time(self):
-        if not self.recording and (clip := self.clip()) is not None and not clip.is_midi:
-            self.window.stop()
-            self.window.start("Detecting transients…", lambda: prepare_flex(self, clip),
+        view = self.view
+        if not view.recording and (clip := view.clip()) is not None and not clip.is_midi:
+            view.window.stop()
+            view.window.start("Detecting transients…", lambda: prepare_flex(view, clip),
                               lambda result: self.open_studio(FlexTimeDialog, result))
 
     def flex_pitch(self):
-        if not self.recording and (clip := self.clip()) is not None and not clip.is_midi:
-            self.window.stop()
-            self.window.start("Detecting pitches…", lambda: analyse(self, clip),
+        view = self.view
+        if not view.recording and (clip := view.clip()) is not None and not clip.is_midi:
+            view.window.stop()
+            view.window.start("Detecting pitches…", lambda: analyse(view, clip),
                               lambda result: self.open_studio(PitchDialog, result))
 
     def score(self):
-        if not self.recording and (clip := self.clip()) is not None and clip.is_midi:
-            self.window.stop()
-            self.window.start("Engraving score…", lambda: prepare_score(self.model, clip),
+        view = self.view
+        if not view.recording and (clip := view.clip()) is not None and clip.is_midi:
+            view.window.stop()
+            view.window.start("Engraving score…", lambda: prepare_score(view.model, clip),
                               lambda result: self.open_studio(ScoreDialog, result))
+
+
+Studio = StudioController

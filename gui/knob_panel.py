@@ -73,6 +73,7 @@ FIELDS = {
     "send_db": ("Send", decibels, "linear"), "return_db": ("Return", decibels, "linear"), "send_output": ("Send to", None, None),
     "return_input": ("Return from", None, None), "mono_path": ("Mono", None, None),
     "round_trip": ("Round Trip", lambda value: f"{value} smp", "linear"),
+    "true_peak": ("True Peak", None, None),
     # MIDI effects
     "arp_rate": ("Rate", None, None), "arp_order": ("Order", None, None), "octaves": ("Octaves", str, "linear"),
     "gate": ("Note Length", percent, "linear"), "chord": ("Chord", None, None), "shift": ("Transpose", semitones, "linear"),

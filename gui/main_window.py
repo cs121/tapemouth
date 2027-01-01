@@ -25,7 +25,7 @@ from audio.generators.registry import GENERATORS, RECIPE_GENERATORS, SOURCE_GENE
 from audio.devices import AudioSettings
 from audio.preview_manager import PreviewManager
 from audio.renderer import waveform
-from audio.samples.sample_loader import MAX_SAMPLE_SECONDS
+from audio.samples.sample_loader import AUDIO_FILTER, MAX_SAMPLE_SECONDS
 from audio.sound_instruments import INSTRUMENTS, sound_instrument
 from gui.arrangement_view import ArrangementView
 from gui.command_setup import TRANSPORT, build_commands, build_menus
@@ -81,7 +81,7 @@ class MainWindow(Help, ProjectSession, QMainWindow):
         self.history = []
         self.future = []
         self.clock = QTimer(self)
-        self.clock.setInterval(33)
+        self.clock.setInterval(16)
         self.clock.timeout.connect(self.tick)
         self.clock.start()
         self.job_clock = QTimer(self)
@@ -354,12 +354,15 @@ class MainWindow(Help, ProjectSession, QMainWindow):
         render.setIconSize(QSize(16, 16))
         render.setToolTip("Render without playing (Ctrl+R)")
         render.clicked.connect(lambda: self.render())
+        send = QPushButton("To Tracks")
+        send.setToolTip("Render this sound onto the Tracks workspace at the playhead (Ctrl+Shift+T)")
+        send.clicked.connect(self.send_to_tracks)
         lcd = Lcd()
         self.lcd_sound = lcd.add(QLabel(), "SOUND", 150)
         self.lcd_sound.setStyleSheet("font-size: 11pt;")
         self.lcd_length = lcd.add(QLabel("—"), "LENGTH", 84)
         self.lcd_format = lcd.add(QLabel("—"), "FORMAT", 96)
-        self.designer_transport = bar_row(segmented(*controls), lcd, render, spacing=10)
+        self.designer_transport = bar_row(segmented(*controls), lcd, segmented(render, send), spacing=10)
 
         def toggle(label, widget, tip):
             control = QPushButton(label)
@@ -484,6 +487,16 @@ class MainWindow(Help, ProjectSession, QMainWindow):
             self.arrangement.export_mix()
         else:
             self.export()
+
+    def send_to_tracks(self):
+        """Render the current Sound Designer sound directly onto the Tracks workspace at the playhead."""
+        try:
+            self.current()
+        except ValueError as exc:
+            self.fail(str(exc))
+            return
+        self.workspaces.setCurrentIndex(0)
+        self.arrangement.add_designer_sound()
 
     def configure_midi(self):
         changed = edit_midi_settings(self, self.workstation.root / "midi.json")
@@ -711,7 +724,7 @@ class MainWindow(Help, ProjectSession, QMainWindow):
         self.checkpoint()
 
     def import_sample(self):
-        filename, _ = QFileDialog.getOpenFileName(self, "Import sample", filter="Audio (*.wav *.aiff *.aif *.flac)")
+        filename, _ = QFileDialog.getOpenFileName(self, "Import sample", filter=AUDIO_FILTER)
         if filename:
             path = Path(filename)
             self.start("Importing sample…",
@@ -773,7 +786,7 @@ class MainWindow(Help, ProjectSession, QMainWindow):
     def import_sample_source(self):
         if not self.select_sample_layer():
             return
-        filename, _ = QFileDialog.getOpenFileName(self, "Import source", filter="Audio (*.wav *.aiff *.aif *.flac)")
+        filename, _ = QFileDialog.getOpenFileName(self, "Import source", filter=AUDIO_FILTER)
         if filename:
             self.start("Importing sample…", lambda: self.workstation.samples.import_file(Path(filename)),
                        self.assign_sample_source)
@@ -782,7 +795,7 @@ class MainWindow(Help, ProjectSession, QMainWindow):
         if self.layer_index < 0 or self.sound.layers[self.layer_index].kind != "ambient_calls":
             self.fail("Select an Ambient calls layer.")
             return
-        filenames, _ = QFileDialog.getOpenFileNames(self, "Import call bank", filter="Audio (*.wav *.aiff *.aif *.flac)")
+        filenames, _ = QFileDialog.getOpenFileNames(self, "Import call bank", filter=AUDIO_FILTER)
         if not filenames:
             return
         if len(filenames) > 16:
@@ -939,10 +952,63 @@ class MainWindow(Help, ProjectSession, QMainWindow):
         except (OSError, ValueError) as exc:
             self.fail(str(exc))
 
-    def checkpoint(self):
+    def _intern_plugin_states(self, project):
+        """Deduplicate identical Base64 VST3 state strings across undo snapshots to keep RAM lean."""
+        pool = getattr(self, "_state_pool", None)
+        if pool is None:
+            pool = self._state_pool = {}
+
+        def intern(spec):
+            if spec is not None and spec.state:
+                key = hash(spec.state)
+                cached = pool.get(key)
+                if cached == spec.state:
+                    spec.state = cached
+                else:
+                    pool[key] = spec.state
+
+        for track in project.arrangement.tracks:
+            intern(track.plugin_instrument)
+            for effect in track.every_effect:
+                intern(effect.plugin)
+        for bus in project.arrangement.groups.values():
+            for effect in bus.effects:
+                intern(effect.plugin)
+        for effect in project.arrangement.master_effects:
+            intern(effect.plugin)
+
+    def _snapshot_project(self):
         sound, settings = self.current()
-        snapshot = Project(sound=sound, export_settings=settings,
-                           arrangement=self.arrangement.model).model_copy(deep=True)
+        arr = self.arrangement.model
+        # Reuse already-copied immutable tracks when unchanged from the previous history entry.
+        prev = self.history[-1][0] if self.history else None
+        if prev is not None and prev.arrangement == arr:
+            arr_copy = prev.arrangement
+        else:
+            prev_tracks = prev.arrangement.tracks if prev is not None else ()
+            tracks = []
+            for i, track in enumerate(arr.tracks):
+                if i < len(prev_tracks) and prev_tracks[i] == track:
+                    tracks.append(prev_tracks[i])
+                else:
+                    tracks.append(track.model_copy(deep=True))
+            arr_copy = arr.model_copy(deep=True, update={"tracks": tracks}) if len(tracks) != len(arr.tracks) else (
+                arr.model_copy(update={"tracks": tracks,
+                                       "groups": {k: v.model_copy(deep=True) for k, v in arr.groups.items()},
+                                       "vcas": {k: v.model_copy(deep=True) for k, v in arr.vcas.items()},
+                                       "master_effects": [e.model_copy(deep=True) for e in arr.master_effects],
+                                       "markers": [m.model_copy(deep=True) for m in arr.markers],
+                                       "chords": [c.model_copy(deep=True) for c in arr.chords],
+                                       "tempos": [t.model_copy(deep=True) for t in arr.tempos],
+                                       "meters": [m.model_copy(deep=True) for m in arr.meters]}))
+        sound_copy = prev.sound if prev is not None and prev.sound == sound else sound.model_copy(deep=True)
+        settings_copy = prev.export_settings if prev is not None and prev.export_settings == settings else settings.model_copy(deep=True)
+        snapshot = Project(sound=sound_copy, export_settings=settings_copy, arrangement=arr_copy)
+        self._intern_plugin_states(snapshot)
+        return snapshot
+
+    def checkpoint(self):
+        snapshot = self._snapshot_project()
         state = snapshot, self.parent_preset
         if not self.history or state != self.history[-1]:
             self.history.append(state)
@@ -1338,6 +1404,7 @@ class MainWindow(Help, ProjectSession, QMainWindow):
             self.clock.stop()
             self.designer_updates.cancel()
             self.arrangement.library.stop_downloads()
+            self.arrangement.close_detached()
             self.arrangement.close_recording_panel()
             self.arrangement.close_audio()
             self.job_manager.close()

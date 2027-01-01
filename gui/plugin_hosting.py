@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QFileDialog, QInputDialog
 from audio.engine_graph import places
 from audio.engine_plugins import enlist, register, registered
 from audio.engine_process import BEGIN, CHANGE, END, LATENCY_CHANGED, plugin_touches
-from audio.plugin_catalog import PluginCatalog, standard_folders
+from audio.plugin_catalog import SUFFIXES, PluginCatalog, standard_folders
 from audio.sound_instruments import SOUND_EFFECTS, sound_effect
 from gui.automation_writing import INSTRUMENT, automation_mode
 from gui.plugin_manager import PluginManager, PluginPicker
@@ -117,6 +117,7 @@ class PluginHosting:
             if (loaded := self.running_plugin(spec)) is not None or monotonic() > deadline:
                 self.awaited = None
                 if loaded is not None:
+                    self.note_outputs()
                     self.window.statusBar().showMessage("Ready")
                     self.show_window(loaded)
         if touches := plugin_touches():
@@ -243,7 +244,8 @@ class PluginHosting:
 
     def choose_hosted_file(self, instrument, choose):
         folder = next((folder for folder in standard_folders() if folder.is_dir()), Path.home())
-        path, _ = QFileDialog.getOpenFileName(self, "Add a plug-in", str(folder), "Plug-ins (*.vst3 *.component)")
+        plugin_filter = "Plug-ins (*.vst3 *.component)" if len(SUFFIXES) > 1 else "VST3 Plug-ins (*.vst3)"
+        path, _ = QFileDialog.getOpenFileName(self, "Add a plug-in", str(folder), plugin_filter)
         if not path:
             return
         # A bundle is a folder. The chosen file lies somewhere inside it.

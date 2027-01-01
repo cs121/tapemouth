@@ -140,6 +140,7 @@ def build_commands(window):
     tracks("group_clutch", "Group Clutch On/Off", view.toggle_group_clutch, "Shift+G", "Track")
     tracks("clear_solo", "Clear All Solo", view.clear_solo, "", "Track")
     tracks("clear_mute", "Clear All Mute", partial(view.clear_switches, "mute"), "", "Track")
+    tracks("clear_midi_mappings", "Clear All MIDI Mappings", view.midi_learn.clear_all, "", "Mix")
 
     common("show_tracks", "Tracks", partial(window.workspaces.setCurrentIndex, 0), "Ctrl+1", "View")
     common("show_designer", "Sound Designer", partial(window.workspaces.setCurrentIndex, 1), "Ctrl+2", "View")
@@ -172,6 +173,7 @@ def build_commands(window):
         tracks(f"screenset_{number}", f"Screenset {number}", partial(view.recall_screenset, number), str(number), "View")
 
     designer("render", "Render", window.render, "Ctrl+R")
+    designer("send_to_tracks", "Send Sound to Tracks", window.send_to_tracks, "Ctrl+Shift+T")
     designer("randomize", "Randomize Sound…", window.randomize)
     designer("capture_a", "Capture A for Comparison", window.capture_a)
     designer("play_a", "Play A", window.play_a)
@@ -230,10 +232,11 @@ def build_menus(window):
     rates.aboutToShow.connect(partial(window.arrangement.fill_repeat_rates, rates))
     fill(navigate, (None, "rewind", "bar_back", "bar_forward", "go_to_position", None, "tap_tempo", None, "cycle",
                                     "cycle_selection", "autopunch", None, "marker", "marker_previous", "marker_next"))
-    fill(bar.addMenu("&Mix"), ("mixer", "automation", "automation_follows", None, "group_clutch", "clear_solo", "clear_mute"))
+    fill(bar.addMenu("&Mix"), ("mixer", "automation", "automation_follows", None, "group_clutch", "clear_solo", "clear_mute",
+                               None, "clear_midi_mappings"))
 
     sound = bar.addMenu("&Sound")
-    fill(sound, ("render", None))
+    fill(sound, ("render", "send_to_tracks", None))
     for key, name in INSTRUMENTS.items():
         action = sound.addAction(f"{name}…")
         action.setStatusTip(f"Create a software instrument track with {name} (VST3)")

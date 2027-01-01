@@ -1,6 +1,6 @@
 """Mixer: one channel strip per track, followed by the buses in use, the shared hall, VCA faders and the stereo output."""
 
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QToolButton, QVBoxLayout, QWidget
 
 from gui.channel_strip import ChannelStrip, strip_rows
 from gui.chrome import discard
@@ -14,6 +14,22 @@ class ArrangementMixer(QFrame):
         self.view = view
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        bar = QFrame()
+        bar.setFixedHeight(22)
+        bar_layout = QHBoxLayout(bar)
+        bar_layout.setContentsMargins(8, 0, 6, 0)
+        title = QLabel("Mixer")
+        title.setStyleSheet("font-size: 11px; color: #a3a3a8;")
+        bar_layout.addWidget(title)
+        bar_layout.addStretch()
+        self.detach_button = QToolButton()
+        self.detach_button.setText("Pop Out")
+        self.detach_button.setAutoRaise(True)
+        self.detach_button.setToolTip("Detach Mixer into a separate window")
+        self.detach_button.clicked.connect(lambda: self.view.toggle_detach_panel("mixer"))
+        bar_layout.addWidget(self.detach_button)
+        outer.addWidget(bar)
         self.scroll = QScrollArea()
         self.scroll.setObjectName("MixerScroll")
         self.scroll.setWidgetResizable(True)

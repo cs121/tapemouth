@@ -77,7 +77,7 @@ struct Voice {
     bool active = false, live = false, ringing = false;  // a ringing voice ignores the end of its note
     int64_t key = 0, control = 0, age = 0, gate = 0, order = 0, cut = -1, cut_length = 1;
     int pitch = 60, slot = 0;
-    double level = 0, gain = 0, held = 0, track = 0, track2 = 0, random = 0, length = 1;  // `length` scales the release
+    double level = 0, gain = 0, held = 0, pressure = 0, track = 0, track2 = 0, random = 0, length = 1;  // `length` scales the release
     double start[7]{}, slide_from = 0, slide_to = 0;  // semitones above `pitch`
     int64_t slide_at = 0, turn_at = -1, turn_gate = 0;
     double turn_to = 0;
@@ -169,7 +169,7 @@ struct Voice {
                 case kLfo2: value = lfo(static_cast<int>(s.lfo2_shape), t * s.lfo2_rate, seed * 7u) * (s.lfo2_fade > 0 ? std::min(1.0, t / s.lfo2_fade) : 1); break;
                 case kVelocity: value = level; break;
                 case kKey: value = (pitch - 60) / 60.0; break;
-                case kWheel: value = wheel; break;
+                case kWheel: value = std::min(1.0, wheel + pressure); break;
                 case kRandom: value = random; break;
             }
             m[std::clamp(static_cast<int>(x.target), 0, kTargets - 1)] += value * x.amount;
@@ -177,6 +177,7 @@ struct Voice {
         if (s.env_amount != 0) m[kCutoff] += s.env_amount * level * envelope(s, t, held_for);
         m[kCutoff] += bright;
         m[kNotePitch] += slide(rate, s.glide, at);
+        if (pressure > 0 && s.wheel_vibrato != 0) m[kNotePitch] += kWheelDepth * pressure * sine(kWheelHz * t);
         if (s.vibrato > 0) m[kNotePitch] += s.vibrato * std::min(1.0, t / 0.35) * sine(s.vibrato_rate * t);
     }
 
@@ -216,8 +217,16 @@ struct Voice {
             double after[kTargets], now[kTargets], step[kTargets];
             modulate(s, rate, age + n, wheel, after);
             for (int k = 0; k < kTargets; ++k) now[k] = before[k], step[k] = (after[k] - before[k]) / n;
-            const double bend0 = bend_from + (bend_to - bend_from) * done / frames + before[kNotePitch];
-            const double bend1 = bend_from + (bend_to - bend_from) * (done + n) / frames + after[kNotePitch];
+            double drift0 = 0, drift1 = 0;
+            if (!zone && voices > 1 && static_cast<int>(s.osc1) != kNoise) {  // subtle deterministic analog pitch drift on multi-voice synth (±0.8 cents)
+                const double phase_seed = static_cast<double>(seed & 0xffffu) / 65536.0;
+                const double rate_hz = 0.17 + 0.15 * static_cast<double>((seed >> 16) & 0xffu) / 255.0;
+                const double t0 = static_cast<double>(age) / rate, t1 = static_cast<double>(age + n) / rate;
+                drift0 = 0.008 * sine(rate_hz * t0 + phase_seed);
+                drift1 = 0.008 * sine(rate_hz * t1 + phase_seed);
+            }
+            const double bend0 = bend_from + (bend_to - bend_from) * done / frames + before[kNotePitch] + drift0;
+            const double bend1 = bend_from + (bend_to - bend_from) * (done + n) / frames + after[kNotePitch] + drift1;
             double speed = bend0 == 0 && bend1 == 0 ? 1 : std::exp2(bend0 / 12);
             const double faster = bend0 == bend1 ? 1 : std::exp2((bend1 - bend0) / 12 / n);
             const double second = before[kSecondPitch] == 0 && after[kSecondPitch] == 0 ? 1 : std::exp2((before[kSecondPitch] + after[kSecondPitch]) / 24);

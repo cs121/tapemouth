@@ -130,17 +130,23 @@ class CommandSearch(QDialog):
         self.list.itemClicked.connect(self.run)
         layout.addWidget(self.search)
         layout.addWidget(self.list, 1)
-        self.entries = self.collect(window)
+        self._refs = []
+        self.entries = self.collect(window, self._refs)
         self.chosen = None
         self.fill()
 
     @staticmethod
-    def collect(window):
+    def collect(window, keep=None):
         found, seen = [], set()
 
         def walk(menu, path):
+            if keep is not None:
+                keep.append(menu)
             menu.aboutToShow.emit()  # some menus are filled when they open
-            for action in menu.actions():
+            actions = menu.actions()
+            if keep is not None:
+                keep.extend(actions)
+            for action in actions:
                 label = action.text().replace("&&", "\0").replace("&", "").replace("\0", "&")
                 if action.menu() is not None:
                     walk(action.menu(), (*path, label))
@@ -148,7 +154,10 @@ class CommandSearch(QDialog):
                     seen.add(action)
                     found.append((label.rstrip("…"), "  ›  ".join(path), action))
 
-        for action in window.menuBar().actions():
+        bar_actions = window.menuBar().actions()
+        if keep is not None:
+            keep.extend(bar_actions)
+        for action in bar_actions:
             walk(action.menu(), (action.text().replace("&", ""),))
         for command in window.commands.commands.values():  # a few commands have a key but no menu entry
             if command.action not in seen:

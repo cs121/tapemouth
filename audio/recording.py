@@ -10,7 +10,7 @@ from time import time
 import numpy as np
 import soundfile as sf
 
-from audio.engine_process import INPUT, Message, shared
+from audio.engine_process import INPUT, RECORD_START, RECORD_STOP, Message, shared
 from models.arrangement import MAX_ARRANGEMENT_SECONDS, MAX_SOURCE_FRAMES
 
 BUFFER_SECONDS = 10  # how long the disk may stall before a take ends
@@ -101,6 +101,59 @@ class DiskTake:
         return self.paths
 
 
+class NativeTake:
+    """Direct C++ PCM-24 WAV writer driven straight from the audio thread without TCP PCM streaming."""
+
+    def __init__(self, process, directory, rate, widths, song=False, preroll=(), preroll_begin=0.0):
+        directory.mkdir(parents=True, exist_ok=True)
+        self.process = process
+        self.widths = widths
+        self.paths = []
+        try:
+            for _ in widths:
+                with NamedTemporaryFile(prefix="take-", suffix=".wav", dir=directory, delete=False) as file:
+                    self.paths.append(Path(file.name))
+        except OSError:
+            for path in self.paths:
+                path.unlink(missing_ok=True)
+            raise
+        self.rate = rate
+        self.limit = min(rate * MAX_ARRANGEMENT_SECONDS, MAX_SOURCE_FRAMES)
+        self.frames = 0
+        self.problem = None
+        self.failure = None
+        self.has_begin = bool(len(preroll))
+        self.begin = preroll_begin if self.has_begin else None
+        message = Message().whole(rate, self.limit, int(song), len(self.paths))
+        for path in self.paths:
+            message.text(str(path))
+        message.array(widths, "<i8").real(preroll_begin).array(preroll, "<f4")
+        try:
+            self.process.ask(RECORD_START, message)
+        except Exception:
+            for path in self.paths:
+                path.unlink(missing_ok=True)
+            raise
+
+    def finish(self):
+        if self.process.alive:
+            answer = self.process.ask(RECORD_STOP)
+            self.frames = answer.whole()
+            has_begin = bool(answer.whole())
+            begin = answer.real()
+            problem = answer.text()
+            if has_begin:
+                self.has_begin = True
+                self.begin = begin
+            if problem and not self.problem:
+                self.problem = problem
+        if not self.frames:
+            for path in self.paths:
+                path.unlink(missing_ok=True)
+            raise ValueError("No input samples were recorded.")
+        return self.paths
+
+
 class AudioInput:
     """The armed inputs. The engine records them together with the song position, so a take lands where it was played."""
 
@@ -131,6 +184,7 @@ class AudioInput:
         self.clipped = False
         self.process = shared()
         self.process.on_input = self.receive
+        self.process.on_record_status = self.receive_status
         message = Message().key(sound.key if monitors else 0).array(self.channels, "<i8").whole(len(monitors))
         for strip, route in zip(monitors, routes):
             message.key(strip).whole(route[0], route[-1]).real(1.0)
@@ -151,6 +205,30 @@ class AudioInput:
                 self.history.popleft()
             if self.take is not None:
                 self.store(*entry, block.lost)
+
+    def receive_status(self, status):
+        """Called on the connection's thread while the C++ engine writes PCM-24 WAV directly."""
+        with self.lock:
+            if isinstance(self.take, NativeTake):
+                previous = self.take.frames
+                self.take.frames = status.frames
+                if status.has_begin and self.begin is None:
+                    self.begin = status.begin
+                if status.problem and not self.take.problem:
+                    self.take.problem = status.problem
+                if status.overflow and not self.take.problem:
+                    self.take.problem = "The input device reported dropped samples. Saved the recorded take."
+                elapsed = max(0, status.frames - previous)
+            else:
+                elapsed = 0
+            if len(status.peaks) == len(self.channels):
+                decay = 0.03 ** (elapsed / self.rate) if elapsed else 1.0
+                self.channel_peaks = np.maximum(self.channel_peaks * decay, status.peaks)
+                self.overloads |= status.peaks >= 0.9999
+                self.clipped |= bool(np.any(self.overloads))
+                pair = np.array([status.peaks[::2].max(), status.peaks[1::2].max()]) if len(status.peaks) > 2 else (
+                    status.peaks if len(status.peaks) == 2 else np.repeat(status.peaks, 2))
+                self.levels = np.maximum(self.levels * decay, pair)
 
     def store(self, first, data, offset, lost=False):
         if self.waiting:
@@ -175,19 +253,26 @@ class AudioInput:
         with self.lock:
             self.clipped = False
             self.overloads.fill(False)
-            self.take, self.begin, self.waiting = DiskTake(directory, self.rate, self.widths), None, song
+            preroll = np.zeros(0, dtype=np.float32)
+            preroll_begin = 0.0
             if song:
                 run = []
                 for entry in reversed(self.history):
                     if entry[2] is None or run and entry[2] != run[-1][2]:
                         break
                     run.append(entry)
-                for entry in reversed(run):
-                    self.store(*entry)
+                if run:
+                    run.reverse()
+                    preroll_begin = (run[0][0] + run[0][2]) / self.rate
+                    preroll = np.concatenate([entry[1] for entry in run], axis=0).astype(np.float32, copy=False).reshape(-1)
+            self.begin = preroll_begin if len(preroll) else None
+            self.waiting = song and not len(preroll)
+            self.take = NativeTake(self.process, directory, self.rate, self.widths, song, preroll, preroll_begin)
 
     def close(self):
         """Stop listening. The device goes on without its input, so the microphone is free again."""
         self.process.on_input = None
+        self.process.on_record_status = None
         self.preview.source = ""
         if self.process.alive:
             self.process.ask(INPUT, Message().key(0).array((), "<i8").whole(0))
@@ -197,8 +282,12 @@ class AudioInput:
         warning = None
         with self.lock:
             take, self.take = self.take, None
+        paths = take.finish()
+        with self.lock:
+            if isinstance(take, NativeTake) and take.has_begin and self.begin is None:
+                self.begin = take.begin
         try:
             self.close()
         except (OSError, ValueError) as exc:
             warning = f"Input closed with an error: {exc}"
-        return take.finish(), take.problem or warning
+        return paths, take.problem or warning

@@ -6,7 +6,7 @@ from audio.stream_cache import cache_for
 from models.instrument import DRAWN, WAVETABLES
 
 SIZE, FRAMES, HARMONICS, LEVELS = 2048, 64, 512, 19  # as in native/oscillators.h
-VERSION = 1
+VERSION = 2
 NUMBER = np.arange(1, HARMONICS + 1)
 VOWELS = ((730, 1090, 2440), (530, 1840, 2480), (270, 2290, 3010), (570, 840, 2410), (300, 870, 2240))  # a e i o u
 
@@ -90,6 +90,41 @@ def spectra(name):
         stages = [rng.random(HARMONICS) ** 5 / NUMBER ** (1.1 - 0.12 * row) for row in range(6)]
         stages[0] = (NUMBER <= 3) / NUMBER
         return between(stages, at) * phases
+    if name == "Bowed String":
+        # Wooden body formants evolving from warm sul tasto to bright expressive sul ponticello bow pressure.
+        stages = [
+            peaks([1.0, 2.2, 4.0], 0.55, (1.0, 0.55, 0.25), 1.35) + 0.08 / NUMBER ** 1.6,
+            peaks([1.0, 2.0, 3.8, 7.5], 0.5, (1.0, 0.72, 0.5, 0.28), 1.1) + 0.14 / NUMBER ** 1.25,
+            peaks([1.0, 2.2, 4.2, 8.2, 14.5], 0.48, (0.95, 0.75, 0.65, 0.48, 0.32), 0.92) + 0.22 / NUMBER ** 1.05,
+        ]
+        # Slight phase dispersion softens the digital saw buzz into a realistic bowed core.
+        return between(stages, at) * np.exp(1j * (-np.pi / 2 + 0.35 * np.sin(0.7 * NUMBER)))
+    if name == "Brass Bell":
+        # Soft dark horn core blooming into bright brass bell flare formants at higher dynamics.
+        stages = [
+            peaks([1.0, 2.1], 0.6, (1.0, 0.45), 1.5) * np.exp(-NUMBER / 6.0),
+            peaks([1.0, 2.5, 4.5, 7.5], 0.52, (0.95, 0.85, 0.6, 0.35), 0.95) * np.exp(-NUMBER / 18.0),
+            peaks([1.0, 3.0, 5.5, 9.5, 15.0], 0.5, (0.85, 0.9, 0.82, 0.62, 0.38), 0.72) * np.exp(-NUMBER / 36.0),
+        ]
+        return between(stages, at) * -1j
+    if name == "Woodwind Reed":
+        # Hollow odd-harmonic clarinet throat morphing smoothly into focused nasal oboe/sax reed.
+        odd = np.where(NUMBER % 2 == 1, 1.0, 0.12)
+        stages = [
+            odd * (peaks([1.0, 3.0, 5.0], 0.45, (1.0, 0.65, 0.22), 1.25) + 0.03 / NUMBER ** 1.6),
+            (0.65 * odd + 0.35) * peaks([1.0, 2.4, 4.2, 7.0], 0.42, (0.9, 0.8, 0.55, 0.28), 1.0),
+            peaks([1.0, 2.2, 3.8, 6.2, 10.5], 0.4, (0.65, 0.95, 0.9, 0.62, 0.32), 0.85) + 0.06 / NUMBER ** 1.15,
+        ]
+        return between(stages, at) * -1j
+    if name == "Electric Piano":
+        # Soft Rhodes fundamental + delicate tine chime growing into warm asymmetric bark at higher velocity.
+        tine = np.isin(NUMBER, (7, 14)) * 0.12 / np.maximum(1, NUMBER / 7) ** 0.4
+        stages = [
+            (NUMBER == 1) * 1.0 + (NUMBER == 2) * 0.16 + tine * 0.5,
+            (NUMBER == 1) * 1.0 + (NUMBER == 2) * 0.42 + (NUMBER == 3) * 0.22 + (NUMBER == 4) * 0.1 + tine * 0.9,
+            (NUMBER == 1) * 0.95 + peaks([2.0, 3.5, 6.0], 0.55, (0.68, 0.48, 0.25), 0.85) + tine * 1.35 + 0.05 / NUMBER ** 1.3,
+        ]
+        return between(stages, at) * np.exp(1j * (-np.pi / 2 + 0.12 * NUMBER))
     # Bright Stack: octaves and fifths of a saw that enter one by one
     stages = [np.where(NUMBER % step == 0, step / NUMBER, 0) for step in (1, 2, 3, 4, 8)]
     levels = np.clip(at * 5 - np.arange(5) + 1, 0, 1) / np.arange(1, 6) ** 0.5

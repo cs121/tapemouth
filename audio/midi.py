@@ -42,6 +42,13 @@ def decode_note(message):
     return None
 
 
+def decode_poly_pressure(message):
+    """Return (channel, note, pressure 0..1) for polyphonic aftertouch (0xA0), or None."""
+    if (message & 0xF0) == 0xA0:
+        return message & 15, (message >> 8) & 127, ((message >> 16) & 127) / 127
+    return None
+
+
 def decode_wheel(command, first, second):
     """Return (name, value) for the pitch bend wheel, channel aftertouch and the controllers in NUMBERS."""
     if command == 0xE0:
@@ -237,8 +244,12 @@ class MidiInput:
     touch = None  # see __init__
     controller = None  # called with (channel, number, 0 to 127) first; True means that it is used up
     control = None  # called with ("pitch_bend", -1 to 1) or (another of CONTROLS, 0 to 1)
+    cc = None  # called with (channel, controller, value 0 to 1) for any CC except 120/123
+    poly_pressure = None  # called with (channel, note, pressure 0 to 1) for 0xA0
 
-    def __init__(self, device, enqueue, control=None, controller=None, touch=None):
+    raw = None  # optional callback(message) -> bool; returning True consumes the message (e.g. MCU)
+
+    def __init__(self, device, enqueue, control=None, controller=None, touch=None, cc=None, poly_pressure=None, raw=None):
         """With `touch` the keyboard sends MPE: every note has a channel of its own, and `touch` is called with (key, bend from
         -1 to 1 for 48 semitones, pressure, slide) whenever its finger moves. Channel 1 is for all notes."""
         supported()
@@ -249,10 +260,23 @@ class MidiInput:
         self.sustained = {}  # {channel: released keys that the pedal still holds}
         self.enqueue = enqueue
         self.control = control
+        self.cc = cc
+        self.poly_pressure = poly_pressure
+        self.raw = raw
         self.port = (midi_alsa.AlsaInput if LINUX else WindowsInput)(device, self.receive)
 
     def receive(self, message):
         """Called on the thread of the driver with status | first << 8 | second << 16."""
+        if self.raw is not None and self.raw(message):
+            return
+        if (poly := decode_poly_pressure(message)) is not None:
+            if self.poly_pressure is not None:
+                self.poly_pressure(*poly)
+            return
+        if self.cc is not None and (message & 0xF0) == 0xB0 and not (self.touch is not None and message & 15):
+            controller = (message >> 8) & 127
+            if controller not in (120, 123):
+                self.cc(message & 15, controller, ((message >> 16) & 127) / 127)
         if message & 0xFFF0 == SUSTAIN_PEDAL:
             self.press_pedal(self.pedal_of(message & 15), (message >> 16) & 127 >= 64)
             return

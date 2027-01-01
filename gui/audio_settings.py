@@ -190,7 +190,6 @@ def configure_audio(window):
         dialog = AudioDialog(window)
         if dialog.exec():
             prefs = dialog.settings()
-            prefs.output_id()
             window.stop()
             window.arrangement.recording_panel.disarm()
             window.preview.close()

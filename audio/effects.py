@@ -69,7 +69,7 @@ def process(data, effect, rate, rng, samples=None, loop=False, cancelled=None, k
     kind = effect.kind
     amount = effect.amount
     if runs_native(effect):
-        return native_effect(data, effect, rate, loop, key)
+        return native_effect(data, effect, rate, loop, key, samples)
     if kind in RACK_NAMES:
         return apply_effects(data, rack_chain(effect), rate, rng, cancelled, samples, loop)
     if kind == "channel_eq":

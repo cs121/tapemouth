@@ -6,10 +6,10 @@ from random import Random
 from PySide6.QtCore import QLineF, QPointF, QRect, QRectF, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
-    QAbstractScrollArea, QApplication, QComboBox, QFrame, QLabel, QMenu, QSlider, QVBoxLayout,
+    QAbstractScrollArea, QApplication, QComboBox, QFrame, QLabel, QMenu, QSlider, QToolButton, QVBoxLayout,
 )
 
-from app.theme import COLORS as C
+from app.theme import COLORS as C, palette_color
 from gui.chrome import caption, editor_tabs, info_label, local_bar, menu_button, tool_buttons
 from gui.midi_transform import TransformDialog
 from models.arrangement import (
@@ -184,6 +184,8 @@ class PianoCanvas(QAbstractScrollArea):
         left, right = self.x(clip.beat), self.x(clip.beat + clip.beats)
         painter.fillRect(QRectF(self.keys, RULER, max(0, left - self.keys), bottom), QColor(0, 0, 0, 90))
         painter.fillRect(QRectF(right, RULER, max(0, width - right), bottom), QColor(0, 0, 0, 90))
+        if self.roll.show_ghosts and self.roll.position is not None:
+            self.paint_ghosts(painter, width)
         for index, note in enumerate(self.notes()):
             self.paint_note(painter, note, index in self.selected, left, right)
         if self.lasso is not None:
@@ -208,6 +210,29 @@ class PianoCanvas(QAbstractScrollArea):
                     x = round(self.x(first + tick * size))
                     painter.drawLine(x, round(top), x, round(bottom))
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+    def paint_ghosts(self, painter, width):
+        """Draw translucent background notes from other unmuted, visible MIDI tracks."""
+        active_row = self.roll.position[0]
+        start_beat, end_beat = max(0.0, self.beat(self.keys)), self.beat(width)
+        for row, track in enumerate(self.roll.model.tracks):
+            if row == active_row or track.mute or track.hidden or track.kind != "instrument":
+                continue
+            base = palette_color(row if track.color is None else track.color)
+            fill = QColor(base.red(), base.green(), base.blue(), 42)
+            border = QColor(base.red(), base.green(), base.blue(), 75)
+            painter.setBrush(fill)
+            painter.setPen(QPen(border, 0.8))
+            for other in track.clips:
+                if not other.is_midi or other.mute:
+                    continue
+                if other.beat + other.beats < start_beat or other.beat > end_beat:
+                    continue
+                for note in other.notes:
+                    nb = other.beat + other.quantized(note.start) - other.offset
+                    rect = QRectF(self.x(nb), self.y(note.pitch), max(3, note.length * self.scale), self.row_height - 1)
+                    if rect.right() >= self.keys and rect.left() <= width:
+                        painter.drawRoundedRect(rect, 2.0, 2.0)
 
     def paint_note(self, painter, note, selected, left, right):
         rect = self.note_rect(note)
@@ -726,6 +751,7 @@ class PianoRoll(QFrame):
         self.clip = None
         self.position = None
         self.show_scale = False
+        self.show_ghosts = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -753,10 +779,22 @@ class PianoRoll(QFrame):
         self.velocity_text = QLabel("96")
         self.velocity_text.setMinimumWidth(24)
         self.info = info_label()
+        self.ghost_button = QToolButton()
+        self.ghost_button.setText("Ghosts")
+        self.ghost_button.setCheckable(True)
+        self.ghost_button.setAutoRaise(True)
+        self.ghost_button.setToolTip("Show notes from other MIDI tracks in the background")
+        self.ghost_button.toggled.connect(self.toggle_ghosts)
+        self.detach_button = QToolButton()
+        self.detach_button.setText("Pop Out")
+        self.detach_button.setAutoRaise(True)
+        self.detach_button.setToolTip("Detach Piano Roll into a separate window")
+        self.detach_button.clicked.connect(lambda: self.view.toggle_detach_panel("piano"))
         layout.addWidget(local_bar(
             editor_tabs(view, "piano"), menu_button("Edit", self.fill_edit), menu_button("Functions", self.fill_functions),
             menu_button("View", self.fill_view), None, self.tools, None, self.info,
-            trailing=(caption("Velocity"), self.velocity, self.velocity_text, None, caption("Quantize"), self.snap)))
+            trailing=(self.ghost_button, caption("Velocity"), self.velocity, self.velocity_text, None,
+                      caption("Quantize"), self.snap, self.detach_button)))
         layout.addWidget(self.canvas, 1)
 
     @property
@@ -1039,12 +1077,21 @@ class PianoRoll(QFrame):
         action = menu.addAction(f"Show Scale ({self.model.key})", self.toggle_scale)
         action.setCheckable(True)
         action.setChecked(self.show_scale)
+        ghosts = menu.addAction("Show Ghost Notes", lambda: self.toggle_ghosts(not self.show_ghosts))
+        ghosts.setCheckable(True)
+        ghosts.setChecked(self.show_ghosts)
         menu.addAction("Zoom to Region", self.canvas.frame_region)
         menu.addSeparator()
         self.fill_lanes(menu)
 
     def toggle_scale(self):
         self.show_scale = not self.show_scale
+        self.canvas.redraw()
+
+    def toggle_ghosts(self, on=None):
+        self.show_ghosts = (not self.show_ghosts) if on is None else bool(on)
+        with QSignalBlocker(self.ghost_button):
+            self.ghost_button.setChecked(self.show_ghosts)
         self.canvas.redraw()
 
     def context_menu(self, position):

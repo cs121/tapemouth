@@ -4,7 +4,7 @@ import numpy as np
 from PySide6.QtCore import QPointF, QRectF, QSignalBlocker, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
-    QComboBox, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QMenu, QPushButton, QVBoxLayout, QWidget,
+    QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QMenu, QPushButton, QVBoxLayout, QWidget,
 )
 
 from audio.dynamics import eq_response
@@ -122,6 +122,13 @@ class EqGraph(QWidget):
             point, tint = self.handle(band), QColor(BAND_COLORS[index])
             if not band.enabled:
                 tint.setAlpha(80)
+            if band.enabled and self.has_gain(band) and abs(band.dynamic_db) > 0.05:
+                end_y = self.y(max(-self.RANGE, min(self.RANGE, band.gain_db + band.dynamic_db)))
+                pen = QPen(tint, 1.8, Qt.PenStyle.DashLine)
+                painter.setPen(pen)
+                painter.drawLine(QPointF(point.x(), point.y()), QPointF(point.x(), end_y))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawEllipse(QPointF(point.x(), end_y), 3.0, 3.0)
             painter.setPen(QPen(QColor("#ffffff") if index == self.active else tint.darker(170), 1.6))
             painter.setBrush(tint)
             painter.drawEllipse(point, 6.5, 6.5)
@@ -188,7 +195,11 @@ class EqGraph(QWidget):
         band = self.bands[self.active]
         steps = event.angleDelta().y() / 120
         self.pressed.emit()
-        self.edited.emit(self.active, {"q": max(0.1, min(30, band.q * 1.12 ** steps))})
+        if event.modifiers() & Qt.KeyboardModifier.ShiftModifier and self.has_gain(band):
+            dyn = max(-18.0, min(18.0, round(band.dynamic_db + steps * 1.0, 1)))
+            self.edited.emit(self.active, {"dynamic_db": dyn})
+        else:
+            self.edited.emit(self.active, {"q": max(0.1, min(30, band.q * 1.12 ** steps))})
         self.released.emit()
         event.accept()
 
@@ -227,10 +238,16 @@ class ChannelEq(QWidget):
             table.addWidget(power, 0, index)
             table.addWidget(shape, 1, index)
             values = []
-            for row, field in enumerate(("frequency", "gain_db", "q"), 2):
+            for row, field in enumerate(("frequency", "gain_db", "q", "dynamic_db"), 2):
                 button = QPushButton()
                 button.setObjectName("Slot")
-                button.setToolTip("Click to type a value")
+                if field == "dynamic_db":
+                    button.setToolTip("Dynamic range (dB). Click to set range, right-click for threshold or reset.")
+                    button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+                    button.customContextMenuRequested.connect(
+                        lambda pos, index=index, btn=button: self.dynamic_menu(index, btn.mapToGlobal(pos)))
+                else:
+                    button.setToolTip("Click to type a value")
                 button.clicked.connect(lambda _=False, index=index, field=field: self.type_value(index, field))
                 table.addWidget(button, row, index)
                 values.append(button)
@@ -242,7 +259,7 @@ class ChannelEq(QWidget):
         self.gain.released.connect(self.released)
         self.graph.pressed.connect(self.pressed)
         self.graph.released.connect(self.released)
-        table.addWidget(self.gain, 0, len(effect.bands), 5, 1)
+        table.addWidget(self.gain, 0, len(effect.bands), 6, 1)
         self.show_model(effect)
 
     def offer_assignment(self, assign):
@@ -264,11 +281,23 @@ class ChannelEq(QWidget):
 
     def type_value(self, index, field):
         band = self.effect.bands[index]
-        label, low, high, decimals = {"frequency": ("Frequency (Hz)", 20, 20000, 1), "gain_db": ("Gain (dB)", -24, 24, 1),
-                                      "q": ("Q", 0.1, 30, 2)}[field]
+        label, low, high, decimals = {
+            "frequency": ("Frequency (Hz)", 20, 20000, 1),
+            "gain_db": ("Gain (dB)", -24, 24, 1),
+            "q": ("Q", 0.1, 30, 2),
+            "dynamic_db": ("Dynamic Range (dB)", -18, 18, 1),
+            "threshold": ("Dynamic Threshold (dB)", -60, 0, 1),
+        }[field]
         value, ok = QInputDialog.getDouble(self, f"Band {index + 1}", label, getattr(band, field), low, high, decimals)
         if ok:
             self.set_band(index, {field: value})
+
+    def dynamic_menu(self, index, position):
+        band = self.effect.bands[index]
+        menu = QMenu(self)
+        menu.addAction(f"Threshold ({band.threshold:.0f} dB)…", lambda: self.type_value(index, "threshold"))
+        menu.addAction("Reset Dynamic EQ", lambda: self.set_band(index, {"dynamic_db": 0.0}))
+        menu.exec(position)
 
     def show_model(self, effect):
         self.effect = effect
@@ -278,10 +307,13 @@ class ChannelEq(QWidget):
             power.setChecked(band.enabled)
             with QSignalBlocker(shape):
                 shape.setCurrentIndex(shape.findData(band.shape))
+            dyn = f"Dyn {band.dynamic_db:+.1f}" if self.graph.has_gain(band) and abs(band.dynamic_db) > 0.05 else "Dyn 0"
             texts = (hertz(band.frequency), decibels(band.gain_db) if self.graph.has_gain(band) else "24 dB/Oct",
-                     f"{band.q:.2f}")
+                     f"{band.q:.2f}", dyn if self.graph.has_gain(band) else "—")
             for button, text in zip(values, texts):
                 button.setText(text)
+                if button is values[3]:
+                    button.setEnabled(self.graph.has_gain(band))
 
 
 def effect_body(effect, bpm=120.0, window=None):
@@ -371,7 +403,31 @@ class PluginWindow(QFrame):
             sources.aboutToShow.connect(lambda: self.view.fill_side_chain(sources, self.target, self.index))
             self.side_chain.setMenu(sources)
             row.addWidget(self.side_chain)
+        self.cab_ir_button = self.cab_clear_button = None
+        if self.kind == "amp":
+            self.cab_ir_button = QPushButton("Cab IR…")
+            self.cab_ir_button.setToolTip("Load a cabinet impulse response WAV/FLAC/AIFF file")
+            self.cab_ir_button.clicked.connect(self.load_cab_ir)
+            self.cab_clear_button = QPushButton("Clear IR")
+            self.cab_clear_button.setToolTip("Return to built-in speaker simulation")
+            self.cab_clear_button.clicked.connect(lambda: self.commit({"ir_sample_id": ""}))
+            row.addWidget(self.cab_ir_button)
+            row.addWidget(self.cab_clear_button)
         return clear(header)
+
+    def load_cab_ir(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Load Cabinet Impulse Response", "", "Audio Files (*.wav *.flac *.aiff *.aif);;All Files (*)"
+        )
+        if not path:
+            return
+        try:
+            with open(path, "rb") as handle:
+                sample_id = self.view.window.workstation.samples.import_bytes(handle.read(), path)
+        except (OSError, ValueError) as exc:
+            self.view.window.fail(str(exc))
+            return
+        self.commit({"ir_sample_id": sample_id, "speaker": True})
 
     def effect(self):
         effects = self.view.effects_of(self.target)
@@ -432,6 +488,10 @@ class PluginWindow(QFrame):
         if self.side_chain is not None:
             self.side_chain.setText(next((track.name for track in self.view.model.tracks
                                           if track.uid and track.uid == effect.sidechain), "None"))
+        if self.cab_clear_button is not None:
+            has_ir = bool(effect.ir_sample_id)
+            self.cab_clear_button.setEnabled(has_ir)
+            self.cab_ir_button.setText("Cab IR ✓" if has_ir else "Cab IR…")
         self.body.show_model(self.view.shown_effect(self.target, self.index, effect))
 
     # -------------------------------------------------------------- settings

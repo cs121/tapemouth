@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QCheckBox, QFileDialog, QGridLayout, QHBoxLayout,
 
 from audio.drum_kit import recorded_kit
 from audio.patches import Patch
+from audio.samples.sample_loader import AUDIO_FILTER, AUDIO_SUFFIXES as AUDIO_FILES
 from audio.sfz import is_drum_kit, read_instrument, read_sfz
 from gui.chrome import clear
 from gui.knob_panel import ModelKnobs
@@ -20,8 +21,6 @@ from models.drum_kit import HATS, DrumHit, DrumKit, DrumLayer, DrumPiece
 from models.instrument import DRUM_NAMES, Instrument, note_name
 from services.storage import atomic_write
 
-AUDIO_FILES = (".wav", ".flac", ".aif", ".aiff", ".ogg", ".mp3")
-AUDIO_FILTER = "Audio (*.wav *.flac *.aif *.aiff *.ogg *.mp3)"
 COLUMNS = 4
 LAYER = re.compile(r"(?:^|[^a-z])(?:vl|vel|v)(\d+)", re.I)
 TURN = re.compile(r"(?:^|[^a-z])(?:rr|r)(\d+)", re.I)

@@ -40,7 +40,7 @@ STARTING_VALUES = {
     "channel_eq": {"mix": 1}, "eq": {"mix": 1}, "lowpass": {"mix": 1, "frequency": 6000},
     "highpass": {"mix": 1, "frequency": 80}, "compressor": {"mix": 1}, "noise_gate": {"mix": 1, "threshold": -50,
                                                                                     "attack_ms": 1},
-    "limiter": {"mix": 1, "threshold": -1, "release_ms": 80}, "gain": {"mix": 1}, "tremolo": {"mix": 1, "rate": 5},
+    "limiter": {"mix": 1, "threshold": -1, "release_ms": 80, "true_peak": True}, "gain": {"mix": 1}, "tremolo": {"mix": 1, "rate": 5},
     "stereo_width": {"mix": 1, "amount": 0.65}, "pitch_shift": {"mix": 1}, "bitcrusher": {"mix": 1, "amount": 0.35},
     "distortion": {"mix": 0.5, "amount": 0.3, "oversample": 4}, "saturation": {"mix": 1, "oversample": 4,
                                                                              "amount": 0.25},

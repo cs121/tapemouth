@@ -6,7 +6,20 @@ Colour roles
     play / record / cycle     transport states (green / red / gold)
 """
 
+import sys
+
 from PySide6.QtGui import QColor
+
+
+def theme_fonts(platform=None):
+    target = sys.platform if platform is None else platform
+    if target == "win32":
+        return '"Segoe UI"', '"Consolas"'
+    return ('"Noto Sans", "DejaVu Sans", "Liberation Sans", sans-serif',
+            '"DejaVu Sans Mono", "Liberation Mono", monospace')
+
+
+UI_FONT, MONO_FONT = theme_fonts()
 
 COLORS = {
     "window": "#1f1f21",
@@ -59,9 +72,11 @@ def palette_color(index):
 
 C = COLORS
 
-DARK_THEME = f"""
+def build_dark_theme(platform=None):
+    ui_font, mono_font = theme_fonts(platform)
+    return f"""
 * {{ outline: 0; }}
-QWidget {{ background: {C['window']}; color: {C['text']}; font: 9pt "Segoe UI"; }}
+QWidget {{ background: {C['window']}; color: {C['text']}; font-family: {ui_font}; font-size: 9pt; }}
 QMainWindow::separator {{ background: {C['border']}; width: 1px; height: 1px; }}
 QToolTip {{ background: #f4f4f4; color: #1b1b1b; border: 1px solid #8a8a8a; padding: 4px 6px; }}
 
@@ -88,16 +103,16 @@ QToolBar#ControlBar QFrame#Lcd {{
 }}
 QFrame#LcdDivider {{ background: #2a3138; }}
 QLabel[lcd="true"] {{
-    color: {C['lcd_text']}; font: 600 14pt "Consolas"; background: transparent; padding: 0;
+    color: {C['lcd_text']}; font-family: {mono_font}; font-size: 14pt; font-weight: 600; background: transparent; padding: 0;
 }}
 QToolButton[lcd="true"] {{
-    color: {C['lcd_text']}; font: 600 12pt "Consolas"; background: transparent; border: 0; padding: 1px 2px;
+    color: {C['lcd_text']}; font-family: {mono_font}; font-size: 12pt; font-weight: 600; background: transparent; border: 0; padding: 1px 2px;
 }}
 QToolButton[lcd="true"]:hover {{ color: white; }}
 QToolButton[lcd="true"]::menu-indicator {{ image: none; width: 0; }}
-QLabel#LcdCaption {{ color: #7d8a99; font: 7pt "Segoe UI"; letter-spacing: 1px; background: transparent; }}
+QLabel#LcdCaption {{ color: #7d8a99; font-family: {ui_font}; font-size: 7pt; letter-spacing: 1px; background: transparent; }}
 QDoubleSpinBox[lcd="true"] {{
-    color: {C['lcd_text']}; font: 600 14pt "Consolas"; background: transparent; border: 0; padding: 0;
+    color: {C['lcd_text']}; font-family: {mono_font}; font-size: 14pt; font-weight: 600; background: transparent; border: 0; padding: 0;
     selection-background-color: {C['accent']};
 }}
 QToolBar#ControlBar QLabel#ControlCaption {{ color: {C['text_dim']}; }}
@@ -209,7 +224,7 @@ QFrame#ChannelStrip {{ border: 0; border-right: 1px solid {C['border']}; border-
 QFrame#ChannelStrip[selected="true"] {{ background: #505055; }}
 QFrame#ChannelStrip QLabel {{ background: transparent; }}
 QPushButton#Slot {{
-    font: 7.5pt "Segoe UI"; padding: 0 3px; border-radius: 3px; border: 1px solid #222224; background: #2c2c2e;
+    font-family: {ui_font}; font-size: 7.5pt; padding: 0 3px; border-radius: 3px; border: 1px solid #222224; background: #2c2c2e;
     color: {C['text_dim']};
 }}
 QPushButton#Slot:hover {{ border-color: #77777c; }}
@@ -221,15 +236,15 @@ QPushButton#Slot[role="output"] {{ background: #4c4c50; color: {C['text']}; }}
 QPushButton#Slot[role="read"] {{ background: {C['read']}; color: white; }}
 QPushButton#Slot[role="write"] {{ background: #c0762a; color: white; }}
 QLabel#StripValue {{
-    background: #171719; color: {C['text']}; border: 1px solid #0c0c0d; border-radius: 3px; font: 7.5pt "Segoe UI";
+    background: #171719; color: {C['text']}; border: 1px solid #0c0c0d; border-radius: 3px; font-family: {ui_font}; font-size: 7.5pt;
     padding: 1px;
 }}
 QLabel#StripValue[clip="true"] {{ background: #c5362f; color: white; }}
-QLabel#StripCaption {{ color: {C['text_dim']}; font: 7pt "Segoe UI"; background: transparent; }}
-QLabel[knob="true"] {{ color: {C['text_dim']}; font: 8pt "Segoe UI"; background: transparent; }}
-QLabel[knobValue="true"] {{ color: {C['text']}; font: 8pt "Segoe UI"; background: transparent; }}
+QLabel#StripCaption {{ color: {C['text_dim']}; font-family: {ui_font}; font-size: 7pt; background: transparent; }}
+QLabel[knob="true"] {{ color: {C['text_dim']}; font-family: {ui_font}; font-size: 8pt; background: transparent; }}
+QLabel[knobValue="true"] {{ color: {C['text']}; font-family: {ui_font}; font-size: 8pt; background: transparent; }}
 QPushButton#StripMute, QPushButton#StripSolo, QPushButton#StripRecord {{
-    padding: 1px 0; border-radius: 3px; font: 600 8pt "Segoe UI"; min-width: 20px;
+    padding: 1px 0; border-radius: 3px; font-family: {ui_font}; font-size: 8pt; font-weight: 600; min-width: 20px;
 }}
 QPushButton#StripMute:checked {{ background: {C['mute']}; color: #08141c; }}
 QPushButton#StripSolo:checked {{ background: {C['solo']}; color: #201800; }}
@@ -253,9 +268,9 @@ QToolButton#Disclosure {{
 }}
 QLabel#PluginFooter {{ background: #2a2a2c; color: {C['text_dim']}; padding: 3px; border-top: 1px solid {C['border']}; }}
 QFrame#KnobGroup {{ background: rgba(0, 0, 0, 45); border: 1px solid rgba(0, 0, 0, 90); border-radius: 7px; }}
-QLabel[knobGroup="true"] {{ color: {C['text']}; font: 600 8pt "Segoe UI"; background: transparent; }}
+QLabel[knobGroup="true"] {{ color: {C['text']}; font-family: {ui_font}; font-size: 8pt; font-weight: 600; background: transparent; }}
 QFrame#PluginHeader QLabel, QFrame#KnobGroup QCheckBox {{ background: transparent; }}
-QComboBox#BandShape {{ font: 7.5pt "Segoe UI"; padding: 3px 2px; min-width: 70px; }}
+QComboBox#BandShape {{ font-family: {ui_font}; font-size: 7.5pt; padding: 3px 2px; min-width: 70px; }}
 QComboBox#BandShape::drop-down {{ width: 0; border: 0; }}
 QPushButton#ModelButton {{ padding: 3px 12px; min-width: 54px; }}
 QPushButton#ModelButton:checked {{ background: {C['accent']}; color: white; }}
@@ -308,3 +323,6 @@ QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::su
 }}
 QDialog {{ background: {C['panel']}; }}
 """
+
+
+DARK_THEME = build_dark_theme()

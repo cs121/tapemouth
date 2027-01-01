@@ -100,6 +100,8 @@ class ArrangementTimeline(GlobalLanes, StackRows, TakeLanes, QAbstractScrollArea
         self.recording_row = None
         self.recording_start = 0.0
         self.levels = None
+        self._last_playhead_x = None
+        self._last_levels = None
         self.gesture = None
         self.backing = None
         self.editor = None
@@ -119,6 +121,7 @@ class ArrangementTimeline(GlobalLanes, StackRows, TakeLanes, QAbstractScrollArea
 
     def redraw(self):
         self.backing = None
+        self._last_playhead_x = None
         self.viewport().update()
 
     def content_beats(self):
@@ -227,17 +230,35 @@ class ArrangementTimeline(GlobalLanes, StackRows, TakeLanes, QAbstractScrollArea
             scrollbar.setValue(scrollbar.value() + round(self.x(beat) - self.header) - 18)
 
     def show_playhead(self, beat, levels=None):
-        previous = self.cursor if self.playhead is None else self.playhead
+        previous_x = self._last_playhead_x
+        new_x = round(self.x(beat))
         self.playhead = beat
         viewport = self.viewport()
         height = viewport.height()
-        for position in (previous, beat):
-            viewport.update(QRect(round(self.x(position)) - 8, 0, 17, height))
+        if new_x != previous_x:
+            if previous_x is not None:
+                viewport.update(QRect(previous_x - 8, 0, 17, height))
+            viewport.update(QRect(new_x - 8, 0, 17, height))
+            self._last_playhead_x = new_x
+        levels_changed = False
+        if levels is None:
+            levels_changed = self._last_levels is not None
+            self._last_levels = None
+        else:
+            if self._last_levels is None or len(self._last_levels) != len(levels):
+                levels_changed = True
+            else:
+                diff = float(np.max(np.abs(levels - self._last_levels))) if len(levels) else 0.0
+                levels_changed = diff > 0.002
+            if levels_changed:
+                self._last_levels = np.array(levels, copy=True)
         self.levels = levels
-        viewport.update(QRect(0, self.ruler, self.header, height - self.ruler))
+        if levels_changed:
+            # Narrow column covering track volume/meter sliders (x = 134..220)
+            viewport.update(QRect(128, self.ruler, 100, height - self.ruler))
         if self.recording_row is not None:
             left = round(self.x(self.recording_start))
-            viewport.update(QRect(left, self.ruler, round(self.x(beat)) - left + 4, height))
+            viewport.update(QRect(left, self.ruler, new_x - left + 4, height))
         if self.catch and self.gesture is None:
             x = self.x(beat)
             if x < self.header or x >= viewport.width():
