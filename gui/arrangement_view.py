@@ -50,7 +50,7 @@ from gui.recording_panel import RecordingPanel
 from gui.region_editing import RegionEditing
 from gui.region_stretching import StretchController
 from gui.sections import SectionController
-from gui.screensets import ScreensetController
+from gui.screensets import ScreensetController, clamp_to_screens
 from gui.smart_controls import SmartControls
 from gui.start_page import StartPage
 from gui.step_sequencer import StepSequencer
@@ -113,6 +113,7 @@ class ArrangementView(RegionEditing, ChannelEditing, PluginHosting,
         self.ripple_mode = "off"
         self.selection = (-1, -1)
         self.selected_clips = set()
+        self.selected_tracks = set()
         self.clipboard, self.clipboard_curves = [], []
         self.midi_editor = "piano"
         self.screensets = ScreensetController(self)
@@ -733,7 +734,26 @@ class ArrangementView(RegionEditing, ChannelEditing, PluginHosting,
         return track.clips[index] if track is not None and 0 <= index < len(track.clips) else None
 
     def select(self, track, clip):
+        self.selected_tracks = {track} if track >= 0 else set()
         self.set_selection((track, clip), {(track, clip)} if clip >= 0 else set())
+
+    def select_tracks(self, rows, active=None):
+        valid = {r for r in rows if 0 <= r < len(self.model.tracks)}
+        self.selected_tracks = valid
+        if active is None:
+            active = min(valid) if valid else -1
+        self.set_selection((active, -1), set())
+
+    def show_performance_monitor(self):
+        from gui.performance_monitor import PerformanceMonitor
+        dlg = getattr(self, "_perf_dialog", None)
+        if dlg is None:
+            dlg = self._perf_dialog = PerformanceMonitor(self)
+        dlg.refresh()
+        dlg.show()
+        clamp_to_screens(dlg)
+        dlg.raise_()
+        dlg.activateWindow()
 
     def set_selection(self, active, selected):
         self.selection = self.timeline.selection = active
@@ -877,6 +897,7 @@ class ArrangementView(RegionEditing, ChannelEditing, PluginHosting,
         layout.addWidget(panel)
         panel.show()
         win.resize(960, 560) if name == "mixer" else win.resize(900, 480)
+        clamp_to_screens(win)
         self.detached[name] = win
         self._set_detach_button(name, True)
         if name == "mixer":

@@ -2,9 +2,28 @@
 
 import json
 
+from PySide6.QtWidgets import QApplication
+
 from services.storage import atomic_write
 
 SWITCHES = ("library_toggle", "inspector_toggle", "browser_toggle", "automation_toggle")
+
+
+def clamp_to_screens(widget):
+    """Ensure a floating/detached window lies inside a connected screen's available geometry."""
+    screens = QApplication.screens()
+    if not screens:
+        return
+    geo = widget.frameGeometry()
+    for screen in screens:
+        if screen.availableGeometry().intersects(geo):
+            return
+    avail = QApplication.primaryScreen().availableGeometry() if QApplication.primaryScreen() else screens[0].availableGeometry()
+    w = min(widget.width(), avail.width())
+    h = min(widget.height(), avail.height())
+    x = max(avail.left(), min(widget.x(), avail.right() - w))
+    y = max(avail.top(), min(widget.y(), avail.bottom() - h))
+    widget.setGeometry(x, y, w, h)
 
 
 class ScreensetController:

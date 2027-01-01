@@ -210,6 +210,9 @@ struct Engine {
     int64_t processed = 0;
     std::atomic<uint64_t> underruns{0};
     std::atomic<float> load{0};
+    std::atomic<float> track_load[kMaxTracks]{};
+    std::atomic<float> bus_load[kMaxBuses]{};
+    std::atomic<int> active_voices{0};
     float levels[kLevels]{}, peaks[kLevels]{};
     std::vector<std::array<double, 2 * kQuantum>> mixes = std::vector<std::array<double, 2 * kQuantum>>(kMaxBuses);
     Pool* pool = nullptr;      // helps with the channels
@@ -289,6 +292,11 @@ struct Engine {
         for (int i = 0; i < kLevels; ++i) levels[i] = std::max(levels[i] * decay, peaks[i]);
         ++calls, processed += frames;
         const Graph& g = *current;
+        int voices = 0;
+        for (const auto& t : g.tracks)
+            for (const Voice& v : t.strip->voices)
+                if (v.active) ++voices;
+        active_voices.store(voices, std::memory_order_relaxed);
         const bool finished = cursor.playing && (cursor.loop ? cursor.last <= cursor.first :
                                                  !g.endless && cursor.position - g.latency >= cursor.last);
         publish(finished);
@@ -449,6 +457,7 @@ private:
         });
         for (const auto& stage : g.track_stages)
             each(stage, [&](int row) {
+                const auto t0 = std::chrono::steady_clock::now();
                 const Channel& t = g.tracks[static_cast<size_t>(row)];
                 const Channel* old = was ? channel_of(*was, t.strip) : &t;
                 float work[2 * kQuantum]{};
@@ -463,16 +472,29 @@ private:
                     heard = true;
                 }
                 strip(g, t, work, n, position, heard, row);
+                if (row >= 0 && row < kMaxTracks && n > 0) {
+                    const float frac = static_cast<float>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::steady_clock::now() - t0).count() * 1e-9 * rate / n);
+                    const float prev = track_load[row].load(std::memory_order_relaxed);
+                    track_load[row].store(std::max(frac, prev * 0.92f), std::memory_order_relaxed);
+                }
             });
         for (const int row : g.order) route(g.tracks[static_cast<size_t>(row)], n, static_cast<double>(position - g.tracks[static_cast<size_t>(row)].latency));
         for (const auto& stage : g.bus_stages) {
             each(stage, [&](int b) {
+                const auto t0 = std::chrono::steady_clock::now();
                 const auto at = static_cast<size_t>(b);
                 float bus_work[2 * kQuantum];
                 for (int i = 0; i < 2 * n; ++i) bus_work[i] = static_cast<float>(mixes[at][static_cast<size_t>(i)]);
                 strip(g, g.buses[at], bus_work, n, position, true,
                       at + 1 == g.buses.size() ? static_cast<int>(g.tracks.size()) : kMaxTracks + 1 + b);
                 for (int i = 0; i < 2 * n; ++i) mixes[at][static_cast<size_t>(i)] = static_cast<double>(bus_work[i]);
+                if (b >= 0 && b < kMaxBuses && n > 0) {
+                    const float frac = static_cast<float>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::steady_clock::now() - t0).count() * 1e-9 * rate / n);
+                    const float prev = bus_load[b].load(std::memory_order_relaxed);
+                    bus_load[b].store(std::max(frac, prev * 0.92f), std::memory_order_relaxed);
+                }
             });
             for (const int b : stage) route(g.buses[static_cast<size_t>(b)], n, static_cast<double>(position - g.buses[static_cast<size_t>(b)].latency));
         }

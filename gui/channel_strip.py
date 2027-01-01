@@ -120,6 +120,7 @@ class ChannelStrip(QFrame):
         self.target = target
         self.kind, self.key = target
         self.peak = 0.0
+        self._last_icon_sig = None
         self.layout_ = QVBoxLayout(self)
         self.layout_.setContentsMargins(5, 5, 5, 0)
         self.layout_.setSpacing(3)
@@ -411,7 +412,10 @@ class ChannelStrip(QFrame):
         else:
             name, color, icon, gain, pan = "Stereo Out", palette_color(8), "output", model.master_db, 0
         self.show_position(gain, pan)
-        self.icon.setPixmap(pixmap(icon, size=22, ratio=self.devicePixelRatioF()))
+        icon_sig = (icon, self.devicePixelRatioF())
+        if icon_sig != self._last_icon_sig:
+            self._last_icon_sig = icon_sig
+            self.icon.setPixmap(pixmap(icon, size=22, ratio=icon_sig[1]))
         drums = self.kind == "track" and bool(model.tracks[self.key].mixer_groups)
         self.name.show_name(name, color, model.tracks[self.key].drums_open if drums else None)
         if self.property("selected") != selected:

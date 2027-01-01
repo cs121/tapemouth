@@ -19,10 +19,10 @@ enum Request {
     kCreate = 1, kClose, kEvents, kResponse, kDrop, kGraph, kCommand, kRender, kPlay, kHalt, kDevices, kDevice,
     kSound, kPluginScan, kPluginLoad, kPluginState, kPluginEditor, kPluginDrop, kLatency, kPluginParameters,
     kFeed, kFeedStop, kInput, kDescribe, kPanel, kListen, kAdvance, kSamples, kWavetableFile, kPluginProgram, kInspect,
-    kRecordStart, kRecordStop, kPatch
+    kRecordStart, kRecordStop, kPatch, kPerf
 };
 constexpr uint32_t kMagic = 0x41455247;
-constexpr uint32_t kProtocolVersion = 3;
+constexpr uint32_t kProtocolVersion = 4;
 constexpr size_t kMaxMessage = size_t(1) << 30;
 
 struct HostView : juce::Component {
@@ -884,6 +884,27 @@ struct Host : juce::AudioIODeviceCallback {
                 break;
             }
             case kPatch: instance(in.id())->patch(in); break;
+            case kPerf: {
+                auto target = instance(in.id());
+                auto* device = devices.getCurrentAudioDevice();
+                const int64_t xrun_count = device ? static_cast<int64_t>(std::max(0, device->getXRunCount())) : 0;
+                const float total = target->engine ? target->engine->load.load(std::memory_order_relaxed) : 0.f;
+                const int64_t voices = target->engine ? target->engine->active_voices.load(std::memory_order_relaxed) : 0;
+                size_t tc = 0, bc = 0;
+                {
+                    const std::scoped_lock guard(target->lock);
+                    if (target->latest) tc = target->latest->tracks.size(), bc = target->latest->buses.size();
+                }
+                tc = std::min<size_t>(tc, kMaxTracks);
+                bc = std::min<size_t>(bc, kMaxBuses);
+                out.put(total).put<int64_t>(xrun_count).put<int64_t>(voices).put<int64_t>(static_cast<int64_t>(tc));
+                for (size_t i = 0; i < tc; ++i)
+                    out.put(target->engine ? target->engine->track_load[i].load(std::memory_order_relaxed) : 0.f);
+                out.put<int64_t>(static_cast<int64_t>(bc));
+                for (size_t i = 0; i < bc; ++i)
+                    out.put(target->engine ? target->engine->bus_load[i].load(std::memory_order_relaxed) : 0.f);
+                break;
+            }
             case kLatency: {
                 const int kind = in.integer(), rate = in.integer(), option = in.integer();
                 out.put<int64_t>(effect_latency(kind, rate, option));

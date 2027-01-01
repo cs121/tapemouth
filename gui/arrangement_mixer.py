@@ -1,6 +1,6 @@
 """Mixer: one channel strip per track, followed by the buses in use, the shared hall, VCA faders and the stereo output."""
 
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QScrollArea, QToolButton, QVBoxLayout, QWidget
 
 from gui.channel_strip import ChannelStrip, strip_rows
 from gui.chrome import discard
@@ -22,6 +22,19 @@ class ArrangementMixer(QFrame):
         title = QLabel("Mixer")
         title.setStyleSheet("font-size: 11px; color: #a3a3a8;")
         bar_layout.addWidget(title)
+        bar_layout.addSpacing(8)
+        self.search_box = QLineEdit()
+        self.search_box.setPlaceholderText("Filter tracks…")
+        self.search_box.setClearButtonEnabled(True)
+        self.search_box.setMaximumWidth(160)
+        self.search_box.setFixedHeight(18)
+        self.search_box.textChanged.connect(lambda: self.apply_filter())
+        bar_layout.addWidget(self.search_box)
+        self.filter_combo = QComboBox()
+        self.filter_combo.addItems(["All", "Audio", "Instruments", "Buses", "VCAs", "Selected"])
+        self.filter_combo.setFixedHeight(18)
+        self.filter_combo.currentIndexChanged.connect(lambda: self.apply_filter())
+        bar_layout.addWidget(self.filter_combo)
         bar_layout.addStretch()
         self.detach_button = QToolButton()
         self.detach_button.setText("Pop Out")
@@ -104,13 +117,50 @@ class ArrangementMixer(QFrame):
                                   *(self.view.drum(key).effects for key in self.drums),
                                   *(config.effects for config in model.groups.values())])
         for row, strip in enumerate(self.tracks):
-            strip.refresh(*rows, selected=row == selection)
-            strip.setVisible(self.view.timeline.row_shown(row))
+            strip.refresh(*rows, selected=row == selection or row in getattr(self.view, "selected_tracks", ()))
         for (row, _), strip in self.drums.items():
-            strip.refresh(*rows, selected=row == selection)
-            strip.setVisible(self.view.timeline.row_shown(row))
+            strip.refresh(*rows, selected=row == selection or row in getattr(self.view, "selected_tracks", ()))
         for strip in (*self.buses.values(), self.hall, *self.vcas.values(), self.master):
             strip.refresh(*rows)
+        self.apply_filter()
+
+    def apply_filter(self):
+        model = self.view.model
+        mode = self.filter_combo.currentText()
+        needle = self.search_box.text().strip().casefold()
+        selected = set(getattr(self.view, "selected_tracks", ()))
+        if self.view.selection[0] >= 0:
+            selected.add(self.view.selection[0])
+
+        def track_visible(row):
+            if not self.view.timeline.row_shown(row):
+                return False
+            track = model.tracks[row]
+            if needle and needle not in track.name.casefold():
+                return False
+            if mode == "Audio":
+                return track.kind == "audio"
+            if mode == "Instruments":
+                return track.kind == "instrument"
+            if mode in ("Buses", "VCAs"):
+                return False
+            if mode == "Selected":
+                return row in selected
+            return True
+
+        for row, strip in enumerate(self.tracks):
+            strip.setVisible(track_visible(row))
+        for (row, _), strip in self.drums.items():
+            strip.setVisible(track_visible(row))
+        show_buses = mode in ("All", "Buses")
+        show_vcas = mode in ("All", "VCAs")
+        for letter, strip in self.buses.items():
+            match = not needle or needle in self.view.bus_name(letter).casefold()
+            strip.setVisible(show_buses and match)
+        for num, strip in self.vcas.items():
+            match = not needle or needle in self.view.vca_name(num).casefold()
+            strip.setVisible(show_vcas and match)
+        self.hall.setVisible(show_buses and any(track.reverb_send for track in model.tracks))
 
     def reveal(self, row):
         if 0 <= row < len(self.tracks):

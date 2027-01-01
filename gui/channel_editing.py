@@ -230,6 +230,9 @@ class ChannelEditing:
 
     def group_rows(self, row):
         """The tracks that a fader or switch on `row` moves along, itself first."""
+        selected = getattr(self, "selected_tracks", set())
+        if len(selected) > 1 and row in selected:
+            return [row, *(sorted(r for r in selected if r != row and 0 <= r < len(self.model.tracks)))]
         group = self.model.tracks[row].mix_group
         others = [other for other, track in enumerate(self.model.tracks) if other != row and track.mix_group == group]
         return [row, *(others if group and not self.group_clutch else ())]

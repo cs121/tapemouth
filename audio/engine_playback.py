@@ -57,13 +57,15 @@ def _freeze_value(v):
 
 
 def _instrument_key(inst):
-    """Fast hashable signature for Instrument without Pydantic JSON serialization."""
+    """Fast hashable signature for Instrument without recursive reflection."""
     if inst is None:
         return None
     d = inst.__dict__
-    return tuple((k, _freeze_value(v)) for k, v in d.items()
-                 if k not in ("sample_map", "drum_kit")) + (
-        id(d.get("sample_map")), id(d.get("drum_kit")),
+    mods = d.get("modulations")
+    mod_key = tuple((m.source, m.target, m.amount) for m in mods) if mods else ()
+    return (
+        id(d.get("sample_map")), id(d.get("drum_kit")), mod_key,
+        *(v for k, v in d.items() if k not in ("modulations", "sample_map", "drum_kit")),
     )
 
 
@@ -124,15 +126,15 @@ def _snapshot(model, rate):
             send_levels[(strip_id, None)] = float(track.reverb_send)
         track_topos.append((
             track.uid, track.kind, track.midi_channel, track.group,
-            getattr(track, "frozen", False), getattr(track, "frozen_sample_id", None),
-            getattr(track, "input_gain_db", 0.0), getattr(track, "phase_invert", False),
-            tuple(sorted(b for b, lvl in track.sends.items() if lvl and b not in track.pre_sends and b != track.group)),
-            tuple(sorted((b, float(track.sends.get(b, 0.0))) for b in track.pre_sends)),
+            track.frozen, track.frozen_sample_id,
+            track.input_gain_db, track.phase_invert,
+            tuple(sorted(b for b, lvl in track.sends.items() if lvl and b not in track.pre_sends and b != track.group)) if track.sends else (),
+            tuple(sorted((b, float(track.sends.get(b, 0.0))) for b in track.pre_sends)) if track.pre_sends else (),
             tuple(sorted((b, tuple((p.beat, p.value, p.curve, p.step) for p in pts))
-                         for b, pts in getattr(track, "send_automation", {}).items())),
+                         for b, pts in track.send_automation.items())) if track.send_automation else (),
             bool(track.reverb_send), track.automation,
-            tuple((p.beat, p.gain_db, p.curve, p.step) for p in track.volume),
-            tuple((p.beat, p.pan, p.curve, p.step) for p in track.pan_points),
+            tuple((p.beat, p.gain_db, p.curve, p.step) for p in track.volume) if track.volume else (),
+            tuple((p.beat, p.pan, p.curve, p.step) for p in track.pan_points) if track.pan_points else (),
             inst_key,
             tuple(_effect_topology(e) for e in track.played_effects),
             drum_topo,

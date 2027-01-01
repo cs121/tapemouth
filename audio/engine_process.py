@@ -19,12 +19,12 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 NAME = "aether-engine.exe" if os.name == "nt" else "aether-engine"
 MAGIC = 0x41455247
-PROTOCOL_VERSION = 3
+PROTOCOL_VERSION = 4
 TIMEOUT = 60
 (CREATE, CLOSE, EVENTS, RESPONSE, DROP, GRAPH, COMMAND, RENDER, PLAY, HALT, DEVICES, DEVICE, SOUND, PLUGIN_SCAN,
  PLUGIN_LOAD, PLUGIN_STATE, PLUGIN_EDITOR, PLUGIN_DROP, LATENCY, PLUGIN_PARAMETERS, FEED, FEED_STOP,
  INPUT, DESCRIBE, PANEL, LISTEN, ADVANCE, SAMPLES, WAVETABLE, PLUGIN_PROGRAM, INSPECT,
- RECORD_START, RECORD_STOP, PATCH) = range(1, 35)
+ RECORD_START, RECORD_STOP, PATCH, PERF) = range(1, 36)
 TOUCH = np.dtype([("plugin", "<u8"), ("what", "<i8"), ("control", "<i8"), ("value", "<f8")])
 BEGIN, CHANGE, END, LATENCY_CHANGED = range(4)  # what happened in the window of a plug-in
 LEVELS = 548

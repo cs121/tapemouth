@@ -10,7 +10,7 @@ import numpy as np
 from audio.engine_effects import render_response
 from audio.engine_graph import Compiler
 from audio.engine_plugins import PluginRack
-from audio.engine_process import (CLOSE, COMMAND, CREATE, DROP, EVENTS, GRAPH, HALT, INSPECT, LISTEN, PATCH, PLAY, RENDER, RESPONSE, SAMPLES,
+from audio.engine_process import (CLOSE, COMMAND, CREATE, DROP, EVENTS, GRAPH, HALT, INSPECT, LISTEN, PATCH, PERF, PLAY, RENDER, RESPONSE, SAMPLES,
                                   WAVETABLE, Message, shared)
 from audio.mixer import finalize
 
@@ -159,6 +159,20 @@ class EngineSession:
         answer.at = 16
         answer.whole()
         return reduction, np.frombuffer(answer.view, "<f4", answer.whole(), answer.at)
+
+    def perf(self):
+        """Return per-track/bus CPU load, XRun count, and active voice count from the engine."""
+        answer = self.process.ask(PERF, Message().key(self.key))
+        load = float(np.frombuffer(answer.view, "<f4", 1, answer.at)[0])
+        answer.at += 4
+        xruns = int(answer.whole())
+        voices = int(answer.whole())
+        tc = int(answer.whole())
+        tracks = np.frombuffer(answer.view, "<f4", tc, answer.at).tolist() if tc > 0 else []
+        answer.at += 4 * tc
+        bc = int(answer.whole())
+        buses = np.frombuffer(answer.view, "<f4", bc, answer.at).tolist() if bc > 0 else []
+        return {"load": load, "xruns": xruns, "voices": voices, "tracks": tracks, "buses": buses}
 
     def patch(self, strip_gains=(), node_params=(), send_gains=()):
         """Send lock-free gain, insert scalar parameter, and send-level updates without rebuilding the graph."""
