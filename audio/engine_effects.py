@@ -75,6 +75,7 @@ class EffectSpec:
     key_delay: int = 0
     midi: int = -1
     steers: list = field(default_factory=list)  # (control of the plug-in, frames, values)
+    sidechain: str | None = None  # the track that drives it, `key` is its row
 
     def write(self, message):
         message.key(self.node).whole(self.kind, self.option).key(self.plugin)

@@ -111,7 +111,7 @@ int main(int argc, char** argv) {
         const std::unique_ptr<juce::AudioProcessorEditor> window(synth->createEditor());
         auto& editor = dynamic_cast<Editor&>(*window);
         Field* dial = nullptr;
-        for (auto* c : window->getChildComponent(0)->getChildren()) if (auto* f = dynamic_cast<Field*>(c); f && f->movable() && !dial) dial = f;
+        for (auto* c : window->getChildComponent(0)->getChildren()) if (auto* f = dynamic_cast<Field*>(c); f && f->isVisible() && f->movable() && !dial) dial = f;
         check(dial != nullptr, "a dial to drop on");
         if (dial) {
             const auto at = dial->localPointToGlobal(dial->getLocalBounds().getCentre());

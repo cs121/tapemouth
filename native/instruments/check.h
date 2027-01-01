@@ -110,7 +110,13 @@ void checkEditor(Instrument& synth) {
     check(values() == varied, "Redo");
     press("<");
     if (synth.groups) press("Clear");
-    const auto children = canvas->getChildren();
+    auto& editor = dynamic_cast<Editor&>(*window);
+    for (const bool open : {!editor.modulated(), editor.modulated()}) for (int page = 1; page <= std::max(1, editor.pages); ++page) {
+    editor.modulation(open);
+    if (editor.pages) editor.turn(page);
+    juce::Array<juce::Component*> children;
+    for (auto* c : canvas->getChildren()) if (c->isVisible()) children.add(c);
+    check(window->createComponentSnapshot(window->getLocalBounds()).isValid(), "draws page " + juce::String(page));
     for (int i = 0; i < children.size(); ++i) {
         const auto box = children[i]->getBounds();
         check(canvas->getLocalBounds().contains(box) && !box.isEmpty(), "inside the window: " + children[i]->getTitle() + box.toString());
@@ -122,6 +128,7 @@ void checkEditor(Instrument& synth) {
             const float wide = juce::GlyphArrangement::getStringWidth(font, field->parameter->label);
             check(wide <= float(strip ? box.getWidth() - box.getHeight() : box.getWidth()) * 1.2f, "room for the name " + field->parameter->label);
         }
+    }
     }
     for (float zoom : {0.6f, 1.7f}) {
         window->setSize(juce::roundToInt(float(canvas->getWidth()) * zoom), juce::roundToInt(float(canvas->getHeight()) * zoom));

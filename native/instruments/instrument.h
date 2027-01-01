@@ -193,6 +193,7 @@ struct Group {
     uint32_t colour;
     std::vector<juce::String> ids;  // '#' stands for the chosen pad
     int columns = 0;
+    int page = 0;  // 0: always there, otherwise only while the window shows this page
 };
 struct Design {
     int width, height;
@@ -277,6 +278,7 @@ public:
     std::deque<Control> controls;
     juce::String kitFolder;  // for the window, until the plug-in is closed
     std::atomic<float> meter{0}, shownPhase{-1}, zoom{1};
+    std::atomic<int> motionShown{-1};  // the modulation in the window: closed, open, or -1 before anyone chose
     std::atomic<int> sounding{0};
     std::array<std::atomic<int>, 16> hits{};
     Motion motion;

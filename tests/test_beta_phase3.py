@@ -119,6 +119,22 @@ def test_low_latency_mode_bypasses_high_latency_inserts(tmp_path):
     assert len(low_lat.tracks[0].effects) == 0
 
 
+def test_low_latency_mode_keeps_the_side_chain_of_the_next_insert(tmp_path):
+    ws = Workstation(tmp_path / "ws")
+    late = Effect(kind="limiter", true_peak=True)
+    kick = AudioTrack(uid="a" * 32, name="Kick", kind="instrument", instrument=Instrument(kind="synth"))
+    bass = AudioTrack(uid="b" * 32, name="Bass", kind="instrument", instrument=Instrument(kind="synth"), group="A",
+                      effects=[late, Effect(kind="compressor", sidechain=kick.uid)])
+    arr = Arrangement(bpm=120, tracks=[kick, bass],
+                      groups={"A": GroupBus(effects=[late, Effect(kind="compressor", sidechain=kick.uid)])})
+    compiler = Compiler(ws.samples, 48000)
+    for limit, count in ((0, 2), (100, 1), (0, 2)):
+        mix = compiler.compile(arr, ExportSettings(sample_rate=48000), low_latency_samples=limit)
+        for channel in (mix.tracks[1], mix.buses[0]):
+            assert len(channel.effects) == count and channel.effects[-1].key == 0
+            assert all(effect.key == -1 for effect in channel.effects[:-1])
+
+
 def test_track_freeze_plays_audio_and_skips_instrument_and_effects(tmp_path):
     ws = Workstation(tmp_path / "ws")
     wav = _write_tone(tmp_path / "frozen.wav", 523.25, 0.5, amp=0.35)

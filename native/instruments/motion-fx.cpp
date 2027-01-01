@@ -319,10 +319,10 @@ class MotionFx final : public Effect {
     Design design() const override {
         return {1000, 624, {
             {"The pad", {16, 64, 572, 524}, kCyan, {}},
-            {"Effects", {600, 64, 384, 92}, kCyan, {"across", "upward"}, 2},
-            {"Finger", {600, 168, 384, 132}, kAmber, {"x", "y", "touch", "spring"}, 4},
-            {"Path in time with the song", {600, 312, 384, 132}, kViolet, {"path", "length", "size", "glide"}, 4},
-            {"Output", {600, 456, 384, 132}, kMint, {"bpm", "mix", "level"}, 3},
+            {"Effects", {600, 64, 384, 122}, kCyan, {"across", "upward"}, 2},
+            {"Finger", {600, 198, 384, 122}, kAmber, {"x", "y", "touch", "spring"}, 4},
+            {"Path in time with the song", {600, 332, 384, 122}, kViolet, {"path", "length", "size", "glide"}, 4},
+            {"Output", {600, 466, 384, 122}, kMint, {"bpm", "mix", "level"}, 3},
         }, {}};
     }
     void displays(Editor& e) override { e.show(std::make_unique<Pad>(e, *this), {28, 90, 548, 488}); }

@@ -562,6 +562,7 @@ class Compiler:
     def __init__(self, samples, rate, plugins=None):
         self.samples, self.rate, self.plugins = samples, rate, plugins
         self.cache = cache_for(samples)
+        self.low_latency = 0  # inserts with more look-ahead than this are left out, 0 keeps all
         self.known = {}  # row: (clips, instrument, midi effects, clock, events, are the drums apart)
 
     def track_events(self, row, track, clock, cancelled, drafts, keep):
@@ -599,12 +600,13 @@ class Compiler:
                                  "with that input, then bypass the insert.")
             if effect.plugin is None:
                 specs.append(describe(effect, place, clock, self.rate, automated))
-                continue
-            loaded, curves = self.plugins.load(effect.plugin, place, self.rate, False), Curves(effect, clock, self.rate, automated)
-            midi = rows.get(effect.midi_source, -1) if rows and effect.midi_source else -1
-            specs.append(EffectSpec(identity(owner, "plugin", loaded.key, loaded.latency), PLUGIN, 0, [], curves.param("mix"),
-                                    latency=loaded.latency, plugin=loaded.key, midi=midi, steers=curves.steers(loaded.numbers)))
-        return specs
+            else:
+                loaded, curves = self.plugins.load(effect.plugin, place, self.rate, False), Curves(effect, clock, self.rate, automated)
+                midi = rows.get(effect.midi_source, -1) if rows and effect.midi_source else -1
+                specs.append(EffectSpec(identity(owner, "plugin", loaded.key, loaded.latency), PLUGIN, 0, [], curves.param("mix"),
+                                        latency=loaded.latency, plugin=loaded.key, midi=midi, steers=curves.steers(loaded.numbers)))
+            specs[-1].sidechain = effect.sidechain if effect.kind in SIDECHAIN_KINDS else None
+        return [spec for spec in specs if spec.latency <= self.low_latency] if self.low_latency > 0 else specs
 
     def compile(self, arrangement, settings, track_index=None, drafts=None, cancelled=None, keep=False,
                 separate=(), low_latency_samples=0):
@@ -614,6 +616,7 @@ class Compiler:
         from audio.arrangement import automation_frames
         from models.arrangement import AudioClip
 
+        self.low_latency = low_latency_samples
         clock, rate = arrangement.clock, self.rate
         controls, master = mix_controls(arrangement, rate, track_index)
         rows = {track.uid: row for row, track in enumerate(arrangement.tracks) if track.uid}
@@ -670,8 +673,6 @@ class Compiler:
             else:
                 channel.synth = synth_values(None)
             inserts = self.inserts(track.played_effects, owner, clock, rows=rows)
-            if low_latency_samples > 0:
-                inserts = [spec for spec in inserts if spec.latency <= low_latency_samples]
             channel.effects = inserts
             channel.left, channel.right = control.gains
             channel.volume = control.point_frames, control.point_gains
@@ -691,9 +692,6 @@ class Compiler:
         names = {name: index for index, name in enumerate(sorted(members, key=lambda name: (name is None, -len(paths.get(name, ())), name or "")))}
         none = (), ()
 
-        def quick(inserts):
-            return [spec for spec in inserts if spec.latency <= low_latency_samples] if low_latency_samples > 0 else inserts
-
         buses = []
         for name in names:
             config = arrangement.groups.get(name, GroupBus()) if name is not None else None
@@ -704,13 +702,13 @@ class Compiler:
                 bus.pre_gain = (-1.0 if config.phase_invert else 1.0) * 10 ** (config.input_gain_db / 20)
                 bus.volume = automation_frames(clock, rate, config.volume, "gain_db") if config.volume else none
                 bus.output_pair = config.output_pair if config.output_pair is not None and config.output_bus is None else -1
-            bus.effects = quick(self.inserts(effects, ("bus", name), clock, rows=rows))
+            bus.effects = self.inserts(effects, ("bus", name), clock, rows=rows)
             bus.left = bus.right = 0.0 if config is not None and config.mute else 10 ** (gain / 20)
             inner = [buses[names[path[0]]] for path in paths.values() if name is not None and path[1:2] == [name]]
             bus.latency = max((channel.total for channel in [*(channels[row] for row, _ in members[name]), *inner]), default=0)
             for channel in inner:
                 channel.routes.append([names[name], bus.latency - channel.total, 1.0, False, none])
-            self.align(bus, effects, rows, None, channels)
+            self.align(bus, rows, None, channels)
             for row, level in members[name]:
                 wait, track = bus.latency - channels[row].total, arrangement.tracks[row]
                 moves = track.send_automation.get(name) if name is not None and track.automation else None
@@ -725,13 +723,13 @@ class Compiler:
         output = ChannelSpec(identity("output"), synth=synth_values(None), left=master, right=master)
         if shared and arrangement.master_volume:
             output.volume = automation_frames(clock, rate, arrangement.master_volume, "gain_db")
-        output.effects = quick(self.inserts(arrangement.master_effects if shared else (), ("output",), clock, rows=rows))
+        output.effects = self.inserts(arrangement.master_effects if shared else (), ("output",), clock, rows=rows)
         direct = [channel for row, (channel, track) in enumerate(zip(channels, arrangement.tracks))
                   if not (shared and track.group) and row not in separate]
         # What feeds another bus, or a pair of outputs of its own, does not go to the stereo output directly.
         outer = [*direct, *(buses[index] for name, index in names.items() if len(paths.get(name, ())) < 2 and buses[index].output_pair < 0)]
         output.latency = max((channel.total for channel in outer), default=0)
-        self.align(output, arrangement.master_effects if shared else (), rows, None, channels)
+        self.align(output, rows, None, channels)
         for channel in outer:
             channel.routes.append([len(buses), output.latency - channel.total, 1.0, False, none])
         buses.append(output)
@@ -779,15 +777,15 @@ class Compiler:
             track = channels[row]
             if row in drums:
                 places = {}
-                for group, effects, channel in drums[row]:
-                    self.align(channel, effects, rows, row, channels)
+                for group, _, channel in drums[row]:
+                    self.align(channel, rows, row, channels)
                     places[group] = len(channels)
                     channels.append(channel)
                 track.latency = max(channels[place].total for place in places.values())
                 track.feeds = [[place, track.latency - channels[place].total] for place in places.values()]
                 complete += places.values()
                 drums[row] = places
-            self.align(track, tracks[row].effects, rows, row, channels)
+            self.align(track, rows, row, channels)
             complete.append(row)
         if len(channels) > MAX_CHANNELS:
             raise ValueError(f"The mixer holds {MAX_CHANNELS} channels. Close the drum channels of a track.")
@@ -813,11 +811,11 @@ class Compiler:
         return members
 
     @staticmethod
-    def align(channel, effects, rows, row, channels):
+    def align(channel, rows, row, channels):
         """Add up the look-ahead and let a side chain and the signal it controls meet at the same moment."""
         at = channel.latency + channel.total
-        for spec, effect in zip(channel.effects, [effect for effect in effects if effect.enabled]):
-            key = rows.get(effect.sidechain) if effect.sidechain and effect.kind in SIDECHAIN_KINDS else None
+        for spec in channel.effects:
+            key = rows.get(spec.sidechain) if spec.sidechain else None
             if key is not None and key != row:
                 spec.key = key
                 spec.delay = min(MAX_DELAY, max(0, channels[key].total - at))

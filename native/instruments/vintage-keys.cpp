@@ -351,9 +351,9 @@ class VintageKeys final : public Instrument {
     // ------------------------------------------------------------------ window
     struct Choice final : Display {
         int known = -1;
-        explicit Choice(Editor& e) : Display(e) { help = "Click the keyboard you want to play. Its panel lights up below."; }
+        explicit Choice(Editor& e) : Display(e) { help = "Click the keyboard you want to play. Its own dials appear below."; }
         juce::Rectangle<int> tab(int i) const { const int w = getWidth() / kinds; return juce::Rectangle<int>(i * w, 0, w, getHeight()).reduced(4, 0); }
-        void refresh() override { if (const int now = int(editor.find("instrument")->get()); now != known) known = now, repaint(), editor.repaint(); }
+        void refresh() override { if (const int now = int(editor.find("instrument")->get()); now != known) known = now, editor.turn(now == organ ? 1 : 2), repaint(); }
         void paint(juce::Graphics& g) override {
             constexpr std::array<const char*, kinds> names{"Organ", "Tine Piano", "Reed Piano", "Clav"}, about{"wheels and drawbars", "round, with a bell", "warm, with a growl", "plucked and percussive"};
             for (int i = 0; i < kinds; ++i) {
@@ -416,16 +416,18 @@ class VintageKeys final : public Instrument {
         void mouseDoubleClick(const juce::MouseEvent& e) override { editor.edit(*editor.find(id(std::clamp(int(e.position.x / float(getWidth()) * kBars), 0, kBars - 1))), 0); }
     };
     Design design() const override {
-        return {1000, 704, {
-            {"Organ", {16, 138, 548, 308}, kAmber, {"percussion", "percDecay", "vibrato", "click", "leak"}, 5},
-            {"Pianos and Clav", {576, 138, 408, 308}, kCyan, {"hardness", "pickup", "bell", "decay", "release", "mute", "mechanics", "touch", "coils"}, 3},
-            {"Rotor", {16, 458, 330, 118}, kAmber, {"rotor", "rotorDepth", "rotorBalance", "rotorWidth"}, 4},
-            {"Amplifier", {358, 458, 626, 118}, kMint, {"drive", "bass", "treble", "chorus", "tremolo", "tremoloRate", "tremoloWidth", "level"}, 8},
-        }, {16, 588, 968, 52}};
+        return {1000, 604, {
+            {"Drawbars", {16, 138, 548, 236}, kAmber, {}, 0, 1},
+            {"Organ", {576, 138, 408, 236}, kAmber, {"percussion", "percDecay", "vibrato", "click", "leak"}, 3, 1},
+            {"Pianos and Clav", {16, 138, 968, 236}, kCyan, {"hardness", "pickup", "bell", "touch", "mechanics", "decay", "release", "mute", "coils"}, 6, 2},
+            {"Rotor", {16, 386, 330, 118}, kAmber, {"rotor", "rotorDepth", "rotorBalance", "rotorWidth"}, 4},
+            {"Amplifier", {358, 386, 626, 118}, kMint, {"drive", "bass", "treble", "chorus", "tremolo", "tremoloRate", "tremoloWidth", "level"}, 8},
+        }, {16, 516, 968, 52}};
     }
     void displays(Editor& e) override {
         e.show(std::make_unique<Choice>(e), {12, 66, 976, 60});
-        e.show(std::make_unique<Drawbars>(e), {32, 166, 516, 186});
+        e.on(1);
+        e.show(std::make_unique<Drawbars>(e), {32, 166, 516, 200});
     }
     static Values pulled(const char* digits, Values more = {}) {  // the way organists write it: 888000000
         more.emplace_back("instrument", organ);

@@ -57,6 +57,7 @@ public:
     void recolour(uint32_t c) { colour = juce::Colour(c), dial.colour = colour; }
     void aim(bool on) { if (aimed != on) aimed = on, repaint(); }
     bool movable() const { return target && target->movable(); }
+    bool inLine() const { return getWidth() > 2 * getHeight() && !parameter->isChoice() && !parameter->isToggle(); }  // dial, then label above value
     const juce::String id;
     Parameter* parameter = nullptr;
     Control* target = nullptr;
@@ -117,6 +118,12 @@ public:
     void envelope(juce::Rectangle<int>, std::array<juce::String, 5>);
     void cloud(juce::Rectangle<int>);
     void pads(juce::Rectangle<int>);
+    void on(int page) { placing = page; }  // where the next parts belong, 0 for always
+    void tabs(juce::Rectangle<int>, std::vector<const char*> names);  // one for each page
+
+    void turn(int page);
+    void modulation(bool open);
+    bool modulated() const { return synth.motionShown.load() > 0; }
 
     void choose(int pad);
     Parameter* find(const juce::String& id) const { return synth.find(id.replace("#", juce::String(pad + 1))); }
@@ -133,7 +140,7 @@ public:
     int connections(int source) const;
     bool offers(int source) const;  // whether this plug-in ever hears from it
     Instrument& synth;
-    int pad = 0;
+    int pad = 0, page = 1, pages = 0;
 private:
     struct Canvas final : juce::Component {
         Editor& editor;
@@ -157,11 +164,16 @@ private:
     juce::SharedResourcePointer<Style> style;
     const Design design;
     std::array<std::array<Parameter*, 3>, Motion::slots> slots{};
-    static constexpr int kMotion = 118;  // the modulation below every instrument
-    int tall() const { return design.height + kMotion; }
+    static constexpr int kMotion = 118;  // the modulation below everything else
+    int tall() const { return design.height + (modulated() ? kMotion : 0); }
+    void place(juce::Component&);
+    void fit(float zoom);
     const std::vector<Preset> factory;
     Canvas canvas;
-    juce::TextButton previous{"<"}, name, next{">"}, varied{"Vary"}, undoButton{"Undo"}, redoButton{"Redo"}, load{"Load..."}, clear{"Clear"}, slicer{"Slice Loop..."}, kits{"Kit from Folder..."};
+    juce::TextButton previous{"<"}, name, next{">"}, varied{"Vary"}, undoButton{"Undo"}, redoButton{"Redo"}, load{"Load..."}, clear{"Clear"}, slicer{"Slice Loop..."}, kits{"Kit from Folder..."}, motionButton{"Motion"};
+    Display* motions = nullptr;
+    std::vector<std::pair<juce::Component*, int>> placed;  // with the page they belong to
+    int placing = 0;
     std::deque<Field> fields;
     std::vector<std::unique_ptr<Display>> drawings;
     std::vector<std::pair<juce::Rectangle<int>, uint32_t>> strips;

@@ -628,7 +628,7 @@ void Field::set(float v) { editor.edit(*parameter, v); refresh(); }
 void Field::resized() {
     const auto all = getLocalBounds();
     if (getHeight() < 40 && parameter->isChoice()) { menu.setBounds(all); return; }  // explains itself
-    if (getWidth() > 2 * getHeight()) {  // one line: dial, then label above value
+    if (inLine()) {
         dial.setBounds(all.withWidth(getHeight()).reduced(4));
         grip.setBounds(getHeight() - 11, 2, 13, 13);
         return;
@@ -648,7 +648,7 @@ void Field::paint(juce::Graphics& g) {
         g.setColour(Colour(kText).withAlpha(0.6f));
         g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(0.7f), 8, 1.4f);
     }
-    if (getWidth() > 2 * getHeight()) {
+    if (inLine()) {
         const auto side = getLocalBounds().withTrimmedLeft(getHeight() + 2);
         write(g, side.withTrimmedBottom(getHeight() / 2).translated(0, 3), caption.isEmpty() ? parameter->label : caption, 12, Colour(kQuiet), Justification::centredLeft);
         write(g, side.withTrimmedTop(getHeight() / 2).translated(0, -3), shown, 14, Colour(kText), Justification::centredLeft, true);
@@ -761,9 +761,7 @@ void Field::Dial::paint(juce::Graphics& g) {
 
 // ---------------------------------------------------------------------- window
 Editor::Editor(Instrument& processor) : AudioProcessorEditor(processor), synth(processor), design(processor.design()), factory(processor.presets()), canvas(*this) {
-    float zoom = synth.zoom.load();  // resized() below stores a new one
-    if (const auto* screen = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())  // the first window fits a small screen
-        zoom = std::min(zoom, std::max(0.6f, float(screen->userArea.getHeight() - 90) / float(tall())));
+    const float zoom = synth.zoom.load();  // resized() stores a new one
     setLookAndFeel(&*style);
     setOpaque(true);
     setWantsKeyboardFocus(true);
@@ -788,38 +786,79 @@ Editor::Editor(Instrument& processor) : AudioProcessorEditor(processor), synth(p
     put(redoButton, 58, [this] { history(true); }, "Repeats the change that was taken back");
     for (const auto& group : design.groups) {
         if (group.ids.empty()) continue;
+        on(group.page);
         const int columns = group.columns, rows = (int(group.ids.size()) + columns - 1) / columns;
         const int width = (group.area.getWidth() - 12) / columns, top = group.area.getBottom() - rows * kRow - 2;
         for (int i = 0; i < int(group.ids.size()); ++i)
             field(group.ids[size_t(i)], group.colour, {group.area.getX() + 6 + i % columns * width, top + i / columns * kRow, width, kRow - 4});
     }
+    on(0);
     synth.displays(*this);
+    on(0);
     if (!design.keyboard.isEmpty()) show(std::make_unique<Keyboard>(*this), design.keyboard);
     show(std::make_unique<Motions>(*this), {16, design.height - 24, design.width - 32, kMotion - 6});
+    motions = drawings.back().get();
+    canvas.addAndMakeVisible(motionButton);
+    motionButton.setHelpText("Shows or hides the curves and the other sources that can move a dial. The number counts what moves now.");
+    motionButton.onClick = [this] { modulation(!modulated()); };
+    if (pages) turn(1);
+    if (synth.motionShown.load() < 0) {  // an effect needs them rarely
+        bool used = !synth.role.effect;
+        for (int s = Motion::curve1; s < Motion::count; ++s) used |= connections(s) > 0;
+        synth.motionShown.store(used);
+    }
+    motions->setVisible(modulated());
     setResizable(true, true);
-    if (auto* limits = getConstrainer()) limits->setFixedAspectRatio(double(design.width) / tall());
-    setResizeLimits(design.width * 6 / 10, tall() * 6 / 10, design.width * 2, tall() * 2);
-    setSize(juce::roundToInt(float(design.width) * zoom), juce::roundToInt(float(tall()) * zoom));
+    fit(zoom);
     timerCallback();
     startTimerHz(30);
 }
 Editor::~Editor() { stopTimer(); setLookAndFeel(nullptr); }
+
+void Editor::fit(float zoom) {
+    if (const auto* screen = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())  // the window fits a small screen
+        zoom = std::min(zoom, std::max(0.6f, float(screen->userArea.getHeight() - 90) / float(tall())));
+    if (auto* limits = getConstrainer()) limits->setFixedAspectRatio(double(design.width) / tall());
+    setResizeLimits(design.width * 6 / 10, tall() * 6 / 10, design.width * 2, tall() * 2);
+    setSize(juce::roundToInt(float(design.width) * zoom), juce::roundToInt(float(tall()) * zoom));
+}
+void Editor::modulation(bool open) {
+    if (open == modulated()) return;
+    const float zoom = synth.zoom.load();
+    synth.motionShown.store(open);
+    motions->setVisible(open);
+    fit(zoom);
+    resized();
+    canvas.repaint();
+}
+void Editor::place(juce::Component& c) {
+    canvas.addAndMakeVisible(c);
+    if (!placing) return;
+    placed.emplace_back(&c, placing);
+    pages = std::max(pages, placing);
+}
+void Editor::turn(int to) {
+    page = to;
+    for (auto& [part, where] : placed) part->setVisible(where == page);
+    canvas.repaint();
+}
 
 void Editor::resized() {
     const float zoom = float(getWidth()) / float(design.width);
     synth.zoom.store(zoom);
     canvas.setBounds(0, 0, design.width, tall());
     canvas.setTransform(juce::AffineTransform::scale(zoom));
+    motionButton.setBounds(design.width - 124, tall() - 29, 92, 24);
 }
 
 Field& Editor::field(const juce::String& id, uint32_t colour, Rectangle<int> area) {
     auto& f = fields.emplace_back(*this, id, colour);
-    canvas.addAndMakeVisible(f);
+    place(f);
     f.setBounds(area);
     return f;
 }
 void Editor::show(std::unique_ptr<Display> drawing, Rectangle<int> area) {
-    canvas.addAndMakeVisible(*drawing);
+    place(*drawing);
     drawing->setBounds(area);
     drawing->setTitle(drawing->help);
     drawings.push_back(std::move(drawing));
@@ -829,7 +868,7 @@ void Editor::wave(Rectangle<int> area, int group, juce::String start, juce::Stri
     const bool below = group < 0;
     int x = below ? area.getX() : area.getRight() - 136;
     const auto put = [&](juce::TextButton& b, int w, std::function<void()> action, const char* help) {
-        canvas.addAndMakeVisible(b);
+        place(b);
         b.setBounds(x, below ? area.getBottom() + 10 : area.getY() - 23, w, below ? 28 : 20);
         b.setHelpText(help);
         b.onClick = std::move(action);
@@ -883,6 +922,26 @@ void Editor::lane(Rectangle<int> area, juce::String rhythm, juce::String depth, 
     }
     show(std::make_unique<Lane>(*this, rhythm, colour), {x + 4, area.getY() + 8, area.getRight() - x - 14, area.getHeight() - 16});
 }
+void Editor::tabs(Rectangle<int> area, std::vector<const char*> names) {
+    struct Tabs final : Display {
+        const std::vector<const char*> names;
+        int shown = 0;
+        Tabs(Editor& e, std::vector<const char*> n) : Display(e), names(std::move(n)) { help = "Turns to another part of the instrument. Everything goes on sounding."; }
+        Rectangle<int> tab(int i) const { const int w = getWidth() / int(names.size()); return Rectangle<int>(i * w, 0, w, getHeight()).reduced(4, 0); }
+        void refresh() override { if (shown != editor.page) shown = editor.page, repaint(); }
+        void paint(juce::Graphics& g) override {
+            for (int i = 0; i < int(names.size()); ++i) {
+                const auto box = tab(i).toFloat();
+                const bool on = editor.page == i + 1;
+                g.setColour(on ? Colour(kCyan).withAlpha(0.2f) : Colour(kPanel)), g.fillRoundedRectangle(box, 8);
+                g.setColour(Colour(on ? kCyan : kLine)), g.drawRoundedRectangle(box.reduced(0.8f), 8, on ? 2.f : 1.f);
+                write(g, tab(i), names[size_t(i)], 15, Colour(on ? kText : kQuiet), Justification::centred, true);
+            }
+        }
+        void mouseDown(const juce::MouseEvent& e) override { for (int i = 0; i < int(names.size()); ++i) if (tab(i).contains(e.getPosition())) editor.turn(i + 1); }
+    };
+    show(std::make_unique<Tabs>(*this, std::move(names)), area);
+}
 void Editor::envelope(Rectangle<int> area, std::array<juce::String, 5> ids) { show(std::make_unique<Envelope>(*this, std::move(ids)), area); }
 void Editor::cloud(Rectangle<int> area) { show(std::make_unique<Cloud>(*this), area); }
 void Editor::pads(Rectangle<int> area) { show(std::make_unique<Pads>(*this), area); }
@@ -892,6 +951,7 @@ void Editor::Canvas::paint(juce::Graphics& g) {
     write(g, {18, 10, 240, 18}, "TAPEMOUTH", 11, Colour(kQuiet), Justification::centredLeft, true);
     write(g, {18, 26, 246, 28}, e.synth.title, 23, Colour(kText), Justification::centredLeft, true);
     for (const auto& group : e.design.groups) {
+        if (group.page && group.page != e.page) continue;
         g.setColour(Colour(kPanel));
         g.fillRoundedRectangle(group.area.toFloat(), 9);
         g.setColour(Colour(kLine));
@@ -912,7 +972,7 @@ void Editor::Canvas::paint(juce::Graphics& g) {
         g.fillRoundedRectangle(float(right - 120 + 6 * i), 34, 4, 13, 1);
     }
     const bool message = e.status.isNotEmpty();
-    write(g, {18, getHeight() - 26, getWidth() - 60, 20}, message ? e.status : e.hint, 13, Colour(message ? kAmber : kQuiet), Justification::centredLeft);
+    write(g, {18, getHeight() - 26, getWidth() - 152, 20}, message ? e.status : e.hint, 13, Colour(message ? kAmber : kQuiet), Justification::centredLeft);
 }
 
 void Editor::Canvas::paintOverChildren(juce::Graphics& g) {
@@ -939,6 +999,10 @@ void Editor::timerCallback() {
     auto preset = synth.presetName();
     if (preset.isEmpty()) preset = "Presets";
     if (name.getButtonText() != preset) name.setButtonText(preset);
+    int moving = 0;
+    for (int s = Motion::curve1; s < Motion::count; ++s) moving += connections(s);
+    if (const auto label = moving ? "Motion  " + juce::String(moving) : juce::String("Motion"); motionButton.getButtonText() != label) motionButton.setButtonText(label);
+    motionButton.setToggleState(modulated(), juce::dontSendNotification);
     undoButton.setEnabled(!undo.empty());
     redoButton.setEnabled(!redo.empty());
     const float peak = synth.meter.load();
@@ -1067,6 +1131,7 @@ void Editor::connect(int source, Field& field) {
         p.endChangeGesture();
     }
     field.refresh();
+    if (source == Motion::curve1 || source == Motion::curve2) modulation(true);  // to draw it
     tell(synth.sourceName(source) + " moves " + field.parameter->label + ". Drag the dot beside the dial to set how far.");
 }
 void Editor::disconnect(int n) {
@@ -1082,7 +1147,7 @@ void Editor::drag(int source, juce::Point<int> onScreen, bool drop) {
     const auto at = canvas.getLocalPoint(nullptr, onScreen);
     Field* under = nullptr;
     for (auto& f : fields) {
-        const bool here = f.getBounds().contains(at) && f.movable();
+        const bool here = f.isVisible() && f.getBounds().contains(at) && f.movable();
         f.aim(here && !drop);
         if (here) under = &f;
     }

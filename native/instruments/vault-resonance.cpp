@@ -461,21 +461,24 @@ class VaultResonance final : public Instrument {
     }
 
     Design design() const override {
-        return {1000, 778, {
-            {"Pad", {16, 64, 480, 124}, kCyan, {"source", "octave", "harmonics", "overtone", "texture", "movement", "age"}, 7},
-            {"Envelope", {508, 64, 476, 208}, kMint, {"attack", "hold", "decay", "sustain", "release"}, 5},
-            {"Space", {16, 200, 480, 208}, kBlue, {"hall", "freeze", "shimmer", "irMix", "level", "space", "sync", "division", "bpm"}, 5},
-            {"Calls", {508, 284, 476, 262}, kAmber, {"activity", "probability", "gap", "length", "distance", "root", "detune"}, 7},
-            {"Call grains", {16, 420, 236, 126}, kViolet, {"granular", "grainSize", "density", "spray"}, 4},
-            {"Call motion", {260, 420, 236, 126}, kViolet, {"lfo", "filter", "position", "pan"}, 4},
-            {"Atmosphere", {16, 558, 586, 126}, kCyan, {"tension", "scene", "morph", "padLevel", "callLevel", "textureMode", "rough", "seed"}, 8},
-            {"Event designer", {614, 558, 370, 126}, kAmber, {"call#Weight", "call#Depth", "call#Pan", "width"}, 4},
-        }, {16, 694, 968, 48}};
+        return {1000, 750, {
+            {"Pad", {16, 110, 480, 124}, kCyan, {"source", "octave", "harmonics", "overtone", "texture", "movement", "age"}, 7, 1},
+            {"Envelope", {508, 110, 476, 406}, kMint, {"attack", "hold", "decay", "sustain", "release"}, 5, 1},
+            {"Space", {16, 246, 480, 270}, kBlue, {"hall", "freeze", "shimmer", "irMix", "level", "space", "sync", "division", "bpm"}, 5, 1},
+            {"Calls", {16, 110, 592, 406}, kAmber, {"activity", "probability", "gap", "length", "distance", "root", "detune"}, 7, 2},
+            {"Call grains", {620, 249, 364, 127}, kViolet, {"granular", "grainSize", "density", "spray"}, 4, 2},
+            {"Call motion", {620, 388, 364, 128}, kViolet, {"lfo", "filter", "position", "pan"}, 4, 2},
+            {"Atmosphere", {16, 528, 968, 126}, kCyan, {"tension", "scene", "morph", "padLevel", "callLevel", "textureMode", "rough", "seed"}, 8},
+            {"Event designer", {620, 110, 364, 127}, kAmber, {"call#Weight", "call#Depth", "call#Pan", "width"}, 4, 2},
+        }, {16, 664, 968, 48}};
     }
     void displays(Editor& e) override {
-        e.envelope({524, 90, 444, 92}, {"attack", "hold", "decay", "sustain", "release"});
-        e.wave({524, 312, 242, 134}, 0, {}, {});
-        e.samplePicker({778, 346, 190, 62}, 1, "Room IR...", "Import the first eight seconds of a room response. Adjust IR mix in Space.");
+        e.tabs({12, 64, 976, 36}, {"Pad and Space", "Calls"});
+        e.on(1);
+        e.envelope({524, 138, 444, 284}, {"attack", "hold", "decay", "sustain", "release"});
+        e.samplePicker({256, 268, 226, 62}, 1, "Room IR...", "Import the first eight seconds of a room response. Adjust IR mix in Space.");
+        e.on(2);
+        e.wave({32, 138, 560, 280}, 0, {}, {});
         struct Selector final : Display {
             juce::ComboBox box;
             unsigned revision = ~0u;
@@ -500,7 +503,7 @@ class VaultResonance final : public Instrument {
                 box.setSelectedId(editor.pad + 1, juce::dontSendNotification);
             }
         };
-        e.show(std::make_unique<Selector>(e), {758, 564, 214, 24});
+        e.show(std::make_unique<Selector>(e), {754, 115, 220, 24});
     }
     SamplePtr builtin(int group) const override { return group == 0 ? whale() : SamplePtr{}; }
     int capacity(int group) const override { return group == 0 ? 16 : 1; }

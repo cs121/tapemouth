@@ -15,6 +15,8 @@
 - **MPE**: Jede Note hat ihre eigene Tonhöhe, ihren eigenen Druck und ihr eigenes Gleiten, beim Spielen, in der Aufnahme, im Piano Roll und in MIDI-Dateien. Einschalten unter **Settings → MIDI Devices… → Keyboard sends MPE**. Die eingebauten Instrumente und HELIX folgen, VST3-Instrumente mit **Send MPE**.
 - **Hardware Insert** (**Utility**) schickt eine Spur durch ein externes Gerät und gleicht die gemessene Laufzeit aus.
 - **Verschachtelte Track Stacks**: Ein Stack kann in einem anderen liegen, ein Bus in einen anderen Bus führen.
+- **Aufgeräumte Plug-in-Fenster**: **Motion** blendet Kurven und Spielquellen ein und aus, bei Effekten sind sie anfangs eingeklappt. Vintage Keys zeigt nur die Regler des gewählten Instruments, Vault Resonance hat zwei Seiten, Script FX bricht lange Zeilen um, und Motion FX zeigt seine Effektwahl als Menüs.
+- **Low-Latency Monitoring**: Das Side Chain bleibt beim richtigen Effekt, wenn ein Effekt davor übersprungen wird. Auch die Kanalzüge einzelner Trommeln überspringen jetzt Effekte mit langer Verzögerung.
 - `build.ps1` findet Python auch, wenn `AETHERFORGE_PYTHON` nur den Programmnamen nennt. Daran scheiterte das Windows-Paket auf GitHub.
 
 ## 2.4.0-beta.1 (2027-01-01)

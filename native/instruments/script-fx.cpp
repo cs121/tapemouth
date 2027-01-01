@@ -177,7 +177,7 @@ private:
     public:
         Code(Editor& e, ScriptFx& o) : Display(e), owner(o) {
             help = "Write, then press Run or Ctrl + Enter. Load examples with the arrows at the top.";
-            code.setMultiLine(true, false), code.setReturnKeyStartsNewLine(true), code.setTabKeyUsedAsCharacter(false), code.setScrollbarsShown(true);
+            code.setMultiLine(true, true), code.setReturnKeyStartsNewLine(true), code.setTabKeyUsedAsCharacter(false), code.setScrollbarsShown(true);
             code.setFont(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), 15.f, juce::Font::plain));
             code.setColour(juce::TextEditor::backgroundColourId, juce::Colour(kField)), code.setColour(juce::TextEditor::textColourId, juce::Colour(kText)), code.setColour(juce::TextEditor::outlineColourId, juce::Colour(kLine));
             code.setHelpText(help), run.setHelpText("Translates the script and plays it at once");
