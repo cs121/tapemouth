@@ -107,7 +107,7 @@ public:
     void paint(juce::Graphics& g) override { g.fillAll(juce::Colour(kBack)); }
     void resized() override;
     bool keyPressed(const juce::KeyPress&) override;
-    bool isInterestedInFileDrag(const juce::StringArray&) override { return synth.groups > 0; }
+    bool isInterestedInFileDrag(const juce::StringArray& files) override { return synth.groups > 0 || isBank(files); }
     void filesDropped(const juce::StringArray&, int, int) override;
 
     // For the layout of an instrument
@@ -161,6 +161,9 @@ private:
     void findKit(const juce::File& folder);
     int fileGroup() const { return synth.groups == 16 ? pad : 0; }
     void presetFile(bool save);
+    bool isBank(const juce::StringArray& files) const { return files.size() == 1 && synth.bankPattern().isNotEmpty() && juce::File(files[0]).hasFileExtension(synth.bankPattern().fromLastOccurrenceOf(".", false, false)); }
+    void openBank(const juce::File&);
+    void bankMenu();
     juce::SharedResourcePointer<Style> style;
     const Design design;
     std::array<std::array<Parameter*, 3>, Motion::slots> slots{};
@@ -169,6 +172,8 @@ private:
     void place(juce::Component&);
     void fit(float zoom);
     const std::vector<Preset> factory;
+    juce::String bankName;
+    std::vector<std::pair<juce::String, std::vector<std::pair<juce::String, double>>>> bank;  // of another instrument, opened last
     Canvas canvas;
     juce::TextButton previous{"<"}, name, next{">"}, varied{"Vary"}, undoButton{"Undo"}, redoButton{"Redo"}, load{"Load..."}, clear{"Clear"}, slicer{"Slice Loop..."}, kits{"Kit from Folder..."}, motionButton{"Motion"};
     Display* motions = nullptr;

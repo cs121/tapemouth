@@ -246,6 +246,8 @@ public:
     virtual Design design() const = 0;
     virtual void displays(class Editor&) {}
     virtual std::vector<Preset> presets() const { return {}; }
+    virtual juce::String bankPattern() const { return {}; }  // files with sounds of another instrument, such as "*.syx"
+    virtual std::vector<std::pair<juce::String, std::vector<std::pair<juce::String, double>>>> readBank(const juce::MemoryBlock&) const { return {}; }
     virtual SamplePtr builtin(int /*group*/) const { return {}; }
     virtual int capacity(int /*group*/) const { return variants; }
     Parameter* find(const juce::String& id) const;

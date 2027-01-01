@@ -374,7 +374,8 @@ class LibraryPanel(QFrame):
             return
         try:
             if self.instrument:
-                patch = Patch(instrument=track.instrument.model_copy(update={"patch": name}), effects=track.effects)
+                self.view.collect_plugin(track.plugin_instrument)
+                patch = Patch(instrument=track.instrument.model_copy(update={"patch": name, "hosted": track.plugin_instrument}), effects=track.effects)
                 atomic_write(self.folder / f"{name}.json", patch.model_dump_json(indent=2).encode())
             else:
                 self.view.settings_store.save("channel-settings", name, track.effects)

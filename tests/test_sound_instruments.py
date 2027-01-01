@@ -6,14 +6,15 @@ import soundfile as sf
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QPushButton, QMenu
 
-from audio.engine_plugins import Loaded, PluginRack, registered
+from audio.engine_plugins import Loaded, PluginRack, locations, registered
 from audio.engine_process import PLUGIN_PARAMETERS, Message, shared
 from audio.engine_session import render_mix
 from audio.generators.registry import GENERATORS
-from audio.plugin_catalog import PluginCatalog, instrument_folder
+from audio.plugin_catalog import PluginCatalog, instrument_folder, shipped_id
 from audio.sound_instruments import INSTRUMENTS, instrument_state, sound_instrument
 from models.arrangement import Arrangement, DrumChannel, MidiClip
 from models.preset import ExportSettings
+from models.processing import ExternalPlugin
 from models.slice_kit import SliceKit
 from services.generation import Workstation
 from test_tracks_workspace import RATE, desk, instrument_track, note
@@ -307,7 +308,10 @@ def test_blocked_bundle_does_not_get_registered(tmp_path):
     catalog.block(instrument_folder() / "Slice Sampler.vst3")
     with pytest.raises(ValueError, match="blocked"):
         sound_instrument(workstation, "slice-sampler")
-    assert not registered(workstation.samples)
+    assert not locations(workstation.samples)
+    shipped = ExternalPlugin(plugin_id=shipped_id("Slice Sampler"), name="Slice Sampler")
+    with pytest.raises(ValueError, match="blocked"):  # the Library knows it without registration
+        PluginRack(workstation.samples, shared()).load(shipped, 0, RATE, True)
 
 
 def test_drum_synth_pads_sound_once_and_on_their_own_strips(tmp_path):

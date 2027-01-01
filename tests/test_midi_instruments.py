@@ -34,6 +34,12 @@ def midi(*tracks):
             + b"".join(b"MTrk" + len(chunk).to_bytes(4, "big") + chunk for chunk in chunks))
 
 
+@pytest.fixture(autouse=True)
+def without_plugins(tmp_path, monkeypatch):
+    """test_plugin_patches.py covers the sounds of FM Six."""
+    monkeypatch.setattr("audio.plugin_patches.instrument_folder", lambda: tmp_path)
+
+
 def chosen(*tracks):
     return [instrument.patch for instrument, _ in instruments_for(read_midi(midi(*tracks)).parts)]
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unveröffentlicht
+
+- **FM Six**: Neuer FM-Synthesizer unter **Sound → FM Six…**, auch in anderen Hosts. Sechs Operatoren und die 32 Algorithmen des DX7, dazu neun Wellenformen und eigenes Feedback je Operator, Überblenden zwischen zwei Algorithmen, Unison, Filter, Chorus, Echo und Hall. 61 eigene Presets von klassischen E-Pianos bis zu modernen Bässen und Flächen. Lädt DX7-Bänke (`.syx`).
+- **Gute Klänge ohne Download**: Die Library zeigt die Presets von FM Six und fünf von Vintage Keys in ihren Kategorien. Ist eine Aufnahme nicht installiert, spielt in Vorlagen, Loops und MIDI-Dateien der ähnlichste dieser Klänge statt einer einfachen Nachbildung.
+- **Save… in der Library** speichert jetzt auch Plug-in-Instrumente mit ihrer Einstellung.
+
 ## 2.6.0 (2027-01-01)
 
 - **Alle Instrumente auf einmal laden**: Beim ersten Start bietet Tapemouth an, alle 57 aufgenommenen Instrumente herunterzuladen (6 GB). Später geht das jederzeit unter **Settings → Sound Library…** oder unten in der Library, ganz oder in Auswahl. Geladen wird im Hintergrund, nach einem Neustart geht es weiter.

@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from audio.engine_process import (PLUGIN_DROP, PLUGIN_EDITOR, PLUGIN_LOAD, PLUGIN_PARAMETERS, PLUGIN_PROGRAM, PLUGIN_STATE, EngineError,
                                   Message, shared)
-from audio.plugin_catalog import SUFFIXES, PluginCatalog, examine
+from audio.plugin_catalog import SUFFIXES, PluginCatalog, examine, shipped
 from models.processing import MAX_OUTPUTS, ExternalPlugin, PluginControl
 from services.storage import atomic_write
 
@@ -31,8 +31,13 @@ def locations(samples):
     return {key: [entry, ""] if isinstance(entry, str) else entry for key, entry in entries.items()}
 
 
+def known(samples):
+    """The registered plug-ins and those that come with the program."""
+    return locations(samples) | {key: [path, ""] for key, path in shipped().items()}
+
+
 def registered(samples):
-    return {key: path for key, (path, _) in locations(samples).items()}
+    return {key: path for key, (path, _) in known(samples).items()}
 
 
 def register(samples, path):
@@ -162,7 +167,7 @@ class PluginRack:
         return loaded
 
     def start(self, spec, rate, instrument):
-        path, uid = locations(self.samples).get(spec.plugin_id, ("", ""))
+        path, uid = known(self.samples).get(spec.plugin_id, ("", ""))
         if path and PluginCatalog.of(self.samples).blocked(path):
             raise ValueError(f"{spec.name} is blocked. Allow it in Settings → Plug-in Manager or turn it off.")
         if not path or not Path(path).exists():

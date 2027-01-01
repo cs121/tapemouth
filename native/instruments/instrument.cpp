@@ -743,7 +743,14 @@ void Instrument::setStateInformation(const void* data, int bytes) {
     }
     const juce::ScopedLock lock(edits);
     preset = in.getNumBytesRemaining() > 0 ? in.readString().substring(0, 80) : juce::String();
-    setWords(in.getNumBytesRemaining() > 0 ? in.readString() : juce::String());
+    auto told = in.getNumBytesRemaining() > 0 ? in.readString() : juce::String();
+    if (count == 0)  // nothing but a name: the sound of that name that comes with the plug-in
+        for (const auto& known : presets()) if (juce::String(known.name).fromLastOccurrenceOf("/", false, false) == preset) {
+            for (auto& [p, v] : values) v = p->initial;  // not what an old project would mean
+            for (const auto& [id, wanted] : known.values) for (auto& [p, v] : values) if (id == p->paramID) v = float(wanted);
+            told = juce::String::fromUTF8(known.words);
+        }
+    setWords(told);
     for (auto [p, value] : values) p->AudioParameterFloat::operator=(std::clamp(value, p->range.start, p->range.end));
     if (!bank.same(current)) publish(bank);  // notes ring on when only settings change
 }

@@ -1,5 +1,6 @@
 """The VST3 plug-ins of this computer. Each file is examined in a process of its own, so a broken one harms nothing."""
 
+from hashlib import md5
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,16 @@ SUFFIXES = (".vst3", ".component") if sys.platform == "darwin" else (".vst3",)
 
 def instrument_folder():
     return (ROOT if getattr(sys, "frozen", False) else ROOT / "build" / "engine") / "VST3"
+
+
+def shipped_id(name):
+    """The id of a plug-in that comes with the program. It is the same on every computer, so that projects find it anywhere."""
+    return md5(f"Tapemouth/{name}".encode(), usedforsecurity=False).hexdigest()
+
+
+def shipped():
+    """{id: path} of the plug-ins that come with the program. They need no scan and no registration."""
+    return {shipped_id(path.stem): str(path) for path in instrument_folder().glob("*.vst3")}
 
 
 def standard_folders():

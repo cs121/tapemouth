@@ -6,6 +6,7 @@ from pydantic import Field, model_validator
 
 from models.base import Model
 from models.drum_kit import DrumKit
+from models.processing import ExternalPlugin
 from models.sample_map import SampleMap, Zone
 
 Waveform = Literal["sine", "triangle", "saw", "square", "noise", "wavetable", "string", "body"]
@@ -34,6 +35,7 @@ class Modulation(Model):
 class Instrument(Model):
     kind: Literal["synth", "sampler", "drums"] = "synth"
     patch: str = Field("Init", min_length=1, max_length=80)
+    hosted: ExternalPlugin | None = Field(None, description="Plug-in that plays this sound. A track takes it over as its instrument.")
     volume_db: float = Field(-10, ge=-60, le=12)
     # synth
     osc1: Waveform = "saw"

@@ -36,6 +36,8 @@ tapemouth_plugin(material-resonator "Material Resonator" Mtre TRUE TRUE "Instrum
 tapemouth_plugin(slice-sampler "Slice Sampler" Slsp TRUE TRUE "Instrument;Sampler")
 tapemouth_plugin(vintage-keys "Vintage Keys" Vnky TRUE TRUE "Instrument;Piano")
 tapemouth_plugin(drum-synth "Drum Synth" Drsy TRUE TRUE "Instrument;Drum")
+tapemouth_plugin(fm-six "FM Six" Fmsx TRUE TRUE "Instrument;Synth")
+target_sources(fm-six PRIVATE fm-six-sounds.cpp)
 tapemouth_plugin(voice-tuner "Voice Tuner" Vctn FALSE TRUE "Fx;Pitch Shift")
 tapemouth_plugin(chord-vocoder "Chord Vocoder" Chvc FALSE TRUE "Fx;Filter")
 tapemouth_plugin(beat-bender "Beat Bender" Bbnd FALSE TRUE "Fx;Delay")
@@ -68,7 +70,7 @@ function(plugin_check source)
         add_dependencies(instruments-check ${target}-check)
     endforeach()
 endfunction()
-plugin_check(check.cpp euclidean-drone vault-resonance material-resonator slice-sampler vintage-keys drum-synth)
+plugin_check(check.cpp euclidean-drone vault-resonance material-resonator slice-sampler vintage-keys drum-synth fm-six)
 plugin_check(effect-check.cpp voice-tuner chord-vocoder beat-bender resonance-tamer track-unmasker audio-repair vocal-rider mastering-assistant phase-align motion-fx script-fx
     linear-eq master-limiter multi-dynamics stereo-field
     colour-drive low-and-air stompboxes tap-delay ensemble-fx ring-shifter)

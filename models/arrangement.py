@@ -566,8 +566,15 @@ class AudioTrack(Model):
             return None
         return plugin if self.automation else plugin.model_copy(update={"parameter_automation": {}})
 
+    def play(self, instrument):
+        """Take over a sound of the Library. One that a plug-in plays brings it along."""
+        self.instrument = instrument.model_copy(update={"hosted": None}, deep=True)
+        self.plugin_instrument = instrument.hosted and instrument.hosted.model_copy(deep=True)
+
     @model_validator(mode="after")
     def check_rules(self):
+        if self.instrument is not None and self.instrument.hosted is not None:
+            self.play(self.instrument)
         if any(left.beat >= right.beat for left, right in zip(self.volume, self.volume[1:])):
             raise ValueError("Volume automation points must be in strictly increasing beat order.")
         if any(left.beat >= right.beat for left, right in zip(self.pan_points, self.pan_points[1:])):

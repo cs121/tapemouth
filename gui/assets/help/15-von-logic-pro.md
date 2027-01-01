@@ -17,6 +17,7 @@ Leertaste, **R**, **C**, **K**, **Y**, **I**, **B**, **X**, **E**, **P**, **O**,
 | Drum Machine Designer | **Edit Drum Kit…** in den Smart Controls |
 | Alchemy | **Sound → HELIX…** |
 | Vintage B3, Electric Piano, Clav | **Sound → Vintage Keys…** |
+| EFM1, Retro Synth im Modus FM | **Sound → FM Six…** |
 | Smart Tempo | **Edit → Adapt Project Tempo to Region** |
 | Stem Splitter | **Edit → Separate into Stems** |
 | Mastering Assistant | Effekt auf dem Stereo Out unter **Tapemouth VST3** |

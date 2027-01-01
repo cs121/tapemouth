@@ -14,7 +14,7 @@ from models.preset import ExportSettings
 
 INSTRUMENTS = {"euclidean-drone": "Euclidean Drone", "vault-resonance": "Vault Resonance",
                "slice-sampler": "Slice Sampler", "material-resonator": "Material Resonator",
-               "helix": "HELIX", "vintage-keys": "Vintage Keys", "drum-synth": "Drum Synth"}
+               "helix": "HELIX", "vintage-keys": "Vintage Keys", "drum-synth": "Drum Synth", "fm-six": "FM Six"}
 SOUND_EFFECTS = {  # by group, each with its purpose
     "EQ": {"Linear EQ": "Eight bands without phase shift, learns the sound of another recording",
            "Low and Air": "Adds a sub below and fresh overtones above",
@@ -74,8 +74,9 @@ def _component_state(data):
     return b64encode(b"VC2!" + pack("<I", len(xml)) + xml + b"\0").decode()
 
 
-def instrument_state(name, controls, sources):
-    """Same wire format as Instrument::getStateInformation. All sample names are display labels."""
+def instrument_state(name, controls, sources, preset=""):
+    """Same wire format as Instrument::getStateInformation. All sample names are display labels.
+    Without controls, `preset` calls a sound that comes with the plug-in."""
     state = BytesIO()
     state.write(f"Tapemouth/1/{name}\0".encode())
     state.write(pack("<i", len(controls)))
@@ -89,7 +90,7 @@ def instrument_state(name, controls, sources):
         state.write(pack("<i", index) + label[:100].replace("\0", "").encode() + b"\0")
         state.write(pack("<iii", rate, audio.shape[1], len(audio)))
         state.write(np.clip(np.rint(audio.T * 32768), -32768, 32767).astype("<i2").tobytes())
-    state.write(pack("<i", -1))
+    state.write(pack("<i", -1) + preset.encode() + b"\0\0")
     return _component_state(state.getvalue())
 
 

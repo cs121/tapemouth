@@ -13,12 +13,17 @@ int main(int argc, char** argv) {
     if (argc > 4) {  // <number of a preset> <sound.wav> <seconds> <key:start:length>...
         synth->apply(synth->presets().at(size_t(std::atoi(argv[1]))));
         Host host;
+        for (; argc > 4 && juce::String(argv[argc - 1]).contains("="); --argc) {  // <dial=value> at the end
+            const juce::String text(argv[argc - 1]);
+            setTo(*synth, text.upToFirstOccurrenceOf("=", false, false), text.fromFirstOccurrenceOf("=", false, false).getFloatValue());
+        }
         return save(render(*synth, played(argc - 4, argv + 4), std::atof(argv[3]), 128, &host), argv[2]);
     }
-    if (argc == 3) {  // <number of a preset> <picture.png>
+    if (argc == 3 || argc == 4) {  // <number of a preset> <picture.png> [page]
         synth->apply(synth->presets().at(size_t(std::atoi(argv[1]))));
         render(*synth, {{0, juce::MidiMessage::noteOn(1, drums ? 60 : 45, 0.8f)}}, 1.3);
         const std::unique_ptr<juce::AudioProcessorEditor> window(synth->createEditor());
+        if (argc == 4) dynamic_cast<Editor&>(*window).turn(std::atoi(argv[3]));
         const auto image = window->createComponentSnapshot(window->getLocalBounds(), true, 1.f);
         juce::MemoryOutputStream png;
         return juce::PNGImageFormat().writeImageToStream(image, png) && juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]).replaceWithData(png.getData(), png.getDataSize()) ? 0 : 1;
@@ -169,6 +174,129 @@ int main(int argc, char** argv) {
         const float held = play(true), gone = play(false);
         check(held > 0.004f && held > 30 * gone, "the frozen hall stays: " + juce::String(db(held)) + " against " + juce::String(db(gone)));
         synth->apply({"Check/Thaw", {}});
+    }
+    {  // a state that holds nothing but a name calls the sound of that name
+        const auto wanted = synth->presets().back();
+        const auto name = juce::String(wanted.name).fromLastOccurrenceOf("/", false, false);
+        synth->apply(wanted);
+        std::vector<float> dials;
+        for (auto& c : synth->controls) dials.push_back(c.parameter->get());
+        juce::MemoryOutputStream state;
+        state.writeString("Tapemouth/1/" + synth->title), state.writeInt(0), state.writeInt(-1), state.writeString(name), state.writeString({});
+        auto other = make();
+        other->setStateInformation(state.getData(), int(state.getDataSize()));
+        bool same = other->presetName() == name && other->words() == synth->words();
+        for (size_t i = 0; i < dials.size(); ++i) same &= std::abs(other->controls[i].parameter->get() - dials[i]) <= 1.e-4f * std::max(1.f, std::abs(dials[i]));
+        check(same, "a name alone brings back " + name);
+    }
+    if (synth->find("op1Coarse")) {  // FM
+        const auto hold = [&](int key, double seconds = 1, float velocity = 0.8f) { return render(*synth, {{0, juce::MidiMessage::noteOn(1, key, velocity)}}, seconds); };
+        for (int key : {24, 45, 69, 96, 108}) {
+            synth->apply({"Check/Sine", {{"algorithm", 31}}});
+            const auto sound = hold(key);
+            const double hz = 440 * std::exp2((key - 69) / 12.);
+            check(tone(sound, 4800, 32768, hz) > 0.05f && tone(sound, 4800, 32768, hz) > 30 * tone(sound, 4800, 32768, hz * (key < 40 ? 1.4 : 1.06)), "in tune at " + juce::String(key));
+            check(tone(sound, 4800, 32768, 2 * hz) < 0.001f * tone(sound, 4800, 32768, hz), "a pure sine at " + juce::String(key));
+        }
+        // The theory of FM: a modulator of index I leaves J0(I) of the tone and puts J1(I) beside it.
+        for (int level : {60, 70, 80, 90}) {
+            synth->apply({"Check/Index", {{"op2Level", level}, {"op2Coarse", 5}}});
+            const auto sound = hold(57);
+            const double index = 2 * std::numbers::pi * 2.08 * std::exp2((level - 99) / 8.), c = tone(sound, 4800, 32768, 220), side = tone(sound, 4800, 32768, 1320);
+            const double wanted = std::abs(std::cyl_bessel_j(1, index)) / std::abs(std::cyl_bessel_j(0, index));
+            check(std::abs(side / c / wanted - 1) < 0.03, "sidebands at level " + juce::String(level) + ": " + juce::String(side / c) + " instead of " + juce::String(wanted));
+        }
+        for (int i = 0; i < 32; ++i) {  // every operator is heard by some way, and every algorithm is its own
+            synth->apply({"Check/Algorithm", {{"algorithm", i}, {"feedback", 5}, {"op2Level", 80}, {"op3Level", 80}, {"op4Level", 80}, {"op5Level", 80}, {"op6Level", 80}, {"op2Coarse", 2}, {"op3Coarse", 3}, {"op4Coarse", 4}, {"op5Coarse", 5}, {"op6Coarse", 7}}});
+            const auto all = hold(48, 0.4);
+            check(sane(all) && db(loudest(all)) > -40, "algorithm " + juce::String(i + 1));
+            for (int o = 1; o <= 6; ++o) {
+                setTo(*synth, "op" + juce::String(o) + "On", 0);
+                check(difference(all, hold(48, 0.4)) > 0.003f, "operator " + juce::String(o) + " of algorithm " + juce::String(i + 1));
+                setTo(*synth, "op" + juce::String(o) + "On", 1);
+            }
+            setTo(*synth, "morphTo", float(i)), setTo(*synth, "morph", 1);
+            check(difference(all, hold(48, 0.4)) < 1.e-4f, "morphing into itself changes nothing, algorithm " + juce::String(i + 1));
+        }
+        const auto dirt = [&](const Values& values, int key) {  // what lies between the overtones
+            synth->apply({"Check/Clean", values});
+            const auto sound = hold(key, 1.2);
+            const double hz = 440 * std::exp2((key - 69) / 12.);
+            float on = 0, off = 0;
+            for (int h = 1; h * hz < 20000; ++h) on = std::max(on, tone(sound, 9600, 32768, h * hz));
+            for (double f = 0.13 * hz; f < 16000; f += 0.171 * hz) if (const double away = std::abs(f / hz - std::round(f / hz)); away > 0.06) off = std::max(off, tone(sound, 9600, 32768, f));
+            return db(off / on);
+        };
+        const float bright = dirt({{"op2Level", 84}, {"op2Coarse", 3}}, 84), saw = dirt({{"algorithm", 31}, {"op1Feedback", 0.55}}, 84), wave = dirt({{"algorithm", 31}, {"op1Wave", 7}}, 84);
+        std::printf("  aliasing: modulated %.0f dB, feedback %.0f dB, square %.0f dB\n", bright, saw, wave);
+        check(bright < -60 && saw < -60 && wave < -60, "clean in the treble");
+        const auto edge = [&](float velocity) { synth->apply({"Check/Touch", {{"op2Level", 85}, {"op2Velocity", 6}}}); const auto x = hold(57, 1, velocity); return tone(x, 4800, 32768, 880) / tone(x, 4800, 32768, 220); };
+        check(edge(1) > 4 * edge(0.3f), "a hard key is brighter: " + juce::String(edge(0.3f)) + " " + juce::String(edge(1)));
+        {   // one voice that slides
+            synth->apply({"Check/Legato", {{"voiceMode", 2}, {"glide", 0.1}, {"algorithm", 31}}});
+            const auto sound = render(*synth, {{0, juce::MidiMessage::noteOn(1, 57, 0.8f)}, {24000, juce::MidiMessage::noteOn(1, 69, 0.8f)}, {72000, juce::MidiMessage::noteOff(1, 69)}}, 2.5);
+            check(synth->sounding.load() == 1, "legato holds one voice");
+            check(tone(sound, 48000, 16384, 440) > 30 * tone(sound, 48000, 16384, 220), "arrived at the second note");
+            check(tone(sound, 96000, 16384, 220) > 30 * tone(sound, 96000, 16384, 440), "back to the note that is still held");
+        }
+        {   // the heaviest case
+            synth->apply({"Check/Load", {{"unison", 4}, {"feedback", 5}, {"op2Level", 80}, {"op3Level", 80}, {"op4Level", 80}, {"op5Level", 80}, {"op6Level", 80}, {"filterType", 2}, {"chorus", 1}, {"space", 0.5}}});
+            std::vector<Event> many;
+            for (int k = 0; k < 16; ++k) many.push_back({0, juce::MidiMessage::noteOn(1, 36 + 3 * k, 0.8f)});
+            const auto start = juce::Time::getMillisecondCounterHiRes();
+            check(sane(render(*synth, many, 4)), "sixteen notes with four copies");
+            const double share = (juce::Time::getMillisecondCounterHiRes() - start) / 4000;
+            std::printf("  16 notes x 4 copies x 6 operators: %.0f %% of one core\n", 100 * share);
+            check(share < 0.9, "faster than real time");
+        }
+        for (double other : {44100., 96000., 192000.}) {
+            synth->apply({"Check/Rate", {{"op2Level", 80}}});
+            synth->setRateAndBufferSizeDetails(other, 128), synth->prepareToPlay(other, 128);
+            juce::AudioBuffer<float> block(2, 128);
+            int turns = 0;
+            float last = 0;
+            for (int i = 0; i < int(2 * other / 128); ++i) {
+                juce::MidiBuffer midi;
+                if (i == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 69, 0.8f), 0);
+                block.clear(), synth->processBlock(block, midi);
+                check(sane(block), "at " + juce::String(other));
+                for (int k = 0; k < 128; ++k) if (const float x = block.getSample(0, k); i * 128 > other) { turns += last < 0 && x >= 0; last = x; }
+            }
+            check(turns >= 436 && turns % 440 < 5 || turns % 440 > 435, "pitch at " + juce::String(other) + ": " + juce::String(turns));
+        }
+
+        // Banks of the old machine, written here byte by byte.
+        juce::MemoryOutputStream bank;
+        for (int b : {0xf0, 0x43, 0, 9, 0x20, 0}) bank.writeByte(char(b));
+        for (int n = 0; n < 32; ++n) {
+            for (int o = 6; o >= 1; --o) for (int b : {90 + o, 50, 40, 30, 99, 80, 70, 0, 39, 10, 20, 1 | 2 << 2, 3 | 9 << 3, 2 | 5 << 2, 60 + o, 0 | o << 1, 25}) bank.writeByte(char(b));
+            for (int b : {99, 98, 97, 96, 50, 51, 52, 53, n, 6 | 1 << 3, 35, 10, 5, 7, 1 | 4 << 1 | 3 << 4, 24 + n % 3}) bank.writeByte(char(b));
+            bank.write(("VOICE " + juce::String(n + 1).paddedRight(' ', 4)).toRawUTF8(), 10);
+        }
+        bank.writeByte(0x11), bank.writeByte(char(0xf7));
+        auto found = synth->readBank(bank.getMemoryBlock());
+        check(found.size() == 32, "a bank holds 32 sounds");
+        if (found.size() == 32) {
+            check(found[6].first == "VOICE 7", "name of a voice: " + found[6].first);
+            synth->apply({"VOICE 7", found[6].second});
+            const auto is = [&](const char* id, float v) { check(std::abs(synth->find(id)->get() - v) < 0.06f, juce::String(id) + " of a bank: " + juce::String(synth->find(id)->get()) + " instead of " + juce::String(v)); };
+            is("algorithm", 6), is("feedback", 6), is("op3Level", 63), is("op3Coarse", 3), is("op3Fine", 0.25f), is("op6Rate1", 96), is("op1LeftCurve", 1), is("op1RightCurve", 2);
+            is("op2RateKey", 3), is("op2Detune", 1.4f), is("op2Velocity", 5), is("op2BreakKey", 60), is("lfoShape", 4), is("lfoSync", 1), is("transpose", 0), is("pitchGoal2", 51);
+            check(sane(render(*synth, music, 2)), "a sound of the bank");
+        }
+        juce::Random dice(11);
+        for (int round = 0; round < 200; ++round) {  // whatever the file holds
+            juce::MemoryBlock noise(bank.getData(), size_t(dice.nextInt(int(bank.getDataSize()))));
+            for (int k = 0; k < 400 && noise.getSize() > 8; ++k) noise[6 + dice.nextInt(int(noise.getSize()) - 6)] = char(dice.nextInt(256));
+            if (round % 2) noise.append(bank.getData(), 4104);
+            for (const auto& [name, values] : synth->readBank(noise)) for (const auto& [id, v] : values) {
+                const auto* p = synth->find(id);
+                check(p && v >= p->range.start - 1.e-6 && v <= p->range.end + 1.e-6, "damaged bank: " + id + " = " + juce::String(v));
+            }
+            if (failures) break;
+        }
+        check(synth->readBank({}).empty(), "an empty file");
+        synth->apply(synth->presets().front());
     }
     const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("tapemouth-check", "");
     check(folder.createDirectory().wasOk(), "a folder for test sounds");

@@ -16,6 +16,7 @@ import urllib.request
 
 from audio.drum_kit import stroke_key
 from audio.patches import PATCHES, Patch
+from audio.plugin_patches import plugin_patches
 from audio.sampler import MAPS
 from audio.sfz import Region, drum_regions, includes, read_instrument, read_sfz, regions
 from audio.samples.sample_loader import SampleLibrary
@@ -144,17 +145,30 @@ PACKS = (
     *source("freepats/ocarina1", "241bdfde388624d9ea598ac183c3e50071c89924", "Ocarina by the FreePats project, CC0 1.0",
             ("Winds & Brass", "Ocarina", "Ocarina 20241002.sfz", 4)),
 )
-# What plays instead of a recorded instrument that is not installed: the closest sound that comes with the program
+# What plays instead of a recorded instrument that is not installed, the closest sound first. The second one needs no plug-in.
 SUBSTITUTES = {
-    "Rhodes Piano": "Felt Keys", "Wurlitzer Piano": "Phase Piano", "Harpsichord": "Synth Clav", "Pipe Organ": "Synth Organ",
-    "Button Accordion": "Slow Rotor Organ", "Harmonica": "Slow Rotor Organ", "Electric Bass": "Picked Bass", "Upright Bass": "Muted Bass",
-    "Electric Guitar": "Synth Nylon String", "Distortion Guitar": "Synth Palm Mute", "Steel String Guitar": "Synth Twelve String",
-    "Guitar Banjo": "Synth Ukulele", "Violin Section": "Tape Strings", "Solo Violin": "Tape Strings", "Solo Cello": "Tape Strings",
-    "Tremolo Strings": "Tape Strings", "Pizzicato Strings": "Synth Spiccato", "Concert Harp": "Harp Cloud", "Dan Tranh": "Koto Dream",
-    "Sitar": "Koto Dream", "Flute": "Synth Pan Flute", "Clarinet": "Synth Pan Flute", "Oboe": "Synth Pan Flute",
-    "Tenor Saxophone": "Synth Horn Section", "Trumpet": "Synth Horn Section", "French Horn": "Synth Horn Section",
-    "Trombone": "Synth Horn Section", "Marimba": "Marimba Pluck", "Xylophone": "Marimba Pluck", "Vibraphone": "Celeste Synth",
-    "Glockenspiel": "Celeste Synth", "Kalimba": "Synth Music Box", "Tubular Bells": "Synth Bells",
+    "Salamander Grand Piano": ("FM Grand Piano", "House Piano"), "Steinway Grand Piano": ("FM Grand Piano", "House Piano"),
+    "Upright Piano": ("FM Grand Piano", "House Piano"), "Small Upright Piano": ("FM Grand Piano", "House Piano"),
+    "Electric Grand Piano": ("FM Stage Piano", "House Piano"), "Rhodes Piano": ("Suitcase Piano", "Felt Keys"),
+    "Wurlitzer Piano": ("Diner Piano", "Phase Piano"), "Pianet": ("FM Reed Piano", "Phase Piano"),
+    "Harpsichord": ("FM Harpsichord", "Synth Clav"), "Pipe Organ": ("FM Chapel Organ", "Synth Organ"),
+    "Renaissance Organ": ("FM Chapel Organ", "Synth Organ"), "Button Accordion": ("FM Accordion", "Slow Rotor Organ"),
+    "Harmonica": ("FM Accordion", "Slow Rotor Organ"), "Electric Bass": ("FM Solid Bass", "Picked Bass"), "Upright Bass": ("FM Upright Bass", "Muted Bass"),
+    "Electric Guitar": ("FM Clean Guitar", "Synth Nylon String"), "Jazz Guitar": ("FM Clean Guitar", "Synth Nylon String"),
+    "Twang Guitar": ("FM Steel Guitar", "Synth Twelve String"), "Distortion Guitar": ("FM Lead Guitar", "Synth Palm Mute"),
+    "Steel String Guitar": ("FM Steel Guitar", "Synth Twelve String"), "Guitar Banjo": ("FM Banjo", "Synth Ukulele"),
+    "Strumstick": ("FM Banjo", "Synth Ukulele"), "Violin Section": ("FM Warm Strings", "Tape Strings"), "Viola Section": ("FM Warm Strings", "Tape Strings"),
+    "Cello Section": ("FM Warm Strings", "Tape Strings"), "Contrabass": ("FM Cello", "Tape Strings"), "Solo Violin": ("FM Solo Violin", "Tape Strings"),
+    "Solo Cello": ("FM Cello", "Tape Strings"), "Tremolo Strings": ("FM Tremolo Strings", "Tape Strings"),
+    "Pizzicato Strings": ("FM Pizzicato", "Synth Spiccato"), "Concert Harp": ("FM Harp", "Harp Cloud"), "Dan Tranh": ("Digital Koto", "Koto Dream"),
+    "Sitar": ("FM Sitar", "Koto Dream"), "Flute": ("FM Flute", "Synth Pan Flute"), "Alto Recorder": ("FM Flute", "Synth Pan Flute"),
+    "Ocarina": ("FM Pan Flute", "Synth Pan Flute"), "Clarinet": ("FM Clarinet", "Synth Pan Flute"), "Bassoon": ("FM Clarinet", "Synth Pan Flute"),
+    "Oboe": ("FM Oboe", "Synth Pan Flute"), "Tenor Saxophone": ("FM Saxophone", "Synth Horn Section"), "Trumpet": ("FM Trumpet", "Synth Horn Section"),
+    "French Horn": ("FM Soft Horns", "Synth Horn Section"), "Trombone": ("FM Brass Section", "Synth Horn Section"),
+    "Tuba": ("FM Soft Horns", "Synth Horn Section"), "Marimba": ("FM Marimba", "Marimba Pluck"), "Slit Drum": ("FM Marimba", "Marimba Pluck"),
+    "Xylophone": ("FM Xylophone", "Marimba Pluck"), "Vibraphone": ("FM Vibraphone", "Celeste Synth"), "Glockenspiel": ("FM Glockenspiel", "Celeste Synth"),
+    "Kalimba": ("FM Kalimba", "Synth Music Box"), "Tubular Bells": ("FM Tubular Bells", "Synth Bells"), "Hand Chimes": ("FM Tubular Bells", "Synth Bells"),
+    "Hand Bells": ("FM Tubular Bells", "Synth Bells"), "Wine Glasses": ("Glacier Pad", "Glass Pad"), "Timpani": ("FM Timpani", "Marimba Pluck"),
 }
 CATEGORIES = ("Piano", "Keys", "Bass", "Guitar", "Strings", "Winds & Brass", "Mallets", "Lead", "Pad", "Pluck", "Game FX", "Drum Kit")
 
@@ -291,12 +305,13 @@ def parsed(path, changed):
 def default_patch(category, name=None):
     """(instrument, effects) of a sound, or of its substitute when it is a recorded instrument that is not installed."""
     name = name or ("Rhodes Piano" if category == "Keys" else PATCHES[category][0][0].patch)
-    for wanted in filter(None, (name, SUBSTITUTES.get(name))):
+    hosted = plugin_patches()
+    for wanted in (name, *SUBSTITUTES.get(name, ())):
         for library in libraries():
             with suppress(OSError, ValueError):  # not there, or damaged
                 entry = library.load(wanted)
                 return entry.instrument, entry.effects
-        for entry in (entry for entries in PATCHES.values() for entry in entries):
+        for entry in (entry for entries in (*hosted.values(), *PATCHES.values()) for entry in entries):
             if entry[0].patch == wanted:
                 return entry
     raise ValueError(f"There is no sound called {name}.")
@@ -308,7 +323,7 @@ def libraries():
 
 
 def available_patches():
-    """{category: [(instrument, effects)]} with the installed recorded instruments first."""
+    """{category: [(instrument, effects)]}: installed recordings, sounds of plug-ins, then what else comes with the program."""
     found = {category: [] for category in CATEGORIES}
     categories = {inst.patch: category for category, items in PATCHES.items() for inst, _ in items}
     categories |= {name: pack.category for pack in PACKS for name, _ in pack.patches}
@@ -322,8 +337,9 @@ def available_patches():
             continue
         found[categories.get(name, "Drum Kit" if entry.instrument.kind == "drums" else "Keys")].append((entry.instrument, entry.effects))
         replaced.add(entry.instrument.patch)
-    return {category: [*recorded, *(item for item in PATCHES.get(category, ()) if item[0].patch not in replaced)]
-            for category, recorded in found.items()}
+    hosted, own = plugin_patches(), set(SoundLibrary().names())
+    return {category: [*(item for item in recorded if item[0].patch in own), *hosted.get(category, ()), *(item for item in recorded if item[0].patch not in own),
+                       *(item for item in PATCHES.get(category, ()) if item[0].patch not in replaced)] for category, recorded in found.items()}
 
 
 class SoundLibrary:

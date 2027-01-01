@@ -124,7 +124,7 @@ def has_chords(notes):
 
 def choose(part, patches):
     names = wanted(part)
-    names = dict.fromkeys((*names, *(SUBSTITUTES[name] for name in names if name in SUBSTITUTES)))
+    names = dict.fromkeys((*names, *(other for name in names for other in SUBSTITUTES.get(name, ()))))
     options = [patches[name] for name in names if name in patches]
     shares = [sounding(instrument, part.notes) for instrument, _ in options]
     # A single stray hit is no reason to give up a recorded kit, but a melody needs all its notes.

@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
 )
 
 from audio.engine_session import render_mix
+from audio.plugin_patches import library_sound
 from gui.icons import icon
 from gui.loops import BY_NAME, KINDS, LOOPS, Loop
 from gui.own_loops import FILE, MY_LOOPS, OWN, LoopStore, kept
@@ -236,7 +237,7 @@ class LoopController:
             if track is None or track.kind != new.kind:
                 fits = False
             elif track.kind == "instrument":
-                fits = not track.plugin_instrument and not new.plugin_instrument and (track.instrument.kind == "drums") == loop.drums
+                fits = library_sound(track) and library_sound(new) and track.is_drums == loop.drums
             else:
                 fits = not new.effects
             if fits and not any(other.beat < beat + loop.beats() and beat < other.beat + model.region_beats(other)

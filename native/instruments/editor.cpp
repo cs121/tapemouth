@@ -1038,6 +1038,7 @@ void Editor::setFiles(int group, const juce::Array<juce::File>& files) {
     tell(problem.isNotEmpty() ? problem : files.isEmpty() ? "Built-in sound" : "Loaded " + synth.describe(group));
 }
 void Editor::filesDropped(const juce::StringArray& paths, int x, int y) {
+    if (isBank(paths)) { openBank(juce::File(paths[0])); return; }
     juce::Array<juce::File> files;
     for (const auto& path : paths) files.add(juce::File(path));
     if (synth.groups == 16 && files.size() == 1 && files[0].isDirectory()) { findKit(files[0]); return; }
@@ -1216,12 +1217,43 @@ void Editor::presetMenu() {
     menu.addSeparator();
     menu.addItem(1001, "Save Preset...");
     menu.addItem(1002, "Load Preset...");
+    if (synth.bankPattern().isNotEmpty()) menu.addItem(1003, "Open DX7 Bank (.syx)...");
+    if (!bank.empty()) menu.addItem(1004, "Sounds of " + bankName + "...");
     menu.setLookAndFeel(&*style);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(name), [self = juce::Component::SafePointer<Editor>(this)](int id) {
         if (!self || !id) return;
+        if (id == 1003) {
+            self->chooser = std::make_unique<juce::FileChooser>("Open a bank", juce::File{}, self->synth.bankPattern());
+            self->chooser->launchAsync(juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::openMode, [self](const juce::FileChooser& dialog) {
+                if (self && dialog.getResult() != juce::File{}) self->openBank(dialog.getResult());
+            });
+            return;
+        }
+        if (id == 1004) { self->bankMenu(); return; }
         if (id > 1000) { self->presetFile(id == 1001); return; }
         self->remember();
         self->synth.apply(self->factory[size_t(id - 1)]);
+    });
+}
+void Editor::openBank(const juce::File& file) {
+    juce::MemoryBlock data;
+    if (file.getSize() > 4 * 1024 * 1024 || !file.loadFileAsData(data)) { tell("Could not read " + file.getFileName()); return; }
+    auto found = synth.readBank(data);
+    if (found.empty()) { tell(file.getFileName() + " holds no sounds of a DX7"); return; }
+    bank = std::move(found), bankName = file.getFileNameWithoutExtension();
+    tell(juce::String(int(bank.size())) + (bank.size() == 1 ? " sound in " : " sounds in ") + file.getFileName());
+    bankMenu();
+}
+void Editor::bankMenu() {
+    juce::PopupMenu menu;
+    menu.addSectionHeader(bankName);
+    for (int i = 0; i < int(bank.size()); ++i) menu.addItem(juce::PopupMenu::Item(bank[size_t(i)].first).setID(i + 1).setTicked(bank[size_t(i)].first == synth.presetName()).setColour(juce::Colour(kText)));
+    menu.setLookAndFeel(&*style);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(name).withMinimumNumColumns(bank.size() > 16 ? 2 : 1), [self = juce::Component::SafePointer<Editor>(this)](int id) {
+        if (!self || id < 1 || id > int(self->bank.size())) return;
+        const auto& [title, values] = self->bank[size_t(id - 1)];
+        self->remember();
+        self->synth.apply({title.toRawUTF8(), values});
     });
 }
 void Editor::presetFile(bool save) {

@@ -892,9 +892,9 @@ class ChannelEditing:
         def load():
             if track.name == track.instrument.patch:
                 track.name = instrument.patch
-            track.instrument = instrument.model_copy(deep=True)
-            track.plugin_instrument = None
+            track.play(instrument)
             track.effects = [effect.model_copy(deep=True) for effect in effects]
+            self.anchor_plugins()
 
         self.change(load)
 

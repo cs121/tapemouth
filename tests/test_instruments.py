@@ -13,6 +13,7 @@ from pydantic import ValidationError
 import services.sound_library as library
 from audio.engine_session import render_mix
 from audio.patches import PATCHES
+from audio.plugin_patches import FM, MODELLED
 from gui.loops import LOOPS
 from audio.session import session_tracks
 from audio.sampler import MAPS, detect_note, find_loop, map_files, note_in
@@ -352,7 +353,8 @@ def test_instrument_window_edits_the_track(desk, tmp_path):
 def test_an_installed_recording_becomes_the_default(samples, tmp_path, monkeypatch):
     monkeypatch.setenv("AETHERFORGE_SOUNDS", str(tmp_path / "sounds"))
     monkeypatch.setattr("sys._MEIPASS", str(tmp_path), raising=False)  # without the recordings of this folder
-    built_in = next(inst for inst, _ in PATCHES["Keys"] if inst.patch == library.SUBSTITUTES["Rhodes Piano"])
+    monkeypatch.setattr("audio.plugin_patches.instrument_folder", lambda: tmp_path)  # without FM Six
+    built_in = next(inst for inst, _ in PATCHES["Keys"] if inst.patch == library.SUBSTITUTES["Rhodes Piano"][1])
     assert library.default_patch("Keys")[0] is built_in and library.default_patch("Bass", "808 Sub")[0].patch == "808 Sub"
     zone = Zone(sample_id=tone(library.SoundLibrary().samples, tmp_path, 440), root=69)
     recorded = library.Patch(instrument=Instrument(patch=built_in.patch, sample_map=SampleMap(zones=[zone]), **HELD))
@@ -383,7 +385,11 @@ def test_a_recorded_instrument_replaces_its_substitute(samples, tmp_path, monkey
     monkeypatch.setenv("AETHERFORGE_SOUNDS", str(tmp_path / "sounds"))
     monkeypatch.setattr("sys._MEIPASS", str(tmp_path), raising=False)
     computed, packs = {inst.patch for entries in PATCHES.values() for inst, _ in entries}, {pack.name for pack in library.PACKS}
-    assert set(library.SUBSTITUTES) <= packs and set(library.SUBSTITUTES.values()) <= computed and not computed & packs
+    monkeypatch.setattr("audio.plugin_patches.instrument_folder", lambda: tmp_path)  # without FM Six
+    hosted = {*(name for names in FM.values() for name in names), *MODELLED}
+    assert {pack.name for pack in library.PACKS if pack.category != "Drum Kit"} == set(library.SUBSTITUTES)
+    assert all(first in hosted and second in computed for first, second in library.SUBSTITUTES.values())
+    assert not computed & packs and not hosted & (computed | packs)
     for name in (loop.patch[1] for loop in LOOPS if hasattr(loop, "patch")):
         assert name in computed or name in library.SUBSTITUTES, name
     own = library.SoundLibrary()
