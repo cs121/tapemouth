@@ -17,9 +17,10 @@ namespace {
 enum Request {
     kCreate = 1, kClose, kEvents, kResponse, kDrop, kGraph, kCommand, kRender, kPlay, kHalt, kDevices, kDevice,
     kSound, kPluginScan, kPluginLoad, kPluginState, kPluginEditor, kPluginDrop, kLatency, kPluginParameters,
-    kFeed, kFeedStop, kInput, kDescribe, kPanel, kListen, kAdvance, kSamples, kWavetableFile, kPluginProgram, kInspect
+    kFeed, kFeedStop, kInput, kDescribe, kPanel, kListen, kAdvance, kSamples, kWavetableFile, kPluginProgram, kInspect, kPing
 };
 constexpr uint32_t kMagic = 0x41455247;
+constexpr int kManualOutputs = 6;  // of the device "Manual" when all are open
 constexpr size_t kMaxMessage = size_t(1) << 30;
 
 struct Editor : juce::DocumentWindow {
@@ -134,7 +135,15 @@ struct Host : juce::AudioIODeviceCallback {
     std::mutex reporting;  // one report at a time
     std::thread silent;  // stands in for a sound card on machines without one
     std::atomic<bool> silence{false};
-    int first_output = 0;
+    int first_output = 0, main_output = 0;  // the pair of the mix on the device, and among the open channels
+    bool all_outputs = false;
+    // A click that leaves through one output and is awaited at one input, to measure the way through a device.
+    struct Ping {
+        std::vector<float> click, heard;
+        int output = 0, input = 0;
+        int64_t at = -1;
+        bool done = false;
+    } ping;
     std::vector<float> mix = std::vector<float>(2 * 16384);
     std::string problem;
     // A driver whose device was unplugged often just stops calling. The reports notice that.
@@ -161,24 +170,40 @@ struct Host : juce::AudioIODeviceCallback {
                 const float* from[256];
                 const int count = std::min(input_count, 256);
                 for (int c = 0; c < count; ++c) from[c] = inputs[c] + done;
+                float* to[256];
+                const int open = std::min(channels, 256);
+                for (int c = 0; c < open; ++c) to[c] = outputs[c] ? outputs[c] + done : nullptr;
+                engine.outputs = to, engine.output_count = open;
                 engine.inputs = from, engine.input_count = count, engine.monitors = &monitors, engine.pool = pool.get();
                 stopped = engine.process(mix.data(), n) || stopped;
-                engine.inputs = nullptr;
+                engine.inputs = nullptr, engine.outputs = nullptr;
             }
             add_feed(n);
             for (int i = 0; i < n; ++i) {
                 const float l = std::clamp(mix[2 * i], -1.f, 1.f), r = std::clamp(mix[2 * i + 1], -1.f, 1.f);
                 if (channels == 1) outputs[0][done + i] = (l + r) / 2;
-                else if (channels > 1) outputs[0][done + i] = l, outputs[1][done + i] = r;
+                else if (channels > main_output + 1) outputs[main_output][done + i] = l, outputs[main_output + 1][done + i] = r;
             }
             done += n;
         }
+        if (ping.at >= 0) play_ping(inputs, input_count, outputs, channels, frames);
+        for (int c = 0; c < channels; ++c)
+            if (channels > 2 && outputs[c]) for (int i = 0; i < frames; ++i) outputs[c][i] = std::clamp(outputs[c][i], -1.f, 1.f);
         if (playing && playing->engine) {
             const double seconds = juce::Time::highResolutionTicksToSeconds(juce::Time::getHighResolutionTicks() - begun);
             const auto now = static_cast<float>(seconds * playing->rate / frames);
             auto& load = playing->engine->load;
             load.store(std::max(now, load.load(std::memory_order_relaxed) * 0.98f), std::memory_order_relaxed);
         }
+    }
+    void play_ping(const float* const* inputs, int input_count, float* const* outputs, int channels, int frames) {
+        const auto length = static_cast<int64_t>(ping.heard.size());
+        for (int i = 0; i < frames && ping.at < length; ++i, ++ping.at) {
+            if (ping.at < static_cast<int64_t>(ping.click.size()) && ping.output < channels && outputs[ping.output])
+                outputs[ping.output][i] += ping.click[static_cast<size_t>(ping.at)];
+            if (ping.input < input_count) ping.heard[static_cast<size_t>(ping.at)] = inputs[ping.input][i];
+        }
+        if (ping.at >= length) ping.at = -1, ping.done = true;
     }
     void add_feed(int n) {
         const int64_t tail = feed_tail.load(std::memory_order_relaxed);
@@ -411,6 +436,22 @@ struct Host : juce::AudioIODeviceCallback {
             }
             case kInspect: { auto i = instance(in.id()); const auto node = in.id(); i->inspect(node, in.integer(), out); break; }
             case kAdvance: advance(in, out); break;
+            case kPing: {  // begins with a click, without one it asks for what was heard
+                Ping next;
+                next.output = std::clamp(in.integer(), 0, 255), next.input = std::clamp(in.integer(), 0, 255);
+                next.heard.resize(static_cast<size_t>(std::clamp<int64_t>(in.whole(), 0, 1 << 18)));
+                next.click = in.list<float>();
+                const bool begins = !next.click.empty();
+                if (begins) next.at = 0;
+                {
+                    const juce::SpinLock::ScopedLockType guard(swap);
+                    if (begins || ping.done) std::swap(ping, next);
+                }
+                if (begins || !next.done) next.heard.clear();
+                out.put<int64_t>(static_cast<int64_t>(next.heard.size()));
+                out.bytes(next.heard.data(), next.heard.size() * sizeof(float));
+                break;
+            }
             case kLatency: {
                 const int kind = in.integer(), rate = in.integer(), option = in.integer();
                 out.put<int64_t>(effect_latency(kind, rate, option));
@@ -532,6 +573,7 @@ struct Host : juce::AudioIODeviceCallback {
         const double rate = in.real();
         const int size = in.integer();
         const int first = in.integer();
+        const bool wide = in.flag();  // every output, for hardware inserts
         {
             const std::scoped_lock guard(state);
             problem.clear();
@@ -543,17 +585,19 @@ struct Host : juce::AudioIODeviceCallback {
             devices.removeAudioCallback(this);
             devices.closeAudioDevice();
             const int block = size ? size : 256;
+            all_outputs = wide, main_output = 0;
             device_lost = rate_changed = false;
             if (driver == "Silent") device_rate = rate, silence = true, silent = std::thread([this, rate, block] { run_silently(rate, block); });
             auto* answer = new juce::DynamicObject;
             const juce::var described(answer);
             answer->setProperty("driver", driver), answer->setProperty("name", driver), answer->setProperty("rate", rate);
             answer->setProperty("buffer", block), answer->setProperty("latency", 0), answer->setProperty("input_latency", 0);
+            answer->setProperty("open_outputs", wide ? kManualOutputs : 2);
             return juce::JSON::toString(described, true).toStdString();
         }
         const bool same = current && current->isOpen() && (driver.isEmpty() || current->getTypeName() == driver) &&
             (name.isEmpty() || current->getName() == name) && current->getCurrentSampleRate() == rate &&
-            (size == 0 || current->getCurrentBufferSizeSamples() == size) && first == first_output &&
+            (size == 0 || current->getCurrentBufferSizeSamples() == size) && first == first_output && wide == all_outputs &&
             devices.getAudioDeviceSetup().inputDeviceName == input && open_rate > 0 && !device_lost;
         if (rate == 0) {
             devices.removeAudioCallback(this);
@@ -574,11 +618,12 @@ struct Host : juce::AudioIODeviceCallback {
             if (input.isNotEmpty()) setup.inputDeviceName = input, setup.inputChannels.setRange(0, 64, true);
             setup.sampleRate = rate, setup.bufferSize = size;
             setup.useDefaultInputChannels = setup.useDefaultOutputChannels = false;
-            setup.outputChannels.setRange(first, 2, true);
+            setup.outputChannels.setRange(wide ? 0 : first, wide ? 64 : 2, true);
             const auto error = devices.initialise(input.isEmpty() ? 0 : 64, 256, nullptr, false, {}, &setup);
             current = devices.getCurrentAudioDevice();
             if (error.isNotEmpty() || !current) throw std::runtime_error(error.isNotEmpty() ? error.toStdString() : "No audio output found");
-            first_output = first;
+            first_output = first, all_outputs = wide, main_output = wide ? first : 0;
+            if (wide && main_output + 2 > current->getActiveOutputChannels().countNumberOfSetBits()) main_output = 0;
             devices.addAudioCallback(this);
         }
         if (rate != 0) {
@@ -761,15 +806,17 @@ struct Host : juce::AudioIODeviceCallback {
         std::vector<std::vector<float>> source(static_cast<size_t>(width), std::vector<float>(kPart));
         std::vector<const float*> inputs;
         for (auto& channel : source) inputs.push_back(channel.data());
-        float left[kPart], right[kPart];
-        float* outputs[] = {left, right};
-        out.put<int64_t>(2 * static_cast<int64_t>(frames));
+        const int open = all_outputs ? kManualOutputs : 2;
+        float played[kManualOutputs][kPart];
+        float* outputs[kManualOutputs];
+        for (int c = 0; c < kManualOutputs; ++c) outputs[c] = played[c];
+        out.put<int64_t>(open * static_cast<int64_t>(frames));
         for (int done = 0; done < frames;) {
             const int n = std::min(kPart, frames - done);
             for (int c = 0; c < width; ++c)
                 for (int i = 0; i < n; ++i) source[static_cast<size_t>(c)][static_cast<size_t>(i)] = sound[static_cast<size_t>((done + i) * width + c)];
-            exchange(inputs.data(), width, outputs, 2, n);
-            for (int i = 0; i < n; ++i) out.put(left[i]).put(right[i]);
+            exchange(inputs.data(), width, outputs, open, n);
+            for (int i = 0; i < n; ++i) for (int c = 0; c < open; ++c) out.put(played[c][i]);
             done += n;
             if (done % (64 * kPart) == 0) report_now(false);
         }

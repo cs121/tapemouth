@@ -669,6 +669,7 @@ void Instrument::apply(const Preset& wanted) {
         c.parameter->setValueNotifyingHost(c.parameter->convertTo0to1(float(value)));
         c.parameter->endChangeGesture();
     }
+    setWords(juce::String::fromUTF8(wanted.words));
     namePreset(juce::String(wanted.name).fromLastOccurrenceOf("/", false, false));
 }
 
@@ -702,6 +703,7 @@ void Instrument::getStateInformation(juce::MemoryBlock& block) {
     }
     stream.writeInt(-1);
     stream.writeString(preset);  // readers before the preset menu stop at -1
+    if (const auto more = words(); more.isNotEmpty()) stream.writeString(more);
 }
 
 void Instrument::setStateInformation(const void* data, int bytes) {
@@ -741,6 +743,7 @@ void Instrument::setStateInformation(const void* data, int bytes) {
     }
     const juce::ScopedLock lock(edits);
     preset = in.getNumBytesRemaining() > 0 ? in.readString().substring(0, 80) : juce::String();
+    setWords(in.getNumBytesRemaining() > 0 ? in.readString() : juce::String());
     for (auto [p, value] : values) p->AudioParameterFloat::operator=(std::clamp(value, p->range.start, p->range.end));
     if (!bank.same(current)) publish(bank);  // notes ring on when only settings change
 }

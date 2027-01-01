@@ -165,6 +165,7 @@ struct Transport {
 struct Preset {
     const char* name;  // "Group/Name"
     std::vector<std::pair<juce::String, double>> values;  // everything else keeps its default
+    const char* words = "";  // for a plug-in that is told more than numbers
 };
 
 // For presets: what moves which dial, and a drawn curve.
@@ -260,6 +261,8 @@ public:
         const auto& s = current.slots.at(size_t(slot));
         return s ? s->name : juce::String{};
     }
+    virtual juce::String words() const { return {}; }  // kept with the sound, beside the parameters
+    virtual void setWords(const juce::String&) {}
     std::atomic<unsigned> bankRevision{0};
     void apply(const Preset&);
     juce::String presetName();
@@ -278,6 +281,7 @@ public:
     std::array<std::atomic<int>, 16> hits{};
     Motion motion;
 protected:
+    void rebuild() { const juce::ScopedLock lock(edits); publish(current); }  // calls prepareBank and hands the result over
     void addMotion();  // last in the constructor: the host lists these parameters at the end
     virtual std::shared_ptr<Bank::Prepared> prepareBank(const Bank&) { return {}; }
     Bank::Prepared* preparedBank() const { return banks[size_t(reading)].prepared.get(); }

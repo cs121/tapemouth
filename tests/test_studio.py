@@ -188,7 +188,7 @@ def test_studio_dialogs_stacks_and_launch(desk, monkeypatch):
     assert view.timeline.shown_rows() == [2]
     assert view.model.groups["A"].stack
     timeline = view.timeline
-    assert timeline.stack_heads() == {0: "A"} and timeline.track_at(timeline.stack_top("A") + 5) == 2
+    assert timeline.stack_heads() == {"A": (0, 0)} and timeline.track_at(timeline.stack_top("A") + 5) == 2
     QTest.mouseClick(timeline.viewport(), Qt.MouseButton.LeftButton,
                      pos=timeline.stack_rects("A")["fold"].center().toPoint())
     assert view.timeline.shown_rows() == [0, 1, 2]

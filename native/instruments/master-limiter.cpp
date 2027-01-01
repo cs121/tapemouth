@@ -1,5 +1,5 @@
 // The last plug-in of a master: brings it to a loudness and lets no peak through, not even between the samples.
-#include "loudness.h"
+#include "limiter.h"
 
 namespace tapemouth {
 namespace {
@@ -16,18 +16,9 @@ class MasterLimiter final : public Effect {
     const float& listen = knob("listen", "Listen", 0, 1, 0, {.help = "Plays only what the limiter changes.", .choices = kOffOn});
     Oversampler over{4};
     std::array<Stereo, 64> straight{};         // past the oversampling, as late as it
-    TruePeak finder, control_;
+    TruePeak control_;
+    PeakStop stop;
     Loudness meter_;
-    int wide = 64, now = 0;                    // look-ahead in samples
-    std::vector<Stereo> line;                  // the sound, waiting for its gain
-    struct Side {
-        std::vector<float> need, least;        // over the look-ahead
-        std::vector<int64_t> queue;
-        int64_t first = 0, last = 0;
-        double sum = 0;
-        float fast = 1, slow = 1;
-        int rest = 0;                          // before the gain may come back: a low note must not wobble it
-    } sides[2];
     int64_t count = 0;
     float drive = 1, before = 1, top = 1, topBefore = 1;
     // For the picture: the highest level and the lowest gain of every sixtieth of a second.
@@ -38,27 +29,17 @@ class MasterLimiter final : public Effect {
     int gathered = 0;
     float highest = 0, lowest = 1;
 
-    int64_t mask() const { return int64_t(line.size()) - 1; }
     void prepare() override {
-        wide = std::max(16, int(0.0015f * rate));
-        size_t n = 64;
-        while (int(n) < 2 * wide + 64) n *= 2;
-        line.assign(n, {});
-        for (auto& s : sides) s.need.assign(n, 1), s.least.assign(n, 1), s.queue.assign(n, 0);
+        stop.prepare(rate);
         meter_.prepare(rate);
-        finder.prepare(rate), control_.prepare(rate);
-        setLatencySamples(Oversampler::delay(4) + TruePeak::delay + wide - 1);
+        control_.prepare(rate);
+        setLatencySamples(Oversampler::delay(4) + stop.latency());
     }
     void silence() override {
-        if (line.empty()) return;
+        if (stop.line.empty()) return;
         std::fill(over.up.begin(), over.up.end(), 0.f), std::fill(over.down.begin(), over.down.end(), 0.f), over.at = 0;
         straight.fill({});
-        finder.reset(), control_.reset();
-        std::fill(line.begin(), line.end(), Stereo{});
-        for (auto& s : sides) {
-            std::fill(s.need.begin(), s.need.end(), 1.f), std::fill(s.least.begin(), s.least.end(), 1.f);
-            s.first = s.last = 0, s.sum = wide, s.fast = s.slow = 1, s.rest = 0;
-        }
+        stop.reset(), control_.reset();
         count = 0;
         drive = before = gainOf(gain), top = topBefore = gainOf(ceiling - 0.18f);
         meter_.reset();
@@ -88,44 +69,16 @@ class MasterLimiter final : public Effect {
             if (style == warm) return round(v, (0.7f - 0.5f * e) * c, (1.9f - 0.8f * e) * c);
             return round(v, (0.9f - 0.6f * e) * c, (1.5f - 0.6f * e) * c);
         });
-        const float slowest = 1 - std::exp(-1 / (0.001f * release * rate)), quick = 1 - std::exp(-1 / (std::clamp(0.0002f * release, 0.012f, 0.06f) * rate)), settle = 1 - std::exp(-1 / (0.08f * rate));
-        const int64_t m = mask();
-        const int patience = int(std::min(0.012f, 0.0001f * release) * rate);
+        const PeakStop::Times times(release, rate);
         for (int i = 0; i < n; ++i, ++count) {
             const Stereo in = style == clean ? straight[size_t((count - Oversampler::delay(4)) & 63)] : Stereo{x[size_t(2 * i)], x[size_t(2 * i + 1)]};
-            const auto peaks = finder.push(in.left, in.right);
-            const float limit = topBefore + (top - topBefore) * float(i + 1) / float(n);
-            const float both = std::max(peaks[0], peaks[1]);
-            line[size_t(count & m)] = in;
-            float g[2];
-            for (int k = 0; k < 2; ++k) {
-                auto& s = sides[k];
-                const float heard = peaks[size_t(k)] + link * (both - peaks[size_t(k)]);
-                const float wanted = std::min(1.f, limit / std::max(heard, 1.e-9f));
-                // A long passage pulls the slow value down, single peaks hardly. The gain returns to it at once and from there slowly.
-                s.slow += ((s.fast < s.slow ? settle : slowest)) * (s.fast - s.slow);
-                const float home = std::min(1.f, std::max(s.slow, s.fast));
-                if (wanted <= s.fast) s.rest = patience;
-                if (s.rest > 0) --s.rest, s.fast = std::min(s.fast, wanted);
-                else s.fast += quick * (std::min(wanted, home) - s.fast) + slowest * std::max(0.f, wanted - home);
-                s.fast = std::min(s.fast, wanted);
-                s.need[size_t(count & m)] = s.fast;
-                while (s.last > s.first && s.need[size_t(s.queue[size_t((s.last - 1) & m)] & m)] >= s.fast) --s.last;
-                s.queue[size_t(s.last++ & m)] = count;
-                while (s.queue[size_t(s.first & m)] <= count - wide) ++s.first;
-                const float least = s.need[size_t(s.queue[size_t(s.first & m)] & m)];
-                s.sum += double(least) - double(s.least[size_t((count - wide) & m)]);
-                s.least[size_t(count & m)] = least;
-                if ((count & 4095) == 0) { s.sum = 0; for (int j = 0; j < wide; ++j) s.sum += s.least[size_t((count - j) & m)]; }  // forget rounding errors
-                g[k] = float(s.sum / wide);
-            }
-            const auto& y = line[size_t((count - TruePeak::delay - wide + 1) & m)];
-            l[i] = std::clamp(y.left * g[0], -limit, limit), r[i] = std::clamp(y.right * g[1], -limit, limit);
+            const auto y = stop.push(in, topBefore + (top - topBefore) * float(i + 1) / float(n), link, times);
+            l[i] = y.left, r[i] = y.right;
             meter_.push(l[i], r[i]);
             const auto out = control_.push(l[i], r[i]);
             const float peak = std::max(out[0], out[1]);
             if (peak > meter_.peak.load(std::memory_order_relaxed)) meter_.peak.store(peak, std::memory_order_relaxed);
-            highest = std::max(highest, peak), lowest = std::min({lowest, g[0], g[1]});
+            highest = std::max(highest, peak), lowest = std::min({lowest, stop.gain[0], stop.gain[1]});
             if (++gathered >= int(rate / 60)) {
                 const int h = pastHead.load(std::memory_order_relaxed);
                 past[size_t(h)].level.store(highest, std::memory_order_relaxed), past[size_t(h)].gain.store(lowest, std::memory_order_relaxed);

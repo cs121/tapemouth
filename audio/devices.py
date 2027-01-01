@@ -17,6 +17,7 @@ class AudioSettings(BaseModel):
     blocksize: Literal[0, 32, 64, 128, 256, 512, 1024, 2048] = 128
     offset: int = Field(0, ge=-48000, le=48000)
     first_output: int = Field(0, ge=0, le=254)  # left channel of the output pair
+    hardware_input: str = Field("", max_length=1024)  # input that stays open, with all outputs, for hardware inserts
 
     @classmethod
     def load(cls, root):

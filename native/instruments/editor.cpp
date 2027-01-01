@@ -1027,7 +1027,8 @@ void Editor::browse(bool slices, int group) {
 // ---------------------------------------------------------------------- changes
 Editor::Values Editor::values() const {
     Values all;
-    for (auto& c : synth.controls) all.push_back(c.parameter->get());
+    for (auto& c : synth.controls) all.dials.push_back(c.parameter->get());
+    all.words = synth.words();
     return all;
 }
 void Editor::remember() {
@@ -1091,11 +1092,12 @@ void Editor::drag(int source, juce::Point<int> onScreen, bool drop) {
     if (drop && under) connect(source, *under);
 }
 void Editor::restore(const Values& wanted) {
-    for (size_t i = 0; i < wanted.size(); ++i) {
+    synth.setWords(wanted.words);
+    for (size_t i = 0; i < wanted.dials.size(); ++i) {
         auto& p = *synth.controls[i].parameter;
-        if (p.get() == wanted[i]) continue;
+        if (p.get() == wanted.dials[i]) continue;
         p.beginChangeGesture();
-        p.setValueNotifyingHost(p.convertTo0to1(wanted[i]));
+        p.setValueNotifyingHost(p.convertTo0to1(wanted.dials[i]));
         p.endChangeGesture();
     }
 }

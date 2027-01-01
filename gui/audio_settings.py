@@ -41,6 +41,15 @@ class AudioDialog(QDialog):
         form.addRow(self.driver)
         if selected < 0:
             form.addRow(QLabel("Previous output unavailable. Apply to switch devices."))
+        self.hardware = QComboBox()
+        self.hardware.addItem("Off", "")
+        for label in devices("input"):
+            self.hardware.addItem(label, label)
+        if prefs.hardware_input and self.hardware.findData(prefs.hardware_input) < 0:
+            self.hardware.addItem(f"{prefs.hardware_input} (unavailable)", prefs.hardware_input)
+        self.hardware.setCurrentIndex(self.hardware.findData(prefs.hardware_input))
+        self.hardware.setToolTip("Input that Hardware Inserts come back on. It stays open together with all outputs.")
+        form.addRow("Hardware inserts", self.hardware)
         self.block = QComboBox()
         self.block.addItem("Driver default", 0)
         for size in (32, 64, 128, 256, 512, 1024, 2048):
@@ -139,7 +148,7 @@ class AudioDialog(QDialog):
         self.window.start("Measuring the recording correction…", operation, self.measured)
 
     def measuring(self, busy):
-        for widget in (self.measure_button, self.buttons, self.output, self.asio, self.block, self.offset):
+        for widget in (self.measure_button, self.buttons, self.output, self.asio, self.hardware, self.block, self.offset):
             widget.setEnabled(not busy)
         self.measure_button.setText("Measuring…" if busy else "Measure…")
 
@@ -170,7 +179,8 @@ class AudioDialog(QDialog):
 
     def settings(self):
         return AudioSettings(output=self.output.currentData(), blocksize=self.block.currentData(),
-                             offset=self.offset.value(), first_output=self.pair.currentData() or 0)
+                             offset=self.offset.value(), first_output=self.pair.currentData() or 0,
+                             hardware_input=self.hardware.currentData())
 
 
 def configure_audio(window):

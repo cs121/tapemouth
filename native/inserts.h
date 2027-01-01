@@ -1,8 +1,10 @@
 // Creates the inserts and runs a chain of them.
 #pragma once
 #include "studio_effects.h"
+#include "hardware.h"
 
 inline int effect_latency(int kind, double rate, int oversample) {
+    if (kind == kHardware) return oversample;  // the round trip, which was measured
     if (kind == kCompressor || kind == kGate) return kDynamicsDelay;
     if (kind == kLimiter) return LimiterNode::delay(rate);
     if (kind == kDrive) return Oversampler::delay(oversample);
@@ -37,6 +39,7 @@ inline std::unique_ptr<Node> make_node(int kind, double rate, int option) {
         case kTransient: return std::make_unique<TransientNode>(rate);
         case kAutoFilter: return std::make_unique<AutoFilterNode>(rate, option);
         case kAmp: return std::make_unique<AmpNode>(rate, option);
+        case kHardware: return std::make_unique<HardwareNode>(rate, option);
         case kRotary: return std::make_unique<RotaryNode>(rate);
         default: return nullptr;
     }

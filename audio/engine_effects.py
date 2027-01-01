@@ -13,7 +13,7 @@ from models.processing import EFFECT_FIELDS, NOTE_VALUES, STYLES, Effect, Parame
 
 (GAIN, FILTER, CHANNEL_EQ, COMPRESSOR, GATE, LIMITER, TREMOLO, DELAY, DRIVE, CRUSH, CHORUS, PHASER, WIDTH, SHIMMER,
  CONVOLUTION, PITCH, RACK, PLUGIN, REVERB, VINTAGE_EQ, STEREO_DELAY, MULTIBAND, DE_ESSER, TRANSIENT, AUTO_FILTER,
- AMP, ROTARY) = range(27)
+ AMP, ROTARY, HARDWARE) = range(28)
 SHAPES = {"lowpass": 0, "highpass": 1, "allpass": 2, "peak": 3, "lowshelf": 4, "highshelf": 5}
 KINDS = {
     "gain": GAIN, "eq": FILTER, "lowpass": FILTER, "highpass": FILTER, "channel_eq": CHANNEL_EQ,
@@ -23,7 +23,7 @@ KINDS = {
     "convolution": CONVOLUTION, "material_resonator": CONVOLUTION, "pitch_shift": PITCH,
     "impact_rack": RACK, "spectral_rack": RACK, "tape_rack": RACK, "vintage_eq": VINTAGE_EQ, "stereo_delay": STEREO_DELAY,
     "multiband": MULTIBAND, "de_esser": DE_ESSER, "transient": TRANSIENT, "auto_filter": AUTO_FILTER, "amp": AMP,
-    "rotary": ROTARY,
+    "rotary": ROTARY, "hardware": HARDWARE,
 }
 PLAIN = {  # effects whose controls go to the engine in the order of their nodes in native/studio_effects.h
     REVERB: ("time", "predelay_ms", "size", "damping", "low_cut", "high_cut", "motion", "width"),
@@ -46,6 +46,8 @@ def identity(*parts):
 
 def latency(kind, rate, option):
     """Frames an effect looks ahead. native/inserts.h computes the same numbers."""
+    if kind == HARDWARE:
+        return option
     if kind in (COMPRESSOR, GATE):
         return 48
     if kind == LIMITER:
@@ -220,6 +222,9 @@ def describe(effect, owner, clock, rate, automated=True):
         option = style if kind == REVERB else style + 1
         params = [fixed(effect.speaker) if part == "speaker" else read(part, lambda x: DECAY * x) if (kind, part) == (REVERB, "time") else read(part)
                   for part in PLAIN[kind]]
+    elif kind == HARDWARE:
+        option = effect.round_trip
+        params = [read("send_db"), read("return_db"), fixed(effect.send_output), fixed(effect.return_input), fixed(effect.mono_path)]
     elif kind == PITCH:
         params = [read("semitones")]
     elif kind == RACK:

@@ -521,6 +521,7 @@ class GroupBus(Model):
     effects: list[Effect] = Field(default_factory=list, max_length=MAX_INSERTS)
     name: str = Field("", max_length=40)
     mute: bool = False
+    output: GroupID | None = Field(None, description="Bus that it feeds instead of the stereo output")
 
 
 class VcaFader(Model):
@@ -548,6 +549,22 @@ class Arrangement(MusicalTime):
     reverb_time: float = Field(0.3, ge=0.025, le=2)
     reverb_return_db: float = Field(-6, ge=-80, le=12)
     hall_style: Literal["classic", "room", "hall", "plate", "chamber"] = "classic"  # new projects start with "hall"
+
+    @model_validator(mode="after")
+    def check_buses(self):
+        for key in self.groups:
+            last = self.bus_path(key)[-1]
+            if last in self.groups and self.groups[last].output is not None:
+                raise ValueError("Buses feed each other in a circle.")
+        return self
+
+    def bus_path(self, key):
+        """The bus itself and every bus that its sound runs through before the stereo output."""
+        path = []
+        while key is not None and key not in path:
+            path.append(key)
+            key = self.groups[key].output if key in self.groups else None
+        return path
 
     @property
     def has_routing(self):

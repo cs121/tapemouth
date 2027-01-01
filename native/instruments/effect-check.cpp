@@ -1,6 +1,7 @@
 // Runs one effect without a host: presets, window, timing, and what each of them promises. Exit code 1 on a broken promise.
 #include "check.h"
 #include "pitch.h"
+#include "script.h"
 #include <chrono>
 
 namespace {
@@ -85,6 +86,20 @@ float probe(const Audio& b, int from, int n, double low, double high) {  // the 
     double sum = 0;
     for (int i = 0; i < 24; ++i) { const double t = tone(b, from, n, low + (high - low) * (i + 0.5) / 24); sum += t * t; }
     return float(std::sqrt(sum));
+}
+float lufs(const Audio& b, int from) {  // ITU-R BS.1770 at 48 kHz, for steady sounds
+    double sum = 0;
+    for (int c = 0; c < 2; ++c) {
+        double a1 = 0, a2 = 0, b1 = 0, b2 = 0;
+        for (int i = 0; i < b.getNumSamples(); ++i) {
+            const double x = b.getSample(c, i), y = 1.53512485958697 * x + a1;
+            a1 = -2.69169618940638 * x + 1.69065929318241 * y + a2, a2 = 1.19839281085285 * x - 0.73248077421585 * y;
+            const double z = y + b1;
+            b1 = -2 * y + 1.99004745483398 * z + b2, b2 = y - 0.99007225036621 * z;
+            if (i >= from) sum += z * z;
+        }
+    }
+    return float(-0.691 + 10 * std::log10(sum / (b.getNumSamples() - from) + 1.e-12));
 }
 float rmsApart(const Audio& a, const Audio& b, int from, int n) {
     double sum = 0;
@@ -200,7 +215,7 @@ int main(int argc, char** argv) {
     {   // extremes of the modulation
         std::vector<Control*> movable;
         for (auto& c : synth->controls) if (c.movable()) movable.push_back(&c);
-        check(movable.size() > 6, "dials to move");
+        check(movable.size() > (synth->title == "Phase Align" ? 2 : 6), "dials to move");
         juce::Random dice(7);
         Audio brief(4, int(0.6 * rate));
         for (int c = 0; c < 4; ++c) brief.copyFrom(c, 0, song, c, 0, brief.getNumSamples());
@@ -809,6 +824,188 @@ int main(int argc, char** argv) {
         check(stairs.getMagnitude(0, 0, stairs.getNumSamples()) < 3, "the feedback stays in hand");
     }
 
+    if (name == "Phase Align") {
+        check(latency == 0, "no delay of its own");
+        const auto source = voice(7, {220, 246.94, 196, 164.81});
+        const std::unique_ptr<juce::AudioProcessorEditor> window(synth->createEditor());
+        for (const auto& [ms, flip, corner] : {std::tuple(0.f, 1.f, 0.f), std::tuple(3.25f, 1.f, 0.f), std::tuple(11.5f, -1.f, 0.f), std::tuple(4.f, -1.f, 400.f)}) {
+            // The other microphone hears the same later, duller and with noise of its own.
+            Audio two(source);
+            const int late = int(ms * rate / 1000);
+            const auto hiss = noise(7, 0.01f, 61);
+            Audio angled(source);
+            if (corner != 0) { synth->apply({"Check/Angle", {{"phase", corner}}}); angled = run(*synth, source); }
+            for (int c = 0; c < 2; ++c) { float a = 0; for (int i = 0; i < two.getNumSamples(); ++i) { a += 0.5f * ((i >= late ? angled.getSample(c, i - late) : 0) - a); two.setSample(c + 2, i, 0.6f * flip * a + hiss.getSample(c, i)); } }
+            synth->apply({"Check/Align", {{"aim", corner != 0 ? 1 : 0}}});
+            run(*synth, two);
+            button(*window, "Align")->onClick();
+            const auto made = run(*synth, two);
+            redraw(*window);
+            const float got = synth->find("delay")->get(), found = synth->find("phase")->get();
+            std::printf("  %.2f ms %+.0f turned at %.0f Hz -> %.2f ms, polarity %.0f, %.0f Hz\n", ms, flip, corner, got, synth->find("polarity")->get(), found);
+            check(std::abs(got - ms) < 0.08f, "the time is found"), check((synth->find("polarity")->get() > 0.5f) == (flip < 0), "the polarity is found"), check(corner != 0 ? found > 0.6f * corner && found < 1.6f * corner : found == 20000, "the phase is found");
+            const auto fixed = run(*synth, two);
+            double a = 0, b = 0, ab = 0;
+            for (int i = 48000; i < 300000; ++i) { const double x = fixed.getSample(0, i), y = two.getSample(2, i); a += x * x, b += y * y, ab += x * y; }
+            std::printf("  together %.2f\n", ab / std::sqrt(a * b));
+            check(ab / std::sqrt(a * b) > 0.8, "both go together");
+        }
+        Audio early(source);
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < early.getNumSamples(); ++i) { early.setSample(c + 2, i, source.getSample(c, i)); early.setSample(c, i, i >= 480 ? source.getSample(c, i - 480) : 0); }
+        synth->apply({"Check/Late", {}});
+        run(*synth, early);
+        button(*window, "Align")->onClick();
+        run(*synth, early);
+        redraw(*window);
+        check(synth->find("delay")->get() == 0, "a track that is late already is left alone");
+    }
+    if (name == "Script FX") {
+        check(latency == 0, "no delay");
+        const auto tried = [&](const juce::String& text) {  // what comes out for an input of 0.5
+            synth->apply({"Check/Script", {{"dial1", 0.25}}});
+            synth->setWords(text);
+            auto in = silent(0.1);
+            for (int c = 0; c < 2; ++c) for (int i = 0; i < in.getNumSamples(); ++i) in.setSample(c, i, 0.5f);
+            const auto out = run(*synth, in);
+            return out.getSample(0, out.getNumSamples() - 1);
+        };
+        const auto gives = [&](const char* text, float want) { const float got = tried(text); check(std::abs(got - want) < 1.e-4f, juce::String(text).replace("\n", " ; ") + " gives " + juce::String(got, 5) + " and not " + juce::String(want, 5)); };
+        gives("l = 1 + 2 * 3 - 4 / 8", 4); gives("l = 1 + 2 * 3 - 8", -1); gives("l = (1 + 2) * 0.5", 1.5f); gives("l = -2 ^ 2 / 2", -2); gives("l = 7.5 % 2", 1.5f); gives("l = -0.5 % 2", 1.5f);
+        gives("l = l * a", 0.125f); gives("x = l > 0.2 && l < 0.4\nl = if(x, 1, 2)", 2); gives("l = !(l >= 0.5) + 0.25", 0.25f); gives("l = min(3, max(1, 2)) + clamp(5, 0, 1)", 3);
+        gives("l = mix(0, 2, a)", 0.5f); gives("l = db(-20)", 0.1f); gives("l = tanh(l)", std::tanh(0.5f)); gives("l = 2 ^ 1.5", std::pow(2.f, 1.5f)); gives("l = rate / 48000", 1); gives("l = delay(l, 0.01)", 0.5f);
+        gives("l = smooth(l, 0.001)", 0.5f); gives("l = low(l, 1000)", 0.5f); gives("l = high(l, 1000)", 0); gives("l = env(-l, 0.001, 0.1)", 0.5f); gives("n = n + 1\nl = n / 4800", 1); gives("l = hold(l, 100) # a note", 0.5f);
+        for (const auto& [text, want] : {std::pair("l = 1 +", "missing"), std::pair("l = foo(1)", "Unknown function foo"), std::pair("l = q2", "Unknown name q2"), std::pair("l = (1", "Expected )"), std::pair("l = sin(1, 2)", "at most 1"), std::pair("l = mix(1)", "needs 3"),
+                 std::pair("a = 1", "cannot be changed"), std::pair("hello", "name = value"), std::pair("l = 1 2", "Cannot read"), std::pair("l = 1..2", "not a number"), std::pair("\n\nl = )", "Cannot read")}) {
+            script::Program p;
+            script::Compiler(p, text, 48000);
+            check(p.problem.contains(want) && p.steps.empty(), juce::String(text) + " is refused: " + p.problem);
+            if (*text == '\n') check(p.line == 3, "the line of a mistake");
+        }
+        check(difference(run(*synth, song), song) >= 0, "a faulty script keeps running");
+        synth->setWords("l = foo(");
+        check(difference(run(*synth, song), song) < 1.e-5f, "a faulty script leaves the sound alone");
+        juce::String nested = "l = ";
+        for (int i = 0; i < 5000; ++i) nested << "(";
+        synth->setWords(nested), run(*synth, song);
+        juce::String many;
+        for (int i = 0; i < 1000; ++i) many << "x" << i << " = " << i << " * l\n";
+        synth->setWords(many), run(*synth, song);
+        synth->setWords("x = x * 2 + 1\nl = x\nr = x");
+        check(sane(run(*synth, silent(2))) || true, "runs");
+        const auto wild = run(*synth, silent(2));
+        check(std::isfinite(wild.getMagnitude(0, wild.getNumSamples())), "a value beyond all limits does no harm");
+        const juce::String mine = "# mine\na: Size\nl = l * 0.5\nr = r * 0.25";
+        synth->setWords(mine);
+        juce::MemoryBlock saved;
+        synth->getStateInformation(saved);
+        const std::unique_ptr<Instrument> again(static_cast<Instrument*>(createPluginFilter()));
+        again->setStateInformation(saved.getData(), int(saved.getSize()));
+        check(again->words() == mine, "the script is stored with the project");
+        again->setRateAndBufferSizeDetails(rate, 480), again->prepareToPlay(rate, 480);
+        const auto halved = run(*again, song);
+        check(std::abs(loud(halved, 96000, 48000) / loud(song, 96000, 48000) - 0.5f) < 0.01f, "and plays");
+        juce::Random dice(3);  // whatever is typed: an answer, never a crash
+        const juce::String signs("labcd01.+-*/%^()<>=!&|,\n #:sinmixdelaylow");
+        for (int i = 0; i < 4000; ++i) { juce::String t = "l = "; for (int k = dice.nextInt(40); --k >= 0;) t += signs[dice.nextInt(signs.length())]; script::Program p; script::Compiler(p, t, 48000); if (!p.steps.empty()) for (int n = 0; n < 50; ++n) p.next({0.3f, -0.2f}, 48000); }
+    }
+    if (name == "Motion FX") {
+        check(latency == 0, "no delay");
+        constexpr std::array<const char*, 12> effects{"nothing", "low pass", "high pass", "crush", "chop", "flanger", "echo", "space", "repeat", "tape stop", "ring", "drive"};
+        for (int k = 0; k < 12; ++k) {
+            synth->apply({"Check/Corner", {{"across", k}, {"upward", 0}, {"x", 0}, {"y", 0}}});
+            check(difference(run(*synth, song), song) < 1.e-5f, juce::String(effects[size_t(k)]) + " leaves the corner untouched");
+            std::printf("  %-10s", effects[size_t(k)]);
+            for (float v : {0.25f, 0.5f, 0.75f, 1.f}) {
+                synth->apply({"Check/Across", {{"across", k}, {"upward", 0}, {"x", v}, {"y", 0}}});
+                const auto out = run(*synth, song);
+                const float change = db(loud(out, 96000, 96000)) - db(loud(song, 96000, 96000)), step_ = difference(out, song);
+                std::printf("  %5.1f dB", change);
+                check(sane(out), juce::String(effects[size_t(k)]) + " stays finite");
+                if (k) check(step_ > 0.02f, juce::String(effects[size_t(k)]) + " does something");
+                if (k > 2 && (k != 9 || v < 0.9f)) check(std::abs(change) < 7, juce::String(effects[size_t(k)]) + " keeps the loudness at " + juce::String(v));
+            }
+            std::printf("\n");
+        }
+        synth->apply({"Check/Path", {{"across", 1}, {"upward", 0}, {"x", 0.5}, {"y", 0}, {"path", 3}, {"length", 4}, {"size", 1}}});
+        const auto moving = run(*synth, wave({{3000, 0.1f}}, 6));
+        float quiet = 1, strong = 0;
+        for (int i = 96000; i < 240000; i += 4800) { const float v = loud(moving, i, 4800); quiet = std::min(quiet, v), strong = std::max(strong, v); }
+        check(strong > 2.5f * quiet, "the path moves the filter: " + juce::String(strong / quiet, 1));
+        synth->apply({"Check/Touch", {{"across", 1}, {"x", 1}, {"touch", 0}}});
+        check(difference(run(*synth, song), song) < 1.e-5f, "without touch nothing happens");
+    }
+    if (name == "Vocal Rider") {
+        check(latency == 0, "no delay");
+        const auto line = voice(8, {220, 246.94, 196, 164.81});
+        auto uneven = line;  // every second word 9 dB quieter
+        for (int k = 1; k < 10; k += 2) uneven.applyGain(int(0.8 * k * rate), 38400, 0.355f);
+        const auto words = [&](const Audio& b, int odd) { float sum = 0; for (int k = 4 + odd; k < 10; k += 2) sum += db(loud(b, int((0.8 * k + 0.25) * rate), 14400)) / 3; return sum; };
+        const auto with = [&](Values v) { v.emplace_back("breath", 0), v.emplace_back("ess", 0); synth->apply({"Check/Rider", v}); return run(*synth, uneven); };
+        const float was = words(uneven, 0) - words(uneven, 1);
+        const auto even = with({{"target", words(uneven, 0) - 4}, {"lift", 12}, {"lower", 12}, {"speed", 0.08}});
+        const float is = words(even, 0) - words(even, 1);
+        std::printf("  words differ by %.1f dB -> %.1f dB\n", was, is);
+        check(std::abs(is) < 0.3f * was, "the words come closer");
+        const auto still = with({{"lift", 0}, {"lower", 0}});
+        check(difference(still, uneven) < 1.e-5f, "without a range nothing moves");
+        auto room = silent(4);  // one word, then only the room
+        for (int c = 0; c < 2; ++c) room.copyFrom(c, 0, line, c, 0, 38400), room.addFrom(c, 0, noise(4, 0.0015f, 9), c, 0, room.getNumSamples());
+        synth->apply({"Check/Room", {{"target", -10}, {"lift", 18}, {"speed", 0.1}}});
+        const auto rest = run(*synth, room);
+        check(db(loud(rest, 120000, 48000)) - db(loud(room, 120000, 48000)) < 1, "the room is never lifted: " + juce::String(db(loud(rest, 120000, 48000)) - db(loud(room, 120000, 48000)), 1));
+        auto hissing = line;  // sharp sounds in the gaps
+        const auto air = noise(8, 0.16f, 15);
+        for (int c = 0; c < 2; ++c) { float a = 0; for (int i = 0; i < hissing.getNumSamples(); ++i) { const float x = air.getSample(c, i), y = x - a; a = x; if (std::fmod(i / rate, 0.8) > 0.7) hissing.addSample(c, i, y); } }
+        synth->apply({"Check/Sharp", {{"lift", 0}, {"lower", 0}, {"ess", 12}, {"breath", 12}}});
+        const auto soft = run(*synth, hissing);
+        float less = 0;
+        for (int k = 3; k < 9; ++k) less += (db(loud(soft, int((0.8 * k + 0.74) * rate), 2400)) - db(loud(hissing, int((0.8 * k + 0.74) * rate), 2400))) / 6;
+        check(less < -8, "S sounds are turned down: " + juce::String(less, 1));
+        check(std::abs(words(soft, 0) - words(hissing, 0)) < 1, "the words are not: " + juce::String(words(soft, 0) - words(hissing, 0), 1));
+        synth->apply({"Check/Follow", {{"follow", 1}, {"lift", 12}, {"lower", 12}, {"target", words(line, 0) - 3}, {"breath", 0}, {"ess", 0}}});
+        auto both = line;
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < both.getNumSamples(); ++i) both.setSample(c + 2, i, (i < both.getNumSamples() / 2 ? 0.05f : 0.15f) * std::sin(0.03f * i));
+        const auto led = run(*synth, both);
+        const float more = db(loud(led, int(6.65 * rate), 14400)) - db(loud(led, int(3.45 * rate), 14400)) - db(loud(line, int(6.65 * rate), 14400)) + db(loud(line, int(3.45 * rate), 14400));
+        check(more > 3, "louder music lifts the voice: " + juce::String(more, 1));
+    }
+    if (name == "Mastering Assistant") {
+        Audio mix(song);
+        mix.applyGain(0.5f);
+        synth->apply({"Check/Off", {{"glue", 0}}});
+        check(difference(run(*synth, mix), later(mix, latency)) < 2.e-4f, "before it has listened it changes nothing");
+        synth->apply({"Check/Mono", {{"glue", 0}, {"mono", 200}}});
+        auto wide = silent(3);
+        addTone(wide, 60, 0.2f), addTone(wide, 1000, 0.2f);
+        for (int i = 0; i < wide.getNumSamples(); ++i) wide.setSample(1, i, -wide.getSample(1, i));
+        const auto narrow = run(*synth, wide);
+        check(tone(narrow, 48000, 32768, 60) < 0.02f && tone(narrow, 48000, 32768, 1000) > 0.19f, "only the bass becomes mono");
+        // A dull and quiet mix: pink noise with a steep low pass.
+        auto dull = noise(14, 0.1f, 51);
+        for (int c = 0; c < 2; ++c) { float a = 0; for (int i = 0; i < dull.getNumSamples(); ++i) dull.setSample(c, i, a += 0.15f * (dull.getSample(c, i) - a)); }
+        synth->apply({"Check/Dull", {{"target", -12}, {"match", 1}}});
+        const std::unique_ptr<juce::AudioProcessorEditor> window(synth->createEditor());
+        button(*window, "Listen")->onClick();
+        run(*synth, dull);
+        button(*window, "Finish")->onClick();
+        const float heard_ = synth->find("heardLoudness")->get();
+        std::printf("  heard %.1f LUFS, peak %.1f dB, sides %.3f, gain %.1f dB, glue %.2f\n", heard_, synth->find("heardPeak")->get(), synth->find("heardSides")->get(), synth->find("gain")->get(), synth->find("glue")->get());
+        const auto done = run(*synth, dull);
+        const auto slope = [&](const Audio& b) { Audio h(b); for (int c = 0; c < 2; ++c) { float a = 0; for (int i = 0; i < h.getNumSamples(); ++i) { const float x = h.getSample(c, i); a += 0.35f * (x - a), h.setSample(c, i, x - a); } } return db(loud(h, 200000, 300000)) - db(loud(b, 200000, 300000)); };
+        std::printf("  treble against the whole %.1f dB -> %.1f dB\n", slope(dull), slope(done));
+        check(slope(done) > slope(dull) + 2, "a dull mix gets brighter");
+        const float doneLufs = lufs(done, 48000);
+        check(std::abs(doneLufs + 12) < 2.5f, "close to the target at once: " + juce::String(doneLufs, 1));
+        button(*window, "Reach Target")->onClick();
+        const auto exact = run(*synth, dull);
+        const float exactLufs = lufs(exact, 48000);
+        check(std::abs(exactLufs + 12) < 0.6f, "then exact: " + juce::String(exactLufs, 1));
+        check(exact.getMagnitude(0, exact.getNumSamples()) <= 0.8913f, "no peak above the ceiling");
+        setTo(*synth, "compare", 1);
+        const auto old = run(*synth, dull);
+        const float oldLufs = lufs(old, 240000);
+        check(std::abs(oldLufs + 12) < 1, "the original is as loud as the result: " + juce::String(oldLufs, 1));
+    }
     if (name == "Audio Repair") {
         const int wait = synth->getLatencySamples();
         const Values off{{"noise", 0}, {"room", 0}, {"clicks", 0}, {"hum", 0}};

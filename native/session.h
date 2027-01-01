@@ -409,7 +409,7 @@ struct Instance {
         }
         for (auto n = in.count(16); n--;) e.children.push_back(read_effect(in, g, tracks, depth + 1));
         if (e.kind == kPlugin) e.steers = read_steers(in);
-        static constexpr int kNeeded[] = {3, 4, 41, 7, 7, 3, 2, 3, 2, 1, 3, 3, 1, 1, 1, 1, 0, 0, 8, 7, 8, 14, 3, 3, 8, 6};
+        static constexpr int kNeeded[kKinds] = {3, 4, 41, 7, 7, 3, 2, 3, 2, 1, 3, 3, 1, 1, 1, 1, 0, 0, 8, 7, 8, 14, 3, 3, 8, 6, 5, 5};
         if (e.kind < 0 || e.kind >= kKinds || static_cast<int>(e.params.size()) < kNeeded[e.kind] ||
             (e.kind == kDrive && option != 1 && option != 2 && option != 4 && option != 8)) throw std::runtime_error("Invalid effect settings");
         auto owned = node(id, e.kind, option, plugin);

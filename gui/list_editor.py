@@ -158,7 +158,7 @@ class ListEditor(QWidget):
         from gui.plugins import fill_plugin_menu
 
         menu = QMenu(button)
-        fill_plugin_menu(menu, self.add_effect)
+        fill_plugin_menu(menu, self.add_effect, live=False)
         button.setMenu(menu)
 
     def add_effect(self, kind):

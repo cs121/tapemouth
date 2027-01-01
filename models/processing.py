@@ -18,7 +18,8 @@ EffectKind = Literal["reverb", "convolution", "delay", "distortion", "saturation
                      "impact_rack", "spectral_rack", "tape_rack", "material_resonator", "filtered_delay",
                      "channel_eq", "compressor", "limiter", "noise_gate", "gain", "tremolo", "pitch_shift",
                      "external", "vintage_eq", "stereo_delay", "multiband", "de_esser", "transient", "auto_filter",
-                     "amp", "rotary"]
+                     "amp", "rotary", "hardware"]
+REAL_TIME_ONLY = ("external", "hardware")  # kinds that need a track, not a region or a sound
 # The models of an effect. The first one is what a project without this setting used.
 STYLES = {
     "compressor": ("clean", "fet", "opto", "bus"),
@@ -174,6 +175,12 @@ class Effect(Model):
     emphasis: float = Field(0.3, ge=0, le=1)
     sweep: float = Field(0.5, ge=-1, le=1, description="How far the level moves the filter")
     speaker: bool = True
+    send_db: float = Field(0, ge=-24, le=24)
+    return_db: float = Field(0, ge=-24, le=24)
+    send_output: int = Field(2, ge=0, le=63, description="First channel of the audio device that a hardware insert sends to")
+    return_input: int = Field(0, ge=0, le=63, description="First channel of the audio device that it comes back on")
+    mono_path: bool = False
+    round_trip: int = Field(0, ge=0, le=16000, description="Samples until the sound comes back, as measured")
     plugin: ExternalPlugin | None = Field(None, description="The VST3 plug-in of the kind external")
     bands: list[EqBand] = Field(default_factory=list, max_length=8)
     automation: list[RackMixPoint] = Field(default_factory=list, max_length=128)
@@ -282,6 +289,7 @@ EFFECT_FIELDS = {
     "auto_filter": ("style", "frequency", "emphasis", "sweep", "attack_ms", "release_ms", "motion", "rate", "drive"),
     "amp": ("style", "amount", "low_db", "mid_db", "high_db", "makeup_db", "speaker"),
     "rotary": ("motion", "drive", "amount", "tone", "width"),
+    "hardware": ("send_output", "return_input", "mono_path", "send_db", "return_db", "round_trip"),
 }
 
 

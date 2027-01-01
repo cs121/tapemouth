@@ -482,7 +482,7 @@ class ArrangementTimeline(GlobalLanes, StackRows, TakeLanes, QAbstractScrollArea
             chosen = row == self.selection[0]
             color = track_color(track, row)
             painter.fillRect(0, y, self.header, self.lane - 1, QColor(C["header_selected" if chosen else "header"]))
-            inset = INDENT if self.stack_of(row) else 0
+            inset = INDENT * min(4, len(self.stack_path(row)))
             if inset:
                 painter.fillRect(0, y, inset, self.lane, palette_color(STACK_COLOR).darker(190))
             painter.fillRect(inset, y, 4, self.lane - 1, color)

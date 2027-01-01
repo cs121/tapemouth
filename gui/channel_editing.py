@@ -128,13 +128,14 @@ class ChannelEditing:
 
     def join_stack(self, row):
         """A track dropped between the members of a stack joins it. One dropped away from them leaves its stack."""
-        track, stack_of = self.model.tracks[row], self.timeline.stack_of
-        above = stack_of(row - 1) if row else None
-        below = stack_of(row + 1) if row + 1 < len(self.model.tracks) else None
-        own = stack_of(row)
-        if above is not None and above == below:
-            track.group = above
-        elif own is not None and own not in (above, below) and any(
+        track, path = self.model.tracks[row], self.timeline.stack_path
+        above = path(row - 1) if row else []
+        below = path(row + 1) if row + 1 < len(self.model.tracks) else []
+        around = [one for one, other in zip(above, below) if one == other]
+        own = self.timeline.stack_of(row)
+        if around and (own not in {*above, *below} or own in around):
+            track.group = around[-1]
+        elif own is not None and own not in {*above, *below} and any(
                 other.group == own for other in self.model.tracks if other is not track):
             track.group = None
 
@@ -477,6 +478,10 @@ class ChannelEditing:
 
     def set_bus(self, key, update):
         self.change(lambda: self.store_bus(key, update))
+
+    def outputs_of_bus(self, key):
+        """The buses that a bus can feed without a circle."""
+        return [bus for bus in BUSES if key not in self.model.bus_path(bus)]
 
     def set_output(self, row, bus):
         if self.model.tracks[row].group != bus:

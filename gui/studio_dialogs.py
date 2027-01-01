@@ -234,7 +234,7 @@ class PlayersDialog(StudioDialog):
 class StackDialog(StudioDialog):
     def __init__(self, view, key=None):
         super().__init__(view, "Track Stacks",
-                         "Checked tracks feed the selected summing bus and move together below its main row. "
+                         "Checked tracks and stacks feed the selected summing bus and move together below its main row. "
                          "A closed stack hides them in Tracks and Mixer.")
         self.bus = choice([f"Bus {key}   {view.bus(key).name}" for key in BUSES])
         self.name = QLineEdit()
@@ -258,9 +258,16 @@ class StackDialog(StudioDialog):
         self.name.setText(config.name or f"Stack {bus}")
         self.collapsed.setChecked(config.collapsed)
         self.tracks.clear()
-        for i, track in enumerate(self.view.model.tracks):
+        model = self.view.model
+        outside = [key for key, group in model.groups.items() if group.stack and key not in model.bus_path(bus)]
+        for key in outside:
+            item = QListWidgetItem(f"▾   {self.view.timeline.stack_name(key)}    ·    Track Stack", self.tracks)
+            item.setData(Qt.ItemDataRole.UserRole, key)
+            item.setCheckState(Qt.CheckState.Checked if model.groups[key].output == bus else Qt.CheckState.Unchecked)
+        for i, track in enumerate(model.tracks):
             label = f"{i + 1}   {track.name}" + (f"    ·    Bus {track.group}" if track.group else "")
             item = QListWidgetItem(label, self.tracks)
+            item.setData(Qt.ItemDataRole.UserRole, i)
             checked = track.group == bus or (not config.stack and i == self.view.selection[0])
             item.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
 
@@ -274,9 +281,11 @@ class StackDialog(StudioDialog):
 
     def accept(self):
         key = BUSES[self.bus.currentIndex()]
-        selected = {i for i in range(self.tracks.count()) if self.tracks.item(i).checkState() == Qt.CheckState.Checked}
+        items = [self.tracks.item(i) for i in range(self.tracks.count())]
+        offered = {item.data(Qt.ItemDataRole.UserRole) for item in items}
+        selected = {item.data(Qt.ItemDataRole.UserRole) for item in items if item.checkState() == Qt.CheckState.Checked}
         if not selected:
-            self.warn("Check at least one track.")
+            self.warn("Check at least one track or stack.")
             return
 
         def apply():
@@ -289,12 +298,14 @@ class StackDialog(StudioDialog):
                     track.group = key
                 elif track.group == key:
                     track.group = None
+            for other, group in model.groups.items():
+                if other in selected:
+                    group.output = key
+                elif other in offered and group.output == key:
+                    group.output = None
             chosen = self.view.track()
             self.view.close_plugins()
-            first = min(selected)
-            members = [track for i, track in enumerate(model.tracks) if i in selected]
-            after = [track for i, track in enumerate(model.tracks) if i > first and i not in selected]
-            model.tracks[first:] = members + after
+            self.view.gather_stacks()
             self.view.select(next((i for i, track in enumerate(model.tracks) if track is chosen), -1), -1)
             if bus.collapsed:
                 self.view.select(next(iter(self.view.timeline.shown_rows()), -1), -1)

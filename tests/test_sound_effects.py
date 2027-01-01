@@ -19,7 +19,7 @@ from test_tracks_workspace import RATE, desk
 pytestmark = pytest.mark.skipif(not instrument_folder().is_dir(), reason="python native/build.py")
 KEY = "c" * 32
 NAMES = [name for group in SOUND_EFFECTS.values() for name in group]
-LISTENING = {"Chord Vocoder", "Track Unmasker", "Linear EQ", "Multi Dynamics", "Ring Shifter"}
+LISTENING = {"Chord Vocoder", "Track Unmasker", "Linear EQ", "Multi Dynamics", "Ring Shifter", "Vocal Rider", "Phase Align"}
 
 
 def recording(samples, folder, sound, name):

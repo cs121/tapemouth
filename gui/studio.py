@@ -15,7 +15,7 @@ class Studio:
         def toggle():
             bus = self.model.groups[key]
             bus.collapsed = not bus.collapsed
-            if bus.collapsed and any(self.model.tracks[i].group == key for i, _ in self.selected_clips | {self.selection}
+            if bus.collapsed and any(key in self.model.bus_path(self.model.tracks[i].group) for i, _ in self.selected_clips | {self.selection}
                                      if i >= 0):
                 self.select(next(iter(self.timeline.shown_rows()), -1), -1)
         self.change(toggle, live=True)
@@ -26,7 +26,7 @@ class Studio:
     def solo_stack(self, key, state):
         def solo():
             for track in self.model.tracks:
-                if track.group == key:
+                if key in self.model.bus_path(track.group):
                     track.solo = state
         self.change(solo, live=True)
 
@@ -41,10 +41,29 @@ class Studio:
 
     def dissolve_stack(self, key):
         bus = self.model.groups[key]
-        bus.stack = bus.collapsed = False
+        outer = bus.output
+        bus.stack, bus.collapsed, bus.output = False, False, None
         for track in self.model.tracks:
             if track.group == key:
-                track.group = None
+                track.group = outer
+        for other in self.model.groups.values():
+            if other.output == key:
+                other.output = outer
+
+    def gather_stacks(self):
+        """Order the tracks so that those of a stack, with the stacks inside it, stand together."""
+        tree = {}
+        for row, track in enumerate(self.model.tracks):
+            place = tree
+            for key in self.timeline.stack_path(row):
+                place = place.setdefault(key, {})
+            place[row] = track
+
+        def flat(place):
+            for item in place.values():
+                yield from flat(item) if isinstance(item, dict) else (item,)
+
+        self.model.tracks = list(flat(tree))
 
     def create_stack(self):
         if self.model.tracks:

@@ -503,6 +503,9 @@ class Compiler:
         for effect, place in zip(effects, places(owner, effects)):
             if not effect.enabled:
                 continue
+            if effect.kind == "hardware" and (self.plugins is None or self.plugins.offline):
+                raise ValueError("A Hardware Insert only works while the song plays. Record what comes back on a new track "
+                                 "with that input, then bypass the insert.")
             if effect.plugin is None:
                 specs.append(describe(effect, place, clock, self.rate, automated))
                 continue
@@ -562,7 +565,12 @@ class Compiler:
 
         shared = track_index is None
         members = self.members(arrangement) if shared else {}
-        names = {name: index for index, name in enumerate(sorted(members, key=lambda name: (name is None, name or "")))}
+        paths = {name: arrangement.bus_path(name) for name in members if name is not None}
+        for name in [other for path in paths.values() for other in path]:
+            members.setdefault(name, [])
+            paths.setdefault(name, arrangement.bus_path(name))
+        # A bus comes before the one it feeds.
+        names = {name: index for index, name in enumerate(sorted(members, key=lambda name: (name is None, -len(paths.get(name, ())), name or "")))}
         buses = []
         for name in names:
             config = arrangement.groups.get(name, GroupBus()) if name is not None else None
@@ -571,7 +579,10 @@ class Compiler:
             bus = ChannelSpec(identity("bus", name), synth=synth_values(None))
             bus.effects = self.inserts(effects, ("bus", name), clock)
             bus.left = bus.right = 0.0 if config is not None and config.mute else 10 ** (gain / 20)
-            bus.latency = max((channels[row].total for row, _ in members[name]), default=0)
+            inner = [buses[names[path[0]]] for path in paths.values() if name is not None and path[1:2] == [name]]
+            bus.latency = max((channel.total for channel in [*(channels[row] for row, _ in members[name]), *inner]), default=0)
+            for channel in inner:
+                channel.routes.append([names[name], bus.latency - channel.total, 1.0, False])
             self.align(bus, effects, rows, None, channels)
             for row, level in members[name]:
                 wait, track = bus.latency - channels[row].total, arrangement.tracks[row]
@@ -586,9 +597,10 @@ class Compiler:
         output.effects = self.inserts(arrangement.master_effects if shared else (), ("output",), clock)
         direct = [channel for row, (channel, track) in enumerate(zip(channels, arrangement.tracks))
                   if not (shared and track.group) and row not in separate]
-        output.latency = max((channel.total for channel in [*direct, *buses]), default=0)
+        outer = [*direct, *(buses[index] for name, index in names.items() if len(paths.get(name, ())) < 2)]
+        output.latency = max((channel.total for channel in outer), default=0)
         self.align(output, arrangement.master_effects if shared else (), rows, None, channels)
-        for channel in [*direct, *buses]:
+        for channel in outer:
             channel.routes.append([len(buses), output.latency - channel.total, 1.0, False])
         buses.append(output)
 

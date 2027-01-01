@@ -174,6 +174,8 @@ struct Engine {
     const std::vector<Monitor>* monitors = nullptr;
     const float* const* inputs = nullptr;
     int input_count = 0;
+    float* const* outputs = nullptr;  // all channels of the device, for hardware inserts
+    int output_count = 0;
     int64_t input_at = 0;
     int solo = -1;             // renders one track before its fader
 
@@ -805,6 +807,7 @@ private:
                 if (e.kind == kPlugin)
                     if (auto* sink = dynamic_cast<NoteSink*>(e.node))
                         prepare(*sink, e.steers, frame - e.delay, cursor.playing && cursor.preroll <= 0);
+                if (e.kind == kHardware) static_cast<HardwareNode*>(e.node)->ports = {inputs, outputs, input_count, output_count, input_at};
                 run_effect(e, data, n, frame, jumped, key);
                 frame -= e.latency + e.delay;
             }

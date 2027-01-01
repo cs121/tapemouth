@@ -197,7 +197,7 @@ class ChannelStrip(QFrame):
         track, drum = self.kind == "track", self.kind == "drum"
         self.shown = {self.eq: self.kind not in ("hall", "vca"), self.setting: self.kind != "vca",
                       self.meter: self.kind != "vca", self.midi_fx: track, self.input: track,
-                      self.output: track, self.group: track, self.automation: track, self.pan: track or drum, self.record: track,
+                      self.output: track or self.kind == "bus", self.group: track, self.automation: track, self.pan: track or drum, self.record: track,
                       self.solo: track or drum, self.mute: self.kind in ("track", "drum", "bus", "vca")}
         for widget, visible in self.shown.items():
             policy = widget.sizePolicy()
@@ -279,13 +279,17 @@ class ChannelStrip(QFrame):
             self.view.toggle_recording_panel()
 
     def output_menu(self):
-        track = self.view.model.tracks[self.key]
+        if self.kind == "bus":
+            current, buses = self.view.bus(self.key).output, self.view.outputs_of_bus(self.key)
+            choose = lambda bus: self.view.set_bus(self.key, {"output": bus})
+        else:
+            current, buses = self.view.model.tracks[self.key].group, BUSES
+            choose = lambda bus: self.view.set_output(self.key, bus)
         menu = QMenu(self)
-        for bus in (None, *BUSES):
-            action = menu.addAction("Stereo Out" if bus is None else self.view.bus_name(bus),
-                                    lambda bus=bus: self.view.set_output(self.key, bus))
+        for bus in (None, *buses):
+            action = menu.addAction("Stereo Out" if bus is None else self.view.bus_name(bus), lambda bus=bus: choose(bus))
             action.setCheckable(True)
-            action.setChecked(track.group == bus)
+            action.setChecked(current == bus)
             if bus is None:
                 menu.addSeparator()
         menu.exec(self.below(self.output))
@@ -351,6 +355,7 @@ class ChannelStrip(QFrame):
         elif self.kind == "bus":
             bus = model.groups.get(self.key, GroupBus())
             name, color, icon, gain, pan = view.bus_name(self.key), palette_color(3), "bus", bus.gain_db, 0
+            self.output.show_text("Stereo Out" if bus.output is None else view.bus_name(bus.output))
             self.mute.setChecked(bus.mute)
         elif self.kind == "vca":
             vca = view.vca(self.key)

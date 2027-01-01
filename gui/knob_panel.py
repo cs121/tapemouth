@@ -70,6 +70,9 @@ FIELDS = {
     "low_mid_db": ("Low Mid Gain", decibels, "linear"), "high_mid_db": ("High Mid Gain", decibels, "linear"),
     "punch": ("Attack", signed_percent, "linear"), "emphasis": ("Resonance", percent, "linear"),
     "sweep": ("Envelope", signed_percent, "linear"), "speaker": ("Cabinet", None, None),
+    "send_db": ("Send", decibels, "linear"), "return_db": ("Return", decibels, "linear"), "send_output": ("Send to", None, None),
+    "return_input": ("Return from", None, None), "mono_path": ("Mono", None, None),
+    "round_trip": ("Round Trip", lambda value: f"{value} smp", "linear"),
     # MIDI effects
     "arp_rate": ("Rate", None, None), "arp_order": ("Order", None, None), "octaves": ("Octaves", str, "linear"),
     "gate": ("Note Length", percent, "linear"), "chord": ("Chord", None, None), "shift": ("Transpose", semitones, "linear"),
@@ -109,7 +112,7 @@ FIELDS = {
     "tune": ("Tune", semitones, "linear"), "kit_decay": ("Decay", lambda value: f"{value * 100:.0f} %", "linear"),
 }
 BIPOLAR = {"makeup_db", "gain_db", "pan", "grain_speed", "semitones", "osc2_pitch", "env_amount", "tune", "shift", "velocity_offset", "echo_shift",
-           "low_db", "mid_db", "high_db", "low_mid_db", "high_mid_db", "punch", "sweep"}
+           "low_db", "mid_db", "high_db", "low_mid_db", "high_mid_db", "punch", "sweep", "send_db", "return_db"}
 LABELS = {  # where a control means something else than usual
     "limiter": {"makeup_db": "Input Gain", "threshold": "Ceiling"}, "delay": {"amount": "Feedback"},
     "filtered_delay": {"amount": "Feedback"}, "reverb": {"time": "Decay"},

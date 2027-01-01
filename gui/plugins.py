@@ -5,7 +5,7 @@ import re
 from PySide6.QtWidgets import QMenu
 from pydantic import TypeAdapter
 
-from models.processing import Effect, default_bands
+from models.processing import REAL_TIME_ONLY, Effect, default_bands
 from services.storage import atomic_write
 
 PLUGIN_NAMES = {
@@ -18,6 +18,7 @@ PLUGIN_NAMES = {
     "spectral_rack": "Spectral Space", "tape_rack": "Broken Tape", "material_resonator": "Material Resonator",
     "vintage_eq": "Vintage EQ", "stereo_delay": "Stereo Delay", "multiband": "Multiband Compressor", "de_esser": "De-Esser",
     "transient": "Transient Shaper", "auto_filter": "Auto Filter", "amp": "Guitar Amp", "rotary": "Rotor Cabinet",
+    "hardware": "Hardware Insert",
 }
 
 
@@ -32,7 +33,7 @@ CATEGORIES = (
     ("EQ", ("channel_eq", "vintage_eq", "eq")), ("Filter", ("auto_filter", "highpass", "lowpass")), ("Imaging", ("stereo_width",)),
     ("Modulation", ("chorus", "flanger", "phaser", "tremolo")), ("Pitch", ("pitch_shift",)),
     ("Reverb", ("reverb", "shimmer", "convolution")),
-    ("Sound Design", ("impact_rack", "spectral_rack", "tape_rack", "material_resonator")), ("Utility", ("gain",)),
+    ("Sound Design", ("impact_rack", "spectral_rack", "tape_rack", "material_resonator")), ("Utility", ("gain", "hardware")),
 )
 # Insert effects start fully wet, time and modulation effects start blended.
 STARTING_VALUES = {
@@ -50,6 +51,7 @@ STARTING_VALUES = {
     "de_esser": {"mix": 1, "frequency": 6000, "threshold": -30, "amount": 0.35}, "transient": {"mix": 1},
     "auto_filter": {"mix": 1, "frequency": 800, "motion": 0, "attack_ms": 5, "release_ms": 150}, "amp": {"mix": 1},
     "rotary": {"mix": 1, "motion": 0.0, "amount": 0.7, "drive": 0.15},
+    "hardware": {"mix": 1},
     "delay": {"time": 0.375, "mix": 0.25},
     "filtered_delay": {"time": 0.375, "mix": 0.3}, "chorus": {"rate": 0.8, "mix": 0.4},
     "flanger": {"rate": 0.3}, "phaser": {"style": "vintage", "rate": 0.4, "frequency": 900, "mix": 0.6},
@@ -287,11 +289,11 @@ def new_effect(kind, ir_sample_id=""):
     return Effect(kind=kind, **values)
 
 
-def fill_plugin_menu(menu, choose):
-    """Add the categories of the insert menu; `choose` receives the effect kind."""
+def fill_plugin_menu(menu, choose, live=True):
+    """Add the categories of the insert menu; `choose` receives the effect kind. Sounds and regions are not `live`."""
     for category, kinds in CATEGORIES:
         section = menu.addMenu(category)
-        for kind in kinds:
+        for kind in (kind for kind in kinds if live or kind not in REAL_TIME_ONLY):
             section.addAction(PLUGIN_NAMES[kind], lambda kind=kind: choose(kind))
 
 

@@ -15,7 +15,7 @@ from audio.generators.registry import GENERATORS
 from audio.samples.stretch import stretch
 from models.layer import AdditiveLayer, GranularLayer, SampleLayer, SubtractiveLayer
 from models.preset import ExportSettings, SoundSpecification
-from models.processing import Effect, EffectKind, EqBand, Filter
+from models.processing import REAL_TIME_ONLY, Effect, EffectKind, EqBand, Filter
 from services.generation import Workstation
 from services.randomization import vary
 from typing import get_args
@@ -52,7 +52,7 @@ def test_synthesis_and_modulated_filter(tmp_path, factory):
     np.testing.assert_array_equal(data, engine.render(sound, settings))
 
 
-@pytest.mark.parametrize("kind", [kind for kind in get_args(EffectKind) if kind not in ("convolution", "external")])
+@pytest.mark.parametrize("kind", [kind for kind in get_args(EffectKind) if kind not in ("convolution", *REAL_TIME_ONLY)])
 def test_effects_change_audio_without_invalid_values(kind):
     rng = np.random.default_rng(1234)
     data = rng.uniform(-0.3, 0.3, size=(12000, 2))

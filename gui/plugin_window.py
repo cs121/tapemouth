@@ -14,6 +14,7 @@ from gui.chrome import clear
 from gui.effect_body import EffectBody
 from gui.icons import icon
 from gui.knob_panel import ModelKnobs, decibels, hertz
+from gui.hardware_insert import HardwareBody
 from gui.plugins import FACTORY_SETTINGS, PLUGIN_NAMES, new_effect
 from models.processing import SIDECHAIN_KINDS, Effect
 
@@ -283,7 +284,9 @@ class ChannelEq(QWidget):
                 button.setText(text)
 
 
-def effect_body(effect, bpm=120.0):
+def effect_body(effect, bpm=120.0, window=None):
+    if effect.kind == "hardware":
+        return HardwareBody(effect, window)
     return ChannelEq(effect) if effect.kind == "channel_eq" else EffectBody(effect, bpm)
 
 
@@ -307,7 +310,7 @@ class PluginWindow(QFrame):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addWidget(self.build_header())
-        self.body = effect_body(effect, view.model.bpm)
+        self.body = effect_body(effect, view.model.bpm, view.window)
         self.body.setObjectName("PluginBody")
         self.body.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.body.edited.connect(self.edit)

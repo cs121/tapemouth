@@ -10,7 +10,7 @@
 enum Kind {
     kGain, kFilter, kChannelEq, kCompressor, kGate, kLimiter, kTremolo, kDelay, kDrive, kCrush, kChorus, kPhaser,
     kWidth, kShimmer, kConvolution, kPitch, kRack, kPlugin, kReverb, kVintageEq, kStereoDelay, kMultiband, kDeEsser,
-    kTransient, kAutoFilter, kAmp, kRotary, kKinds
+    kTransient, kAutoFilter, kAmp, kRotary, kHardware, kKinds
 };
 constexpr int kMaxParams = 48;
 constexpr int kQuantum = 128;  // longest block the engine works on

@@ -32,24 +32,28 @@ def paint_volume(painter, rect, level, value):
 class StackRows:
     """Mixin for ArrangementTimeline. The main row of a stack lies above its first track."""
 
+    def stack_path(self, row):
+        """The stacks around a track, the outermost first."""
+        groups = self.arrangement.groups
+        return [key for key in reversed(self.arrangement.bus_path(self.arrangement.tracks[row].group))
+                if key in groups and groups[key].stack]
+
     def stack_of(self, row):
-        """The bus of the stack that holds a track, or None."""
-        key = self.arrangement.tracks[row].group
-        bus = self.arrangement.groups.get(key)
-        return key if bus is not None and bus.stack else None
+        """The bus of the innermost stack that holds a track, or None."""
+        return next(reversed(self.stack_path(row)), None)
 
     def stack_heads(self):
-        """Return {first track row: bus}."""
-        heads = {}
+        """Return {bus: (first track row, depth)} of the main rows that show, from top to bottom."""
+        heads, groups = {}, self.arrangement.groups
         for row in range(len(self.arrangement.tracks)):
-            key = self.stack_of(row)
-            if key is not None and key not in heads.values():
-                heads[row] = key
+            for depth, key in enumerate(self.stack_path(row)):
+                heads.setdefault(key, (row, depth))
+                if groups[key].collapsed:
+                    break
         return heads
 
     def row_shown(self, row):
-        key = self.stack_of(row)
-        collapsed = key is not None and self.arrangement.groups[key].collapsed
+        collapsed = any(self.arrangement.groups[key].collapsed for key in self.stack_path(row))
         return self.show_hidden or not (self.arrangement.tracks[row].hidden or collapsed)
 
     def shown_rows(self):
@@ -59,8 +63,8 @@ class StackRows:
         """Yield (offset, row, bus) from top to bottom. `bus` is set for the main row of a stack."""
         offset, heads = 0, self.stack_heads()
         for row in range(len(self.arrangement.tracks)):
-            if row in heads:
-                yield offset, row, heads[row]
+            for key in [key for key, (first, _) in heads.items() if first == row]:
+                yield offset, row, key
                 offset += STACK_ROW
             if self.row_shown(row):
                 yield offset, row, None
@@ -75,7 +79,7 @@ class StackRows:
         if self.arrangement is not None:
             rows = range(min(track, len(self.arrangement.tracks)))
             offset += sum(self.row_height(row) - self.lane if self.row_shown(row) else -self.lane for row in rows)
-            offset += sum(row <= track for row in self.stack_heads()) * STACK_ROW
+            offset += sum(row <= track for row, _ in self.stack_heads().values()) * STACK_ROW
         return self.ruler + offset - self.verticalScrollBar().value()
 
     def track_at(self, y):
@@ -102,8 +106,8 @@ class StackRows:
         return next((bus for top, _, bus in self.places() if bus is not None and top <= offset < top + STACK_ROW), None)
 
     def stack_rects(self, key):
-        y = self.stack_top(key)
-        rects = {"fold": QRectF(6, y + 11, 20, 20), "name": QRectF(30, y, 100, STACK_ROW),
+        y, inset = self.stack_top(key), min(4, self.stack_heads()[key][1]) * INDENT
+        rects = {"fold": QRectF(6 + inset, y + 11, 20, 20), "name": QRectF(30 + inset, y, 100 - inset, STACK_ROW),
                  "volume": QRectF(178, y + 12, 76, 18)}
         for index, switch in enumerate(("mute", "solo")):
             rects[switch] = QRectF(130 + index * 23, y + 12, 21, 20)
@@ -113,10 +117,10 @@ class StackRows:
     def paint_stack_lanes(self, painter, width):
         """The regions of all members, drawn small as in a closed folder."""
         model = self.arrangement
-        for key in self.stack_heads().values():
+        for key in self.stack_heads():
             y = self.stack_top(key)
             painter.fillRect(QRectF(self.header, y, width - self.header, STACK_ROW - 1), QColor("#29292c"))
-            members = [(row, track) for row, track in enumerate(model.tracks) if track.group == key]
+            members = [(row, track) for row, track in enumerate(model.tracks) if key in model.bus_path(track.group)]
             height = min(9, (STACK_ROW - 10) / len(members))
             painter.setPen(Qt.PenStyle.NoPen)
             for index, (row, track) in enumerate(members):
@@ -130,10 +134,12 @@ class StackRows:
             painter.drawLine(QLineF(self.header, y + STACK_ROW - 1, width, y + STACK_ROW - 1))
 
     def paint_stack_headers(self, painter):
-        for key in self.stack_heads().values():
+        for key in self.stack_heads():
             bus, rects, y = self.arrangement.groups[key], self.stack_rects(key), self.stack_top(key)
             painter.fillRect(QRectF(0, y, self.header, STACK_ROW - 1), QColor("#434348"))
-            painter.fillRect(QRectF(0, y, 4, STACK_ROW - 1), palette_color(STACK_COLOR))
+            inset = rects["fold"].x() - 6
+            painter.fillRect(QRectF(0, y, inset, STACK_ROW), palette_color(STACK_COLOR).darker(190))
+            painter.fillRect(QRectF(inset, y, 4, STACK_ROW - 1), palette_color(STACK_COLOR))
             middle = rects["fold"].center()
             points = ((-3, -5), (4, 0), (-3, 5)) if bus.collapsed else ((-5, -3), (5, -3), (0, 4))
             painter.setPen(Qt.PenStyle.NoPen)
@@ -158,7 +164,7 @@ class StackRows:
             painter.drawLine(QLineF(0, y + STACK_ROW - 1, self.header, y + STACK_ROW - 1))
 
     def paint_stack_meters(self, painter):
-        for key in self.stack_heads().values():
+        for key in self.stack_heads():
             level = self.view.stack_level(key) if self.view is not None and self.levels is not None else 0
             paint_volume(painter, self.stack_rects(key)["volume"], level, self.arrangement.groups[key].gain_db)
 
@@ -166,7 +172,7 @@ class StackRows:
         return self.arrangement.groups[key].name or f"Stack {key}"
 
     def stack_soloed(self, key):
-        return all(track.solo for track in self.arrangement.tracks if track.group == key)
+        return all(track.solo for track in self.arrangement.tracks if key in self.arrangement.bus_path(track.group))
 
     # ----------------------------------------------------------------- mouse
     def press_stack(self, key, point, event):

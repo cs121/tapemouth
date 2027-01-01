@@ -46,6 +46,7 @@ class ArrangementMixer(QFrame):
     def used_buses(self, model):
         used = {track.group for track in model.tracks} | {bus for track in model.tracks for bus in track.sends}
         used |= {bus for bus, config in model.groups.items() if config.effects or config.name}
+        used |= {outer for bus in tuple(used) for outer in model.bus_path(bus)}
         return [bus for bus in BUSES if bus in used]
 
     def refresh_drums(self, model):

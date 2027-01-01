@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
 
 from gui.drone_rhythm_panel import DroneRhythmPanel
 from gui.list_editor import ListEditor
+from models.processing import REAL_TIME_ONLY
 from models.layer import DroneRhythms
 from models.preset import SoundSpecification
 
@@ -141,7 +142,7 @@ class ParameterPanel(QWidget):
                 getter = widget.isChecked
             elif get_origin(field.annotation) is Literal:
                 widget = QComboBox()
-                for choice in (choice for choice in get_args(field.annotation) if choice != "external"):
+                for choice in (choice for choice in get_args(field.annotation) if choice not in REAL_TIME_ONLY):
                     widget.addItem(str(choice), choice)
                 widget.setCurrentIndex(widget.findData(value))
                 getter = widget.currentData

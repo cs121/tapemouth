@@ -6,11 +6,11 @@ from time import monotonic, sleep
 
 import numpy as np
 import soundfile as sf
-from scipy.signal import chirp, fftconvolve
+from scipy.signal import fftconvolve
 
 from audio.engine_graph import recording_mix
 from audio.engine_session import EngineSession
-from audio.preview_manager import PreviewManager
+from audio.preview_manager import PreviewManager, click_sound
 from audio.recording import AudioInput
 
 CLICKS = 0.5, 0.95, 1.6, 1.9, 2.55  # seconds; the uneven gaps rule out a match one click too far
@@ -19,11 +19,6 @@ EARLIEST, LATEST = -0.2, 0.6
 PAUSES = 0.05, 0.057, 0.064, 0.071  # one run each, so that they start at different places of a device buffer
 NO_SIGNAL = ("The clicks were not heard clearly. Turn up the speakers, check the input in the Recording Panel, "
              "and hold headphones against the microphone.")
-
-
-def click_sound(rate):
-    time = np.arange(round(0.012 * rate)) / rate
-    return (chirp(time, 1500, time[-1], 6000) * np.hanning(len(time))).astype(np.float32)
 
 
 class Clicks:

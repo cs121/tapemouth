@@ -22,7 +22,7 @@ MAGIC = 0x41455247
 TIMEOUT = 60
 (CREATE, CLOSE, EVENTS, RESPONSE, DROP, GRAPH, COMMAND, RENDER, PLAY, HALT, DEVICES, DEVICE, SOUND, PLUGIN_SCAN,
  PLUGIN_LOAD, PLUGIN_STATE, PLUGIN_EDITOR, PLUGIN_DROP, LATENCY, PLUGIN_PARAMETERS, FEED, FEED_STOP,
- INPUT, DESCRIBE, PANEL, LISTEN, ADVANCE, SAMPLES, WAVETABLE, PLUGIN_PROGRAM, INSPECT) = range(1, 32)
+ INPUT, DESCRIBE, PANEL, LISTEN, ADVANCE, SAMPLES, WAVETABLE, PLUGIN_PROGRAM, INSPECT, PING) = range(1, 33)
 TOUCH = np.dtype([("plugin", "<u8"), ("what", "<i8"), ("control", "<i8"), ("value", "<f8")])
 BEGIN, CHANGE, END, LATENCY_CHANGED = range(4)  # what happened in the window of a plug-in
 LEVELS = 548
@@ -229,11 +229,11 @@ class EngineProcess:
     def devices(self):
         return json.loads(self.ask(DEVICES).text())
 
-    def open_device(self, driver="", name="", rate=48000, buffer=0, first=0, source=""):
-        """Open an output, and the input `source` of the same driver with it."""
+    def open_device(self, driver="", name="", rate=48000, buffer=0, first=0, source="", wide=False):
+        """Open an output, and the input `source` of the same driver with it. `wide` opens every output for hardware inserts."""
         self.device = self.opened = None  # a loss stays until the application has seen it
         self.device = json.loads(self.ask(
-            DEVICE, Message().text(driver).text(name).text(source).real(rate).whole(buffer, first)).text())
+            DEVICE, Message().text(driver).text(name).text(source).real(rate).whole(buffer, first, wide)).text())
         return self.device
 
     def describe(self, driver, name, source=False, panel=False):
@@ -244,7 +244,7 @@ class EngineProcess:
         """Run the device "Manual" for some frames, record `sound` with it and return what it played."""
         sound = np.zeros((frames, 0), np.float32) if sound is None else np.asarray(sound, np.float32)
         answer = self.ask(ADVANCE, Message().whole(frames, sound.shape[1]).array(sound, "<f4"), 600)
-        return np.frombuffer(answer.view, "<f4", answer.whole(), answer.at).reshape(-1, 2)
+        return np.frombuffer(answer.view, "<f4", answer.whole(), answer.at).reshape(-1, (self.device or {}).get("open_outputs", 2))
 
     def close_device(self):
         self.open_device(rate=0)

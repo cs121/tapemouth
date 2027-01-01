@@ -141,7 +141,7 @@ private:
         void paint(juce::Graphics&) override;
         void paintOverChildren(juce::Graphics&) override;
     };
-    using Values = std::vector<float>;
+    struct Values { std::vector<float> dials; juce::String words; };
     void timerCallback() override;
     Values values() const;
     void restore(const Values&);

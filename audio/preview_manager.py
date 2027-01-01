@@ -6,15 +6,21 @@ from threading import Event, RLock, Thread
 from time import sleep
 
 import numpy as np
-from scipy.signal import resample_poly
+from scipy.signal import chirp, fftconvolve, resample_poly
 
 from audio.buffer_playback import BufferPlayback, PlaybackFinished
 from audio.devices import STANDARD, AudioSettings, split_label
-from audio.engine_process import FEED, FEED_STOP, EngineError, Message, shared
+from audio.engine_process import FEED, FEED_STOP, PING, EngineError, Message, shared
 from audio.stream_cache import as_stereo
 
 AHEAD = 0.03  # seconds of computed sound that wait in the engine
 BLOCK = 256
+LONGEST_WAY = 16000  # samples, as in Effect.round_trip
+
+
+def click_sound(rate):
+    time = np.arange(round(0.012 * rate)) / rate
+    return (chirp(time, 1500, time[-1], 6000) * np.hanning(len(time))).astype(np.float32)
 
 
 def converted(data, rate, target):
@@ -80,15 +86,20 @@ class PreviewManager:
         process = shared()
         return process.device
 
+    @property
+    def input(self):
+        return self.source or self.settings.hardware_input
+
     def open(self, rate=48000):
         """Open the chosen output, unless it is open already, and return its sample rate."""
         with self.lock:
             process = shared()
-            wanted = self.settings.output, self.settings.blocksize, self.settings.first_output, self.source, rate
+            wanted = self.settings.output, self.settings.blocksize, self.settings.first_output, self.input, self.settings.hardware_input, rate
             if process.device is not None and process.opened == wanted:
                 return round(process.device["rate"])
             if stand_in := os.environ.get("AETHERFORGE_AUDIO"):
-                process.open_device(stand_in.capitalize(), rate=rate, buffer=self.settings.blocksize)
+                process.open_device(stand_in.capitalize(), rate=rate, buffer=self.settings.blocksize,
+                                    wide=bool(self.settings.hardware_input))
             else:
                 self.open_driver(process, rate)
             process.opened = wanted
@@ -96,7 +107,7 @@ class PreviewManager:
 
     def open_driver(self, process, rate):
         driver, name = split_label(self.settings.output)
-        source_driver, source = split_label(self.source)
+        source_driver, source = split_label(self.input)
         if source and driver and source_driver != driver:
             raise EngineError("Choose the same driver for input and output in Settings → Audio.")
         available = {entry["driver"] for entry in process.devices() if not entry["input"]}
@@ -105,7 +116,8 @@ class PreviewManager:
         for candidate in drivers:
             for wanted_rate, size in ((rate, self.settings.blocksize), (rate, 0), (48000, 0), (44100, 0)):
                 try:
-                    process.open_device(candidate, name, wanted_rate, size, self.settings.first_output, source)
+                    process.open_device(candidate, name, wanted_rate, size, self.settings.first_output, source,
+                                        bool(self.settings.hardware_input))
                     return
                 except EngineError as exc:
                     if not process.alive:
@@ -130,6 +142,30 @@ class PreviewManager:
         """Seconds between a frame leaving the engine and coming back through the input, as the driver reports it."""
         device = shared().device
         return (device["latency"] + device.get("input_latency", 0)) / device["rate"] if device else 0.0
+
+    def measure_way(self, output, source, wait=sleep):
+        """Samples until a click that leaves through `output` is back on the input `source`, both counted from 0."""
+        if not self.settings.hardware_input:
+            raise ValueError("Choose an input for hardware inserts in Settings → Audio first.")
+        rate = self.open(48000)
+        click, length = 0.5 * click_sound(rate), round(0.5 * rate)
+        process = shared()
+        process.ask(PING, Message().whole(output, source, length).array(click, "<f4"))
+        for _ in range(100):
+            wait(0.02)
+            answer = process.ask(PING, Message().whole(output, source, 0).array((), "<f4"))
+            heard = np.frombuffer(answer.view, "<f4", answer.whole(), answer.at)
+            if len(heard):
+                break
+        else:
+            raise ValueError("The audio device delivered no signal.")
+        match = np.abs(fftconvolve(heard, click[::-1], mode="valid"))
+        place = int(match.argmax())
+        if match[place] < 12 * np.median(match) + 1e-4 * np.sum(click ** 2):
+            raise ValueError("The click did not come back. Check the cables, the chosen channels and the level of the device.")
+        if place > LONGEST_WAY:
+            raise ValueError("The sound takes too long to come back.")
+        return place
 
     # ------------------------------------------------------------------ sound
     def arrangement_settings(self, settings):
