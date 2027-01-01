@@ -189,6 +189,109 @@ int main(int argc, char** argv) {
         for (size_t i = 0; i < dials.size(); ++i) same &= std::abs(other->controls[i].parameter->get() - dials[i]) <= 1.e-4f * std::max(1.f, std::abs(dials[i]));
         check(same, "a name alone brings back " + name);
     }
+    if (synth->find("oscASync")) {  // analog
+        const Values plain{{"oscBSaw", 0}, {"mixB", 0}, {"mixA", 0.3}, {"cutoff", 18000}, {"resonance", 0}, {"filterEnv", 0}, {"filterKeys", 0}, {"filterTouch", 0}, {"vintage", 0}, {"ampSustain", 1}, {"ampAttack", 0.001}, {"circuit", 1}};
+        const auto with = [&](Values more) { auto all = plain; for (auto& [id, v] : more) { for (auto& known : all) if (known.first == id) known.second = v, id = {}; if (id.isNotEmpty()) all.emplace_back(id, v); } synth->apply({"Check/Analog", all}); };
+        const auto hold = [&](int key, double seconds = 1.5, float velocity = 1.f) { return render(*synth, {{0, juce::MidiMessage::noteOn(1, key, velocity)}}, seconds); };
+        const auto hertz = [](double key) { return 440 * std::exp2((key - 69) / 12); };
+        const auto peakNear = [&](const juce::AudioBuffer<float>& b, double hz) {  // cents between the strongest place and hz
+            double best = 0, at = 0;
+            for (double c = -60; c <= 60; c += 0.5) if (const double x = tone(b, 7200, 57600, hz * std::exp2(c / 1200)); x > best) best = x, at = c;
+            return at;
+        };
+        for (int key : {24, 48, 69, 96}) for (const char* wave : {"A", "B"}) {
+            if (*wave == 'A') with({}); else with({{"mixA", 0}, {"mixB", 0.3}, {"oscBSaw", 1}, {"oscBFine", 0}});
+            const double off = peakNear(hold(key), hertz(key));
+            check(std::abs(off) <= 1, juce::String("oscillator ") + wave + " in tune on " + juce::String(key) + ": " + juce::String(off) + " cents");
+        }
+        for (int key : {84, 100}) for (const char* wave : {"oscASaw", "oscAPulse"}) {  // what lies between the overtones folded back
+            with({{"oscASaw", 0}, {wave, 1}});
+            const auto sound = hold(key);
+            const double f = hertz(key);
+            float worst = 0;
+            for (double hz = 300; hz < 15000; hz += 41) if (std::abs(hz / f - std::round(hz / f)) * f > 30) worst = std::max(worst, tone(sound, 7200, 57600, hz));
+            const float away = db(worst) - db(tone(sound, 7200, 57600, f));
+            std::printf("  aliasing of %s on %d: %.0f dB\n", wave, key, double(away));
+            check(away < -72, juce::String(wave) + " without aliasing on " + juce::String(key));
+        }
+        for (int early : {0, 1}) {  // four poles, and a loop that sings in tune
+            const auto at = [&](double cutoff) { with({{"cutoff", cutoff}, {"circuit", early}, {"mixA", 0.2}, {"oscASaw", 0}, {"oscAPulse", 1}}); return db(tone(hold(69), 7200, 57600, 440)); };
+            const float slope = at(55) - at(110);
+            std::printf("  circuit %d: %.1f dB per octave", early, double(slope));
+            check(std::abs(slope + 23.5f) < 2, "four poles: " + juce::String(slope));
+            for (int key : {48, 72}) {
+                with({{"mixA", 0}, {"mixB", 0}, {"mixNoise", 0.01}, {"cutoff", 261.63}, {"resonance", 1}, {"filterKeys", 2}, {"circuit", early}});
+                const auto sound = hold(key, 2);
+                std::printf("   sings on %d %+.1f ct %.1f dB", key, peakNear(sound, hertz(key)), double(db(loud(sound, 48000, 24000))));
+                check(std::abs(peakNear(sound, hertz(key))) < 25 && db(loud(sound, 48000, 24000)) > -45, "the filter sings on key " + juce::String(key));
+            }
+            std::printf("\n");
+        }
+        with({{"oscASync", 1}, {"oscAPitch", 7}});
+        const auto tied = hold(57);
+        check(tone(tied, 7200, 57600, 220) > 20 * tone(tied, 7200, 57600, 330 * 1.0008), "sync keeps the pitch of B");
+        with({{"oscASaw", 0}, {"oscAPulse", 1}, {"oscBTriangle", 1}, {"oscBPitch", 7}, {"oscBFine", 0}, {"pmOscB", 0.5}, {"pmPitchA", 1}});
+        const auto bell = hold(57);
+        with({{"oscASaw", 0}, {"oscAPulse", 1}});
+        check(tone(bell, 7200, 57600, 220) < 0.5f * tone(hold(57), 7200, 57600, 220), "Poly-Mod spreads the tone");
+        with({{"oscASaw", 0}, {"oscAPulse", 1}, {"oscAWidth", 0.5}});
+        const auto square = hold(45);
+        check(db(tone(square, 7200, 57600, 220)) < db(tone(square, 7200, 57600, 110)) - 40, "a square has no even overtones");
+
+        with({{"ampAttack", 0.5}});
+        const auto slow = hold(69);
+        check(std::abs(loud(slow, 24000 - 480, 960) / loud(slow, 60000, 960) - 1) < 0.06f, "the attack takes its time");
+        with({{"ampRelease", 1}});
+        const auto let = [&] { const auto b = render(*synth, {{0, juce::MidiMessage::noteOn(1, 69, 1.f)}, {24000, juce::MidiMessage::noteOff(1, 69)}}, 1.6); return db(loud(b, 72000 - 960, 1920)) - db(loud(b, 20000, 1920)); };
+        const float fallen = let();
+        check(std::abs(fallen + 40) < 2, "40 dB after the release time: " + juce::String(fallen));
+        setTo(*synth, "releaseOn", 0);
+        check(let() < -80, "without release");
+
+        with({{"ampRelease", 2}});
+        render(*synth, {{0, juce::MidiMessage::noteOn(1, 60, 1.f)}, {4800, juce::MidiMessage::noteOff(1, 60)}, {9600, juce::MidiMessage::noteOn(1, 60, 1.f)}}, 0.5);
+        check(synth->sounding.load() == 1, "a key struck again keeps its voice");
+        for (int mode : {0, 1, 2}) {
+            with({{"voiceMode", mode}, {"voices", 5}, {"oscASync", 1}, {"pmPitchA", 1}, {"pmOscB", 0.3}});
+            std::vector<Event> odd;  // between two steps of control()
+            for (int i = 0; i < 40; ++i) odd.push_back({i * 997 + 1, juce::MidiMessage::noteOn(1, 40 + i % 7, 0.9f)}), odd.push_back({i * 997 + 503, juce::MidiMessage::noteOff(1, 40 + i % 7)});
+            check(sane(render(*synth, odd, 1)), "notes at any sample");
+            with({{"voiceMode", mode}, {"voices", 5}});
+            std::vector<Event> many;
+            for (int i = 0; i < 12; ++i) many.push_back({i * 2400, juce::MidiMessage::noteOn(1, 48 + 2 * i, 0.9f)});
+            check(sane(render(*synth, many, 1)) && synth->sounding.load() == 5, "five voices, however many keys: " + juce::String(synth->sounding.load()));
+            for (int i = 0; i < 12; ++i) many.push_back({30000 + i * 200, juce::MidiMessage::noteOff(1, 48 + 2 * i)});
+            render(*synth, many, 3);
+            check(synth->sounding.load() == 0, "all voices end in mode " + juce::String(mode));
+        }
+        with({{"voiceMode", 2}, {"voices", 1}, {"glide", 0.2}});
+        const auto slide = render(*synth, {{0, juce::MidiMessage::noteOn(1, 57, 1.f)}, {24000, juce::MidiMessage::noteOn(1, 69, 1.f)}, {24100, juce::MidiMessage::noteOff(1, 57)}}, 2);
+        check(tone(slide, 48000, 48000, 440) > 0.02f && tone(slide, 48000, 48000, 220) < 0.004f, "glide arrives at the new key");
+
+        for (const auto& preset : synth->presets()) if (juce::String(preset.name).contains("Analog Ensemble")) synth->apply(preset);
+        setTo(*synth, "voices", 16);
+        std::vector<Event> full;
+        for (int i = 0; i < 16; ++i) full.push_back({0, juce::MidiMessage::noteOn(1, 36 + 3 * i, 0.9f)});
+        render(*synth, full, 0.5);
+        const auto start = juce::Time::getMillisecondCounterHiRes();
+        render(*synth, full, 4);
+        const double load = (juce::Time::getMillisecondCounterHiRes() - start) / 40;
+        std::printf("  16 voices: %.0f %% of one core\n", load);
+        check(load < 60, "fast enough");
+        for (double hz : {44100., 96000., 192000.}) {
+            synth->setRateAndBufferSizeDetails(hz, 256), synth->prepareToPlay(hz, 256);
+            juce::AudioBuffer<float> part(2, 256);
+            bool fine = true;
+            float most = 0;
+            for (int i = 0; i < 200; ++i) {
+                juce::MidiBuffer midi;
+                if (!i) midi.addEvent(juce::MidiMessage::noteOn(1, 57, 0.9f), 0);
+                part.clear(), synth->processBlock(part, midi), fine &= sane(part), most = std::max(most, part.getMagnitude(0, 256));
+            }
+            check(fine && most > 0.03f, "plays at " + juce::String(hz));
+        }
+        synth->apply(synth->presets().front());
+    }
     if (synth->find("op1Coarse")) {  // FM
         const auto hold = [&](int key, double seconds = 1, float velocity = 0.8f) { return render(*synth, {{0, juce::MidiMessage::noteOn(1, key, velocity)}}, seconds); };
         for (int key : {24, 45, 69, 96, 108}) {

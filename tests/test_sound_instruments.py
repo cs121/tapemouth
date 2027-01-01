@@ -30,7 +30,7 @@ def song(spec, key=45):
 @pytest.mark.parametrize("key,parameter,pitch", [
     ("euclidean-drone", "A Filter Hits", 45), ("vault-resonance", "Overtone", 48),
     ("material-resonator", "Material", 60), ("slice-sampler", "Pad 1 Steps", 36),
-    ("vintage-keys", "Drawbar 8'", 60), ("drum-synth", "Pad 1 Sweep", 36),
+    ("vintage-keys", "Drawbar 8'", 60), ("drum-synth", "Pad 1 Sweep", 36), ("analog-five", "Cutoff", 60),
 ])
 def test_midi_state_and_zero_latency(tmp_path, key, parameter, pitch):
     workstation = Workstation(tmp_path)

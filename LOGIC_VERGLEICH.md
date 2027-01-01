@@ -58,7 +58,7 @@ Stand 01.01.2027. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 | Notensatz | Vorschau für eine MIDI-Region, Bearbeitung im Piano Roll, MusicXML und PDF | teilweise |
 | Akkordspur | Akkorde setzen, verschieben, aus MIDI erkennen, Noten anpassen | ja |
 | MIDI Transform | Auswahl nach Tonhöhe, Velocity und Position, Regeln je Eigenschaft, Voreinstellungen | ja |
-| Klangbibliothek | 139 mitgelieferte Instrumente und Kits, 66 Klänge der eigenen Plug-ins FM Six und Vintage Keys, dazu 57 aufgenommene zum Nachladen, einzeln oder alle auf einmal. Logic liefert Tausende | teilweise |
+| Klangbibliothek | 139 mitgelieferte Instrumente und Kits, 116 Klänge der eigenen Plug-ins FM Six, Analog Five und Vintage Keys, dazu 57 aufgenommene zum Nachladen, einzeln oder alle auf einmal. Logic liefert Tausende | teilweise |
 | Apple Loops | 113 eigene MIDI-Loops in Tempo und Tonart des Projekts, Vorhören im laufenden Song. Eigene Regionen und Ordner mit Audio-Loops lassen sich aufnehmen. Audio-Loops liegen nicht bei | teilweise |
 
 ## Mischen und Plug-ins

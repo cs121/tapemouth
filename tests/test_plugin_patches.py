@@ -1,4 +1,4 @@
-"""Sounds of the Library that FM Six and Vintage Keys play. They stand in while recordings are not installed."""
+"""Sounds of the Library that FM Six, Analog Five and Vintage Keys play. They stand in while recordings are not installed."""
 
 from itertools import chain
 import json
@@ -40,7 +40,7 @@ def heard(patch, samples, pitch=60):
 def test_every_sound_plays_in_an_empty_installation(tmp_path):
     samples = Workstation(tmp_path / "data").samples
     levels = {patch[0].patch: 20 * np.log10(np.abs(heard(patch, samples)).max() + 1e-9) for patch in chain(*plugin_patches().values())}
-    assert len(levels) == 66 and all(-22 < level < -3 for level in levels.values()), levels
+    assert len(levels) == 116 and all(-22 < level < -3 for level in levels.values()), levels
     assert not registry(samples).exists()  # no scan and no registration
 
 

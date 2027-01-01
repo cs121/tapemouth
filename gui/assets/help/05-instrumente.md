@@ -6,7 +6,7 @@
 
 **Settings → Sound Library…** lädt alle aufgenommenen Instrumente auf einmal oder die angehakten. Der Knopf unten in der Library öffnet dasselbe Fenster und zeigt den Fortschritt. Du kannst dabei weiterarbeiten. Nach einem Neustart geht ein unterbrochener Download weiter.
 
-Auch ohne Downloads ist jede Kategorie gefüllt: Der mitgelieferte FM-Synthesizer **FM Six** spielt Pianos, Orgeln, Bässe, Gitarren, Streicher, Bläser, Mallets und Flächen. Fehlt ein aufgenommenes Instrument, das eine Vorlage, ein Loop oder eine MIDI-Datei braucht, springt der ähnlichste dieser Klänge ein. Ein Klick auf den Instrument-Slot im Kanalzug öffnet alle Regler.
+Auch ohne Downloads ist jede Kategorie gefüllt: Der mitgelieferte FM-Synthesizer **FM Six** spielt Pianos, Orgeln, Bässe, Gitarren, Streicher, Bläser, Mallets und Flächen. **Analog Five** ergänzt warme analoge Klänge. Fehlt ein aufgenommenes Instrument, das eine Vorlage, ein Loop oder eine MIDI-Datei braucht, springt der ähnlichste dieser Klänge ein. Ein Klick auf den Instrument-Slot im Kanalzug öffnet alle Regler.
 
 **B** zeigt die Smart Controls: die wichtigsten Regler des Klangs auf einen Blick. **Edit Instrument…** öffnet alle Regler.
 
@@ -33,6 +33,7 @@ Ziehen oder Doppelklick fügt ihn ein. Auf einer passenden Instrumentenspur wird
 | Klangfläche aus einer Aufnahme | Sampler, Tab **Filter & Modulation**, **Granular** |
 | eine Aufnahme in eine andere verwandeln | Sampler, **Morph With…**, dann den Regler **Morph** drehen |
 | Orgel, E-Piano oder Clav | **Sound → Vintage Keys…** |
+| warme analoge Bläser, Streicher, Bässe und Sync Leads | **Sound → Analog Five…** |
 | FM-Klänge der Achtziger und moderne FM | **Sound → FM Six…** |
 | eine Klangbank für den DX7 spielen | **Sound → FM Six…**, Preset-Menü → **Open DX7 Bank (.syx)…** |
 | Trommeln von Grund auf bauen | **Sound → Drum Synth…** |

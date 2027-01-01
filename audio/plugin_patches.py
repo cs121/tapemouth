@@ -22,12 +22,23 @@ FM = {  # the presets of FM Six, by category
     "Pluck": ("Trance Glass", "Digital Koto", "Bubble Six"),
     "Game FX": ("Laser Fall", "Iron Drone"),
 }
+ANALOG = {  # the presets of Analog Five
+    "Winds & Brass": ("Five Voice Brass", "Soft Brass Swell", "Stadium Brass", "Mellow Horns", "Brass Stab"),
+    "Strings": ("Analog Ensemble", "Silk Strings", "Octave Strings", "Tremble Strings"),
+    "Keys": ("Poly Clav", "Square Stage Piano", "Draw Poly Organ", "Plucked Harpsi Five", "Poly Stab Keys", "Toy Box Square"),
+    "Mallets": ("Poly-Mod Bells", "Gamelan Metal", "Tuned Steel", "Glass Harmonic"),
+    "Bass": ("Unison Growl Bass", "Round Poly Bass", "Rubber Five Bass", "Sync Bite Bass", "Moving Pulse Bass", "Octave Pump Bass",
+             "Poly-Mod Growl Bass"),
+    "Lead": ("Hard Sync Lead", "Howling Sync", "Unison Saw Lead", "Soft Square Lead", "Glide Flute Lead", "Filter Whistler", "Fifth Stack Lead"),
+    "Pad": ("Warm Five Pad", "Voice Pipe Pad", "Pulse Width Cloud", "Slow Filter Sweep", "Poly-Mod Haze", "Dark Water", "Sync Choir"),
+    "Pluck": ("Resonant Pluck", "Tight Comp", "Echo Sequence", "Noise Tick Pluck"),
+    "Game FX": ("Wind Machine", "Rotor Blades", "Laser Battle", "Radio Signal", "Deep Reactor", "Breaking Surf"),
+}
 MODELLED = {  # name in the Library: preset of Vintage Keys
     "Suitcase Piano": "Suitcase", "Diner Piano": "Diner", "Funk Machine Clav": "Funk Machine", "Jazz Trio Organ": "Jazz Trio", "Rock Grind Organ": "Rock Grind",
 }
 
-
-PLUGINS = "FM Six", "Vintage Keys"
+PLUGINS = "FM Six", "Analog Five", "Vintage Keys"
 
 
 def library_sound(track):
@@ -44,7 +55,10 @@ def hosted(patch, plugin, preset):
 def plugin_patches():
     """{category: [(instrument, effects)]} of the plug-ins that are there. A source checkout may not have built them yet."""
     there = {plugin for plugin in PLUGINS if (instrument_folder() / f"{plugin}.vst3").exists()}
-    found = {category: [hosted(name, "FM Six", name) for name in names] for category, names in FM.items()} if "FM Six" in there else {}
+    found = {}
+    for plugin, sounds in (("FM Six", FM), ("Analog Five", ANALOG)):
+        for category, names in sounds.items() if plugin in there else ():
+            found.setdefault(category, []).extend(hosted(name, plugin, name) for name in names)
     if "Vintage Keys" in there:
         found["Keys"] = [*(hosted(name, "Vintage Keys", preset) for name, preset in MODELLED.items()), *found.get("Keys", ())]
     return found

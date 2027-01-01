@@ -14,7 +14,8 @@ from models.preset import ExportSettings
 
 INSTRUMENTS = {"euclidean-drone": "Euclidean Drone", "vault-resonance": "Vault Resonance",
                "slice-sampler": "Slice Sampler", "material-resonator": "Material Resonator",
-               "helix": "HELIX", "vintage-keys": "Vintage Keys", "drum-synth": "Drum Synth", "fm-six": "FM Six"}
+               "helix": "HELIX", "vintage-keys": "Vintage Keys", "drum-synth": "Drum Synth", "fm-six": "FM Six",
+               "analog-five": "Analog Five"}
 SOUND_EFFECTS = {  # by group, each with its purpose
     "EQ": {"Linear EQ": "Eight bands without phase shift, learns the sound of another recording",
            "Low and Air": "Adds a sub below and fresh overtones above",

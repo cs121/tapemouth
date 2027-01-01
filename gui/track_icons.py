@@ -1,7 +1,7 @@
 """Use the same instrument symbols in the library, the tracks area and the mixer."""
 
 from audio.patches import PATCHES
-from audio.plugin_patches import FM
+from audio.plugin_patches import ANALOG, FM
 from gui.icons import DRAWINGS
 
 CATEGORY_ICONS = {
@@ -12,7 +12,7 @@ CATEGORY_ICONS = {
 }
 PATCH_ICONS = {instrument.patch: CATEGORY_ICONS.get(category, "keyboard")
                for category, presets in PATCHES.items() for instrument, _ in presets}
-PATCH_ICONS |= {name: CATEGORY_ICONS[category] for category, names in FM.items() for name in names}
+PATCH_ICONS |= {name: CATEGORY_ICONS[category] for sounds in (FM, ANALOG) for category, names in sounds.items() for name in names}
 TRACK_ICONS = (
     "audio", "microphone", "keyboard", "drums", "bass", "guitar", "synth", "pad", "sampler", "tape",
     "fx", "reverb", "notes", "render", "bus", "controls", "record",

@@ -3,7 +3,8 @@
 ## Unveröffentlicht
 
 - **FM Six**: Neuer FM-Synthesizer unter **Sound → FM Six…**, auch in anderen Hosts. Sechs Operatoren und die 32 Algorithmen des DX7, dazu neun Wellenformen und eigenes Feedback je Operator, Überblenden zwischen zwei Algorithmen, Unison, Filter, Chorus, Echo und Hall. 61 eigene Presets von klassischen E-Pianos bis zu modernen Bässen und Flächen. Lädt DX7-Bänke (`.syx`).
-- **Gute Klänge ohne Download**: Die Library zeigt die Presets von FM Six und fünf von Vintage Keys in ihren Kategorien. Ist eine Aufnahme nicht installiert, spielt in Vorlagen, Loops und MIDI-Dateien der ähnlichste dieser Klänge statt einer einfachen Nachbildung.
+- **Analog Five**: Neuer analoger Synthesizer unter **Sound → Analog Five…**, auch in anderen Hosts, im Stil der fünfstimmigen Geräte um 1980. Zwei Oszillatoren mit Sync, Filter mit 24 dB in zwei Schaltungen, Poly-Mod, Wheel-Mod und Unison, dazu Chorus, Echo und Hall. 50 eigene Presets, von Bläsern und Streichern über Sync Leads bis zu Poly-Mod-Glocken.
+- **Gute Klänge ohne Download**: Die Library zeigt die Presets von FM Six und Analog Five und fünf von Vintage Keys in ihren Kategorien. Ist eine Aufnahme nicht installiert, spielt in Vorlagen, Loops und MIDI-Dateien der ähnlichste dieser Klänge statt einer einfachen Nachbildung.
 - **Save… in der Library** speichert jetzt auch Plug-in-Instrumente mit ihrer Einstellung.
 
 ## 2.6.0 (2027-01-01)
