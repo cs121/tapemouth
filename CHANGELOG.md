@@ -1,6 +1,6 @@
 # Changelog
 
-## Unveröffentlicht
+## 2.3.0 (2027-01-01)
 
 - **MIDI-Controller zuweisen**: Rechtsklick auf einen Regler oder Fader → **Assign MIDI Controller…**, am Keyboard drehen, fertig. **Settings → MIDI Controllers…** (Strg+L) zeigt alle Zuweisungen. Sie gelten in jedem Projekt, Klangregler folgen der gewählten Spur. Ein Regler übernimmt ohne Sprung.
 - **Einzelausgänge**: Hat ein VST3-Instrument mehrere Ausgänge, öffnet der Pfeil im Kanalzug für jeden einen eigenen Zug mit Fader, Panorama, Mute, Solo und Effekten.
