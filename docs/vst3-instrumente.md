@@ -50,7 +50,7 @@ In Tapemouth stehen die Effekte im Menü jedes Insert-Slots unter **Tapemouth VS
 - **Ensemble** macht aus einem Klang viele: **Voices** mit zwei bis acht freien Stimmen, **Strings** wie eine alte String Machine, **Vibrato** wie der Scanner einer Orgel, **Micro** für feine Breite. **Bass Stays** lässt den Bass unberührt. Ohne Verzögerung.
 - **Ring Shifter** multipliziert den Klang mit einem Ton oder einer anderen Spur (**Ring**) oder verschiebt alle Frequenzen um denselben Betrag (**Up**, **Down**, **Up + Down**). **Follow** führt den Ton mit der Melodie mit, **Feedback** baut Treppen, die endlos steigen oder fallen. Ohne Verzögerung.
 
-Voice Tuner, Chord Vocoder und Beat Bender nehmen in Hosts, die MIDI an Effekte senden, auch Noten an: gehaltene Töne geben die Zieltöne oder den Akkord vor, beim Beat Bender löst C1 (MIDI 36) bis G♯1 je eine Wirkung aus. Stompboxes folgt dem Modulationsrad und dem Druck. Tapemouth selbst schickt derzeit kein MIDI an Insert-Slots.
+Voice Tuner, Chord Vocoder und Beat Bender nehmen in Hosts, die MIDI an Effekte senden, auch Noten an: gehaltene Töne geben die Zieltöne oder den Akkord vor, beim Beat Bender löst C1 (MIDI 36) bis G♯1 je eine Wirkung aus. Stompboxes folgt dem Modulationsrad und dem Druck. In Tapemouth wählt **MIDI Input** im Menü des Insert-Slots die Instrumentenspur, deren Noten und Live-Tasten den Effekt steuern.
 
 ## Bestehende Sounds
 

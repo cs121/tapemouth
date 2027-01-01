@@ -220,14 +220,18 @@ def parsed(path, changed):
 def available_patches():
     """{category: [(instrument, effects)]} with the installed recorded instruments first."""
     library, found = SoundLibrary(), {category: [] for category in CATEGORIES}
-    categories = {name: pack.category for pack in PACKS for name, _ in pack.patches}
+    categories = {inst.patch: category for category, items in PATCHES.items() for inst, _ in items}
+    categories |= {name: pack.category for pack in PACKS for name, _ in pack.patches}
+    replaced = set()
     for name in library.names():
         try:
             entry = library.load(name)
         except (OSError, ValueError):  # one damaged file must not hide the others
             continue
         found[categories.get(name, "Drum Kit" if entry.instrument.kind == "drums" else "Keys")].append((entry.instrument, entry.effects))
-    return {category: [*recorded, *PATCHES.get(category, ())] for category, recorded in found.items()}
+        replaced.add(entry.instrument.patch)
+    return {category: [*recorded, *(item for item in PATCHES.get(category, ()) if item[0].patch not in replaced)]
+            for category, recorded in found.items()}
 
 
 class SoundLibrary:

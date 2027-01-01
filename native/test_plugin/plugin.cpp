@@ -4,7 +4,7 @@
 
 struct TestPlugin : juce::AudioProcessor, juce::AudioProcessorParameter::Listener {
     static constexpr int kDelay = 64;
-    juce::AudioParameterFloat *level, *crash, *clock, *late, *hand, *keyed;
+    juce::AudioParameterFloat *level, *crash, *clock, *late, *hand, *keyed, *channel;
     std::vector<float> delayed = std::vector<float>(2 * kDelay);
     int at = 0, held = 0, high = 0;
     float loud = 1, wheel = 0, pressed = 0;  // expression, modulation wheel and channel pressure
@@ -19,6 +19,7 @@ struct TestPlugin : juce::AudioProcessor, juce::AudioProcessorParameter::Listene
         addParameter(late = new juce::AudioParameterFloat({"late", 1}, "Late", 0.f, 1.f, 0.f));  // needs more time
         addParameter(hand = new juce::AudioParameterFloat({"hand", 1}, "Hand", 0.f, 1.f, 0.f));  // moves the level
         addParameter(keyed = new juce::AudioParameterFloat({"keyed", 1}, "Keyed", 0.f, 1.f, 0.f));  // lets the side chain in
+        addParameter(channel = new juce::AudioParameterFloat({"channel", 1}, "Channel", 0.f, 16.f, 0.f));  // 0 accepts all MIDI channels
         late->addListener(this), hand->addListener(this);
     }
     ~TestPlugin() override { late->removeListener(this), hand->removeListener(this); }
@@ -42,9 +43,10 @@ struct TestPlugin : juce::AudioProcessor, juce::AudioProcessorParameter::Listene
         for (int i = 0; i < audio.getNumSamples(); ++i) {
             for (; next != notes.cend() && (*next).samplePosition <= i; ++next) {
                 const auto message = (*next).getMessage();
+                const int filter_channel = static_cast<int>(std::lround(channel->get()));
                 int& keys = message.getNoteNumber() < 72 ? held : high;
-                if (message.isNoteOn()) ++keys;
-                else if (message.isNoteOff()) keys = std::max(0, keys - 1);
+                if (message.isNoteOn() && (!filter_channel || message.getChannel() == filter_channel)) ++keys;
+                else if (message.isNoteOff() && (!filter_channel || message.getChannel() == filter_channel)) keys = std::max(0, keys - 1);
                 else if (message.isControllerOfType(11)) loud = static_cast<float>(message.getControllerValue()) / 127;
                 else if (message.isControllerOfType(1)) wheel = static_cast<float>(message.getControllerValue()) / 127;
                 else if (message.isChannelPressure()) pressed = static_cast<float>(message.getChannelPressureValue()) / 127;

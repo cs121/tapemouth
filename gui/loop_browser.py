@@ -131,38 +131,36 @@ class LoopPage(QWidget):
             item.setHidden(kind not in ("All", group) or not all(word in text for word in words))
 
 
-class LoopEditing:
-    """Mixin of the arrangement view."""
+class LoopController:
+    """Controller for ArrangementView loop auditioning and insertion."""
 
-    auditioned = None  # name of the loop that is heard
-    audition_track = None  # while it plays inside the running project
-
-    def sounding_model(self):
-        model = super().sounding_model()
-        if self.audition_track is None:
-            return model
-        return model.model_copy(update={"tracks": [*model.tracks, self.audition_track]})
+    def __init__(self, view):
+        self.view = view
+        self.auditioned = None  # name of the loop that is heard
+        self.audition_track = None  # while it plays inside the running project
+        self.audition_worker = None
 
     def audition_loop(self, name):
         """Play a loop in time with the running project, or on its own while the project stands still."""
-        if self.recording:
+        view = self.view
+        if view.recording:
             return
         if name == self.auditioned:
             self.end_audition()
             return
-        loop, model = self.browser.loops.find(name), self.model
+        loop, model = view.browser.loops.find(name), view.model
         if loop is None:
             return
-        if self.playback is not None:
+        if view.playback is not None:
             def join(result):
-                if self.playback is None or self.auditioned != name:
+                if view.playback is None or self.auditioned != name:
                     return
                 track, _ = result
-                clip, end = track.clips[0], self.model.clock.beat(self.model.duration)
+                clip, end = track.clips[0], view.model.clock.beat(view.model.duration)
                 track.clips = [clip.model_copy(update={"loop_beats": max(loop.beats(), end)})]
-                track.solo = any(other.solo for other in self.model.tracks)
+                track.solo = any(other.solo for other in view.model.tracks)
                 self.audition_track = track
-                self.update_playing_effects()
+                view.update_playing_effects()
 
             self.end_audition()
             self.auditioned = name
@@ -170,7 +168,7 @@ class LoopEditing:
             return
         self.end_audition()
         alone = Arrangement(bpm=model.bpm, key=model.key)
-        window, samples = self.window, self.window.workstation.samples
+        window, samples = view.window, view.window.workstation.samples
 
         def render():
             alone.tracks = [self.loop_track(loop, alone)[0]]
@@ -183,7 +181,7 @@ class LoopEditing:
             return data, settings.sample_rate
 
         def ready(result):
-            if self.auditioned == name and self.playback is None:  # nothing else was chosen in the meantime
+            if self.auditioned == name and view.playback is None:  # nothing else was chosen in the meantime
                 window.play_audio(*result, loop=True)
 
         self.auditioned = name
@@ -196,18 +194,19 @@ class LoopEditing:
         """The track of a loop and the overview of its audio."""
         if isinstance(loop, Loop):
             return loop.track(model, beat), None
-        return loop.track(model, self.window.workstation.samples, beat)
+        return loop.track(model, self.view.window.workstation.samples, beat)
 
     def prepare_loop(self, loop, use, beat=0):
         """Call `use` with the track: at once for notes, after work in the background for audio."""
+        view = self.view
         if isinstance(loop, Loop):
-            use(self.loop_track(loop, self.model, beat))
+            use(self.loop_track(loop, view.model, beat))
             return
-        model = self.model.model_copy(update={"tracks": []})
+        model = view.model.model_copy(update={"tracks": []})
         worker = self.audition_worker = Worker(lambda: self.loop_track(loop, model, beat))
         worker.signals.result.connect(use, Qt.ConnectionType.QueuedConnection)
-        worker.signals.error.connect(self.window.fail, Qt.ConnectionType.QueuedConnection)
-        self.window.pool.start(worker)
+        worker.signals.error.connect(view.window.fail, Qt.ConnectionType.QueuedConnection)
+        view.window.pool.start(worker)
 
     def end_audition(self):
         """Silence the loop. The project plays on."""
@@ -215,23 +214,24 @@ class LoopEditing:
             return
         within, self.audition_track, self.auditioned = self.audition_track is not None, None, None
         if within:
-            self.update_playing_effects()
+            self.view.update_playing_effects()
         else:
-            self.window.preview.stop()
+            self.view.window.preview.stop()
 
     def insert_loop(self, name, row, beat):
         """Add a loop to an instrument track, or to a new track with its own sound."""
+        view = self.view
         self.end_audition()
-        loop, model = self.browser.loops.find(name), self.model
+        loop, model = view.browser.loops.find(name), view.model
         if loop is None:
             return
         beat = model.clock.downbeat(model.clock.bar(beat))
 
         def place(result):
             new, peaks = result
-            clip, model = new.clips[0], self.model
+            clip, model = new.clips[0], view.model
             if peaks is not None:
-                self.timeline.peaks[clip.source_key] = peaks
+                view.timeline.peaks[clip.source_key] = peaks
             track = model.tracks[row] if 0 <= row < len(model.tracks) else None
             if track is None or track.kind != new.kind:
                 fits = False
@@ -241,39 +241,44 @@ class LoopEditing:
                 fits = not new.effects
             if fits and not any(other.beat < beat + loop.beats() and beat < other.beat + model.region_beats(other)
                                 for other in track.clips):
-                self.insert_regions([(row, clip)])
+                view.insert_regions([(row, clip)])
             else:
-                self.insert_tracks([new])
+                view.insert_tracks([new])
 
         if name in BY_NAME:
             self.prepare_loop(loop, place, beat)
         else:
             alone = model.model_copy(update={"tracks": []})
-            self.window.start("Fitting loop to the project…", lambda: self.loop_track(loop, alone, beat), place)
+            view.window.start("Fitting loop to the project…", lambda: self.loop_track(loop, alone, beat), place)
 
     def keep_loop(self):
         """Keep the selected region with the sound of its track for all projects."""
-        clip, (row, _) = self.clip(), self.selection
+        view = self.view
+        clip, (row, _) = view.clip(), view.selection
         if clip is None:
-            self.window.fail("Select a region first.")
+            view.window.fail("Select a region first.")
             return
-        self.collect_plugins(("track", row))
-        page, model, track = self.browser.loops, self.model.model_copy(update={"tracks": []}), self.model.tracks[row].model_copy(deep=True)
-        samples = self.window.workstation.samples
+        view.collect_plugins(("track", row))
+        page, model, track = view.browser.loops, view.model.model_copy(update={"tracks": []}), view.model.tracks[row].model_copy(deep=True)
+        samples = view.window.workstation.samples
 
         def show(name):
             page.reload()
-            self.window.statusBar().showMessage(f"{name} is now in the Loop Browser under {MY_LOOPS}.")
+            view.window.statusBar().showMessage(f"{name} is now in the Loop Browser under {MY_LOOPS}.")
 
-        self.window.start("Keeping the region as a loop…",
+        view.window.start("Keeping the region as a loop…",
                           lambda: page.store.save(clip.name, kept(model, track, clip, samples)), show)
 
     def browse_loops(self):
         """Show the Loops tab, or close the browser when it is already there."""
-        browser = self.browser
+        view = self.view
+        browser = view.browser
         shown = not browser.isHidden() and browser.tabs.currentWidget() is browser.loops
         if shown or browser.isHidden():
-            self.browser_toggle.click()
+            view.browser_toggle.click()
         if not shown:
             browser.tabs.setCurrentWidget(browser.loops)
             browser.loops.search.setFocus()
+
+
+LoopEditing = LoopController

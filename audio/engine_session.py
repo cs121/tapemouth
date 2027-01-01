@@ -10,11 +10,11 @@ import numpy as np
 from audio.engine_effects import render_response
 from audio.engine_graph import Compiler
 from audio.engine_plugins import PluginRack
-from audio.engine_process import (CLOSE, COMMAND, CREATE, DROP, EVENTS, GRAPH, HALT, INSPECT, LISTEN, PLAY, RENDER, RESPONSE, SAMPLES,
+from audio.engine_process import (CLOSE, COMMAND, CREATE, DROP, EVENTS, GRAPH, HALT, INSPECT, LISTEN, PATCH, PLAY, RENDER, RESPONSE, SAMPLES,
                                   WAVETABLE, Message, shared)
 from audio.mixer import finalize
 
-NOTE_ON, NOTE_OFF, ALL_OFF, WHEEL, SAMPLE_ON = range(5)
+NOTE_ON, NOTE_OFF, ALL_OFF, WHEEL, SAMPLE_ON, POLY_PRESSURE = range(6)
 OFFLINE_TIMEOUT = 3600
 
 
@@ -159,6 +159,21 @@ class EngineSession:
         answer.at = 16
         answer.whole()
         return reduction, np.frombuffer(answer.view, "<f4", answer.whole(), answer.at)
+
+    def patch(self, strip_gains=(), node_params=()):
+        """Send lock-free gain and insert scalar parameter updates without rebuilding the graph."""
+        if not strip_gains and not node_params:
+            return
+        message = Message().key(self.key).whole(len(strip_gains))
+        for strip_id, left, right in strip_gains:
+            message.key(strip_id).real(left, right)
+        message.whole(len(node_params))
+        for node_id, mix, params in node_params:
+            has_mix = mix is not None
+            message.key(node_id).whole(int(has_mix)).real(0.0 if not has_mix else float(mix)).whole(len(params))
+            for idx, val in params:
+                message.whole(idx).real(val)
+        self.process.send(PATCH, message)
 
     def command(self, kind, strip, *, pitch=0, key=0, frames=0, wait=0, velocity=0.0, gain=1.0, right=None, release=-1.0,
                 bend=0.0, depth=0.0, stops=(0, 0), path="", articulation=-1):

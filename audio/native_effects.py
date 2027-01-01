@@ -12,7 +12,9 @@ SETTLING = {"reverb": 10, "stereo_delay": 20, "phaser": 1}  # seconds after whic
 def runs_native(effect):
     """True for effects and models without a counterpart in audio/effects.py."""
     return (effect.kind in KINDS or effect.kind in ("reverb", "phaser") and effect.model != "classic"
-            or effect.kind == "compressor" and (effect.model != "clean" or effect.detector_hz > 20.5))
+            or effect.kind == "compressor" and (effect.model != "clean" or effect.detector_hz > 20.5)
+            or effect.kind == "limiter" and effect.true_peak
+            or effect.kind == "channel_eq" and any(b.enabled and abs(b.dynamic_db) > 0.01 for b in effect.bands))
 
 
 def resolved(effects, bpm):
@@ -26,7 +28,7 @@ def resolved(effects, bpm):
     return result
 
 
-def native_effect(data, effect, rate, loop=False, key=None):
+def native_effect(data, effect, rate, loop=False, key=None, samples=None):
     from audio.engine_effects import describe, identity
     from audio.engine_graph import recording_mix
     from audio.engine_session import EngineSession
@@ -47,13 +49,14 @@ def native_effect(data, effect, rate, loop=False, key=None):
         spec = describe(effect.model_copy(update={"mix": 1.0}), "region", MusicalTime().clock, rate, False)
         mix.tracks[0].effects = [spec]
         mix.latency = mix.buses[0].latency = spec.latency
+        mix.responses = {identity(*resp): resp for resp in spec.used_responses()}
         if key is not None:
             other = track("key", key)
             other.tracks[0].strip = identity("key")
             other.tracks[0].routes = []
             spec.key, mix.order = 1, [1, 0]
             mix.tracks.append(other.tracks[0])
-        session = EngineSession(None, rate)
+        session = EngineSession(samples, rate)
         try:
             session.playing = True
             session.update(mix)

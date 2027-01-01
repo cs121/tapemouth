@@ -1,5 +1,6 @@
 // The audio engine of Tapemouth. It runs as its own process: a crashing plug-in ends the sound, not the
 // application, which starts the engine again and sends the project once more.
+#include <fstream>
 #include <iostream>
 #include <thread>
 #include <juce_audio_devices/juce_audio_devices.h>
@@ -17,23 +18,42 @@ namespace {
 enum Request {
     kCreate = 1, kClose, kEvents, kResponse, kDrop, kGraph, kCommand, kRender, kPlay, kHalt, kDevices, kDevice,
     kSound, kPluginScan, kPluginLoad, kPluginState, kPluginEditor, kPluginDrop, kLatency, kPluginParameters,
-    kFeed, kFeedStop, kInput, kDescribe, kPanel, kListen, kAdvance, kSamples, kWavetableFile, kPluginProgram, kInspect
+    kFeed, kFeedStop, kInput, kDescribe, kPanel, kListen, kAdvance, kSamples, kWavetableFile, kPluginProgram, kInspect,
+    kRecordStart, kRecordStop, kPatch
 };
 constexpr uint32_t kMagic = 0x41455247;
 constexpr size_t kMaxMessage = size_t(1) << 30;
 
-struct Editor : juce::DocumentWindow {
+struct Editor : juce::DocumentWindow, juce::KeyListener {
     std::function<void()> closed;
-    Editor(juce::AudioPluginInstance& plugin, std::function<void()> done)
-        : DocumentWindow(plugin.getName(), juce::Colours::darkgrey, closeButton | minimiseButton), closed(std::move(done)) {
+    std::function<void()> on_space;
+    Editor(juce::AudioPluginInstance& plugin, std::function<void()> done, std::function<void()> space = {})
+        : DocumentWindow(plugin.getName(), juce::Colours::darkgrey, closeButton | minimiseButton),
+          closed(std::move(done)), on_space(std::move(space)) {
         setUsingNativeTitleBar(true);
         auto* editor = plugin.hasEditor() ? plugin.createEditorAndMakeActive() : nullptr;
         if (!editor) editor = new juce::GenericAudioProcessorEditor(plugin);
         setContentOwned(editor, true);
         setResizable(editor->isResizable(), false);
+        setWantsKeyboardFocus(true);
+        addKeyListener(this);
+        editor->addKeyListener(this);
         centreWithSize(getWidth(), getHeight());
         setVisible(true);
         toFront(true);
+    }
+    ~Editor() override {
+        removeKeyListener(this);
+        if (auto* c = getContentComponent()) c->removeKeyListener(this);
+    }
+    bool keyPressed(const juce::KeyPress& key, juce::Component*) override {
+        if (on_space && key.getKeyCode() == juce::KeyPress::spaceKey) {
+            if (dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) == nullptr) {
+                on_space();
+                return true;
+            }
+        }
+        return false;
     }
     void closeButtonPressed() override { closed(); }
 };
@@ -74,11 +94,12 @@ void report_crash([[maybe_unused]] void* details) {
 #endif
 }
 
-// Half of the processor at most, so that the interface and other programs keep running.
+// Most of the processor so modern multi-core CPUs scale well, leaving headroom for OS and UI.
 int helper_count(int most) {
     const auto wanted = juce::SystemStats::getEnvironmentVariable("AETHERFORGE_THREADS", {});
     if (wanted.isNotEmpty()) return std::clamp(wanted.getIntValue(), 0, 32);
-    return std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 2 - 1, 0, most);
+    const int hw = static_cast<int>(std::thread::hardware_concurrency());
+    return std::clamp(hw > 4 ? (hw * 3) / 4 - 1 : hw / 2 - 1, 0, most);
 }
 
 // The device waits for the helpers, so they must not wait for other programs. Without the permission it works as well.
@@ -100,7 +121,216 @@ void prefer_this_thread() {
 
 struct Stamp { int64_t input, timeline, rolling; };
 
-constexpr int64_t kFeedFrames = 1 << 16, kInputFloats = 1 << 21;
+constexpr int64_t kFeedFrames = 1 << 16, kInputFloats = 1 << 24;
+
+inline void write_u16_le(std::ostream& out, uint16_t v) {
+    const char b[2] = {static_cast<char>(v & 0xff), static_cast<char>((v >> 8) & 0xff)};
+    out.write(b, 2);
+}
+
+inline void write_u32_le(std::ostream& out, uint32_t v) {
+    const char b[4] = {static_cast<char>(v & 0xff), static_cast<char>((v >> 8) & 0xff),
+                       static_cast<char>((v >> 16) & 0xff), static_cast<char>((v >> 24) & 0xff)};
+    out.write(b, 4);
+}
+
+inline void write_wav_header(std::ofstream& out, int rate, int channels, uint32_t data_bytes) {
+    const auto block_align = static_cast<uint16_t>(channels * 3);
+    const auto byte_rate = static_cast<uint32_t>(rate * block_align);
+    out.write("RIFF", 4);
+    write_u32_le(out, 36 + data_bytes);
+    out.write("WAVEfmt ", 8);
+    write_u32_le(out, 16);
+    write_u16_le(out, 1);  // PCM
+    write_u16_le(out, static_cast<uint16_t>(channels));
+    write_u32_le(out, static_cast<uint32_t>(rate));
+    write_u32_le(out, byte_rate);
+    write_u16_le(out, block_align);
+    write_u16_le(out, 24);
+    out.write("data", 4);
+    write_u32_le(out, data_bytes);
+}
+
+inline void encode_pcm24(const float* src, int count, std::vector<char>& dst) {
+    dst.resize(static_cast<size_t>(count) * 3);
+    for (int i = 0; i < count; ++i) {
+        const float clamped = std::clamp(src[i], -1.0f, 1.0f);
+        const auto v = static_cast<int32_t>(std::clamp<int64_t>(std::llround(static_cast<double>(clamped) * 8388607.0), -8388608, 8388607));
+        dst[static_cast<size_t>(3 * i)] = static_cast<char>(v & 0xff);
+        dst[static_cast<size_t>(3 * i + 1)] = static_cast<char>((v >> 8) & 0xff);
+        dst[static_cast<size_t>(3 * i + 2)] = static_cast<char>((v >> 16) & 0xff);
+    }
+}
+
+struct NativeTake {
+    int rate = 48000;
+    int64_t limit = 0;
+    int64_t width = 0;
+    std::vector<int> widths;
+    std::vector<std::string> paths;
+    std::vector<std::ofstream> files;
+    std::vector<int64_t> file_bytes;
+    std::vector<float> ring;
+    std::atomic<int64_t> head{0}, tail{0}, frames_pushed{0}, frames_written{0};
+    std::atomic<bool> stop_flag{false}, overflow_flag{false}, waiting{false}, has_begin{false};
+    std::atomic<double> begin_seconds{0.0};
+    std::atomic<float> peaks[64]{};
+    std::mutex problem_lock;
+    std::string problem;
+    std::thread writer;
+    bool finished = false;
+
+    NativeTake(int hz, int64_t max_frames, bool wait_for_song, std::vector<std::string> targets, std::vector<int> track_widths,
+               const std::vector<float>& preroll, double preroll_begin)
+        : rate(hz), limit(max_frames), widths(std::move(track_widths)), paths(std::move(targets)),
+          ring(static_cast<size_t>(kInputFloats), 0.f), waiting(wait_for_song) {
+        if (paths.empty() || paths.size() != widths.size()) throw std::runtime_error("Invalid recording targets");
+        for (const int w : widths) {
+            if (w != 1 && w != 2) throw std::runtime_error("Recording track must be mono or stereo");
+            width += w;
+        }
+        if (width <= 0 || width > 64) throw std::runtime_error("Too many recording channels");
+        files.resize(paths.size());
+        file_bytes.assign(paths.size(), 0);
+        for (size_t i = 0; i < paths.size(); ++i) {
+            const juce::File target(juce::String::fromUTF8(paths[i].c_str()));
+#if JUCE_WINDOWS
+            files[i].open(target.getFullPathName().toWideCharPointer(), std::ios::binary | std::ios::trunc);
+#else
+            files[i].open(target.getFullPathName().toRawUTF8(), std::ios::binary | std::ios::trunc);
+#endif
+            if (!files[i].is_open()) throw std::runtime_error("Cannot open " + paths[i]);
+            write_wav_header(files[i], rate, widths[i], 0);
+        }
+        if (!preroll.empty() && preroll.size() % static_cast<size_t>(width) == 0) {
+            const int64_t pf = static_cast<int64_t>(preroll.size()) / width;
+            write_interleaved(preroll.data(), pf);
+            frames_pushed.store(pf, std::memory_order_relaxed);
+            waiting.store(false, std::memory_order_relaxed);
+            begin_seconds.store(preroll_begin, std::memory_order_relaxed);
+            has_begin.store(true, std::memory_order_release);
+        }
+        writer = std::thread([this] { writer_loop(); });
+    }
+
+    ~NativeTake() {
+        try { finish(); } catch (...) {}
+    }
+
+    void set_problem(const std::string& msg) {
+        const std::scoped_lock guard(problem_lock);
+        if (problem.empty()) problem = msg;
+    }
+
+    std::string get_problem() {
+        const std::scoped_lock guard(problem_lock);
+        return problem;
+    }
+
+    void note_peak(int ch, float v) {
+        if (ch < 0 || ch >= 64) return;
+        float cur = peaks[ch].load(std::memory_order_relaxed);
+        while (v > cur && !peaks[ch].compare_exchange_weak(cur, v, std::memory_order_relaxed)) {}
+    }
+
+    // Audio thread only: zero locks, zero allocations.
+    void push_rt(const float* const* inputs, int input_count, const std::vector<int>& channels, int frames, int64_t song_frame, bool rolling) {
+        const int64_t w = width;
+        for (int i = 0; i < frames; ++i)
+            for (int64_t c = 0; c < w; ++c) {
+                const int from = channels[static_cast<size_t>(c)];
+                const float sample = from < input_count ? inputs[from][i] : 0.f;
+                note_peak(static_cast<int>(c), std::abs(sample));
+            }
+        if (waiting.load(std::memory_order_relaxed)) {
+            if (!rolling) return;
+            waiting.store(false, std::memory_order_relaxed);
+            begin_seconds.store(static_cast<double>(song_frame) / rate, std::memory_order_relaxed);
+            has_begin.store(true, std::memory_order_release);
+        }
+        const int64_t pushed = frames_pushed.load(std::memory_order_relaxed);
+        if (pushed >= limit) return;
+        const int64_t take_frames = std::min<int64_t>(frames, limit - pushed);
+        const int64_t h = head.load(std::memory_order_relaxed);
+        if (h + w * take_frames - tail.load(std::memory_order_acquire) > kInputFloats) {
+            overflow_flag.store(true, std::memory_order_release);
+            return;
+        }
+        for (int64_t i = 0; i < take_frames; ++i)
+            for (int64_t c = 0; c < w; ++c) {
+                const int from = channels[static_cast<size_t>(c)];
+                const float sample = from < input_count ? inputs[from][i] : 0.f;
+                ring[static_cast<size_t>((h + i * w + c) % kInputFloats)] = sample;
+            }
+        head.store(h + w * take_frames, std::memory_order_release);
+        frames_pushed.store(pushed + take_frames, std::memory_order_release);
+    }
+
+    void write_interleaved(const float* data, int64_t frames) {
+        if (frames <= 0) return;
+        std::vector<float> slice;
+        std::vector<char> encoded;
+        int64_t ch_offset = 0;
+        for (size_t t = 0; t < files.size(); ++t) {
+            const int tw = widths[t];
+            slice.resize(static_cast<size_t>(frames * tw));
+            for (int64_t i = 0; i < frames; ++i)
+                for (int c = 0; c < tw; ++c)
+                    slice[static_cast<size_t>(i * tw + c)] = data[static_cast<size_t>(i * width + ch_offset + c)];
+            encode_pcm24(slice.data(), static_cast<int>(frames * tw), encoded);
+            files[t].write(encoded.data(), static_cast<std::streamsize>(encoded.size()));
+            if (!files[t]) set_problem("The disk writer could not write the recording.");
+            else file_bytes[t] += static_cast<int64_t>(encoded.size());
+            ch_offset += tw;
+        }
+        frames_written.fetch_add(frames, std::memory_order_release);
+    }
+
+    void writer_loop() {
+        std::vector<float> chunk;
+        int64_t since_flush = 0;
+        for (;;) {
+            const int64_t t = tail.load(std::memory_order_relaxed);
+            const int64_t h = head.load(std::memory_order_acquire);
+            const int64_t avail = h - t;
+            if (avail >= width) {
+                const int64_t frames = std::min<int64_t>(avail / width, 4096);
+                const int64_t count = frames * width;
+                chunk.resize(static_cast<size_t>(count));
+                for (int64_t i = 0; i < count; ++i) chunk[static_cast<size_t>(i)] = ring[static_cast<size_t>((t + i) % kInputFloats)];
+                tail.store(t + count, std::memory_order_release);
+                write_interleaved(chunk.data(), frames);
+                since_flush += frames;
+                if (since_flush >= rate) {
+                    for (auto& f : files) f.flush();
+                    since_flush = 0;
+                }
+                continue;
+            }
+            if (stop_flag.load(std::memory_order_acquire)) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    }
+
+    void finish() {
+        if (finished) return;
+        finished = true;
+        stop_flag.store(true, std::memory_order_release);
+        if (writer.joinable()) writer.join();
+        if (overflow_flag.load(std::memory_order_acquire))
+            set_problem("The input device reported dropped samples. Saved the recorded take.");
+        for (size_t i = 0; i < files.size(); ++i) {
+            if (!files[i].is_open()) continue;
+            const auto data_bytes = static_cast<uint32_t>(std::min<int64_t>(file_bytes[i], UINT32_MAX - 36));
+            files[i].seekp(4);
+            write_u32_le(files[i], 36 + data_bytes);
+            files[i].seekp(40);
+            write_u32_le(files[i], data_bytes);
+            files[i].flush();
+            files[i].close();
+        }
+    }
+};
 
 struct Host : juce::AudioIODeviceCallback {
     juce::StreamingSocket socket;
@@ -124,11 +354,13 @@ struct Host : juce::AudioIODeviceCallback {
     std::atomic<int64_t> feed_head{0}, feed_tail{0};
     float feed_last[2]{};
     // Recording: the chosen inputs on their way to the application, which writes the files.
-    std::vector<float> take = std::vector<float>(kInputFloats);
-    std::atomic<int64_t> take_head{0}, take_tail{0};
+    std::vector<float> take;
+    std::atomic<int64_t> take_head{0}, take_tail{0}, input_width{0};
     std::atomic<int> lost{0};
     std::vector<int> input_channels;
     std::vector<Monitor> monitors;
+    std::shared_ptr<NativeTake> active_take;
+    std::atomic<bool> recording_native{false};
     int64_t input_frames = 0;
     Fifo<Stamp, 1024> stamps;
     std::mutex reporting;  // one report at a time
@@ -151,8 +383,11 @@ struct Host : juce::AudioIODeviceCallback {
         const auto begun = juce::Time::getHighResolutionTicks();
         turns.fetch_add(1, std::memory_order_relaxed);
         for (int c = 0; c < channels; ++c) if (outputs[c]) std::fill_n(outputs[c], frames, 0.f);
-        const juce::SpinLock::ScopedLockType guard(swap);  // only ever held to exchange pointers
+        const juce::SpinLock::ScopedTryLockType guard(swap);
+        if (!guard.isLocked()) return;  // never block the audio thread; outputs are already zeroed
         if (!input_channels.empty()) store_input(inputs, input_count, frames);
+        const int main_l = (first_output + 1 < channels) ? first_output : 0;
+        const int main_r = (first_output + 1 < channels) ? first_output + 1 : (channels > 1 ? 1 : 0);
         for (int done = 0; done < frames;) {
             const int n = std::min(frames - done, 16384);
             std::fill_n(mix.data(), 2 * n, 0.f);
@@ -162,15 +397,20 @@ struct Host : juce::AudioIODeviceCallback {
                 const int count = std::min(input_count, 256);
                 for (int c = 0; c < count; ++c) from[c] = inputs[c] + done;
                 engine.inputs = from, engine.input_count = count, engine.monitors = &monitors, engine.pool = pool.get();
+                engine.aux_outputs = outputs, engine.aux_channels = channels, engine.aux_offset = done;
                 stopped = engine.process(mix.data(), n) || stopped;
-                engine.inputs = nullptr;
+                engine.inputs = nullptr, engine.aux_outputs = nullptr;
             }
             add_feed(n);
             for (int i = 0; i < n; ++i) {
-                const float l = std::clamp(mix[2 * i], -1.f, 1.f), r = std::clamp(mix[2 * i + 1], -1.f, 1.f);
-                if (channels == 1) outputs[0][done + i] = (l + r) / 2;
-                else if (channels > 1) outputs[0][done + i] = l, outputs[1][done + i] = r;
+                const float l = mix[2 * i], r = mix[2 * i + 1];
+                if (channels == 1) outputs[0][done + i] += (l + r) / 2;
+                else if (channels > 1) outputs[main_l][done + i] += l, outputs[main_r][done + i] += r;
             }
+            for (int c = 0; c < channels; ++c)
+                if (outputs[c])
+                    for (int i = 0; i < n; ++i)
+                        outputs[c][done + i] = std::clamp(outputs[c][done + i], -1.f, 1.f);
             done += n;
         }
         if (playing && playing->engine) {
@@ -192,6 +432,26 @@ struct Host : juce::AudioIODeviceCallback {
         feed_tail.store(tail + std::min<int64_t>(n, std::max<int64_t>(0, ready)), std::memory_order_release);
     }
     void store_input(const float* const* inputs, int count, int frames) {
+        if (active_take) {
+            int64_t song_frame = 0;
+            bool rolling = false;
+            if (playing && playing->engine) {
+                const auto& e = *playing->engine;
+                const Graph* upcoming = e.next ? e.next : e.pending.load(std::memory_order_acquire);
+                if (upcoming && upcoming->playing && !e.cursor.playing) {
+                    const int64_t start = upcoming->seek != e.current->seek ? upcoming->target : e.cursor.position;
+                    const int64_t pre = upcoming->seek != e.current->seek ? upcoming->preroll : e.cursor.preroll;
+                    song_frame = start - std::max<int64_t>(0, pre) - upcoming->latency;
+                    rolling = true;
+                } else {
+                    song_frame = e.cursor.position - std::max<int64_t>(0, e.cursor.preroll) - e.current->latency;
+                    rolling = e.cursor.playing;
+                }
+            }
+            active_take->push_rt(inputs, count, input_channels, frames, song_frame, rolling);
+            return;
+        }
+        if (take.empty()) return;
         const auto width = static_cast<int64_t>(input_channels.size());
         const int64_t head = take_head.load(std::memory_order_relaxed);
         Stamp stamp{input_frames, 0, 0};
@@ -319,8 +579,12 @@ struct Host : juce::AudioIODeviceCallback {
                     if (auto owned = target->strips[strip].lock()) heard.push_back({owned, left, right, gain});
                 }
                 if (channels.size() > 64) throw std::runtime_error("Too many inputs");
+                std::vector<float> backing;
+                if (!channels.empty() && take.empty()) backing.assign(kInputFloats, 0.f);
                 const juce::SpinLock::ScopedLockType guard(swap);
+                if (!backing.empty()) take.swap(backing);
                 std::swap(input_channels, channels), std::swap(monitors, heard);
+                input_width.store(static_cast<int64_t>(input_channels.size()), std::memory_order_release);
                 take_tail.store(take_head.load()), lost = 0, input_frames = 0;
                 break;
             }
@@ -378,9 +642,10 @@ struct Host : juce::AudioIODeviceCallback {
                     const Inside mark(id);
                     if (!open) editors.erase(id);
                     else if (auto& window = editors[id]) window->toFront(true);
-                    else window = std::make_unique<Editor>(*plugin, [this, id] {
-                        juce::MessageManager::callAsync([this, id] { editors.erase(id); });
-                    });
+                    else window = std::make_unique<Editor>(
+                        *plugin,
+                        [this, id] { juce::MessageManager::callAsync([this, id] { editors.erase(id); }); },
+                        [this] { send(0, 6, {}); });
                     return 0;
                 });
                 break;
@@ -409,6 +674,46 @@ struct Host : juce::AudioIODeviceCallback {
             }
             case kInspect: { auto i = instance(in.id()); const auto node = in.id(); i->inspect(node, in.integer(), out); break; }
             case kAdvance: advance(in, out); break;
+            case kRecordStart: {
+                const int hz = in.integer();
+                const int64_t limit = in.whole();
+                const bool song = in.flag();
+                std::vector<std::string> paths;
+                for (auto n = in.count(8); n--;) paths.push_back(in.text());
+                std::vector<int> widths;
+                for (auto w : in.list<int64_t>()) widths.push_back(static_cast<int>(w));
+                const double preroll_begin = in.real();
+                const auto preroll = in.list<float>();
+                auto created = std::make_shared<NativeTake>(hz, limit, song, std::move(paths), std::move(widths), preroll, preroll_begin);
+                std::shared_ptr<NativeTake> previous;
+                {
+                    const juce::SpinLock::ScopedLockType guard(swap);
+                    previous = std::move(active_take);
+                    active_take = created;
+                    recording_native.store(true, std::memory_order_release);
+                }
+                if (previous) previous->finish();
+                break;
+            }
+            case kRecordStop: {
+                std::shared_ptr<NativeTake> finished_take;
+                {
+                    const juce::SpinLock::ScopedLockType guard(swap);
+                    finished_take = std::move(active_take);
+                    recording_native.store(false, std::memory_order_release);
+                }
+                if (!finished_take) {
+                    out.put<int64_t>(0).put<int64_t>(0).put<double>(0.0).text("");
+                } else {
+                    finished_take->finish();
+                    out.put<int64_t>(finished_take->frames_pushed.load(std::memory_order_acquire));
+                    out.put<int64_t>(finished_take->has_begin.load(std::memory_order_acquire) ? 1 : 0);
+                    out.put(finished_take->begin_seconds.load(std::memory_order_relaxed));
+                    out.text(finished_take->get_problem());
+                }
+                break;
+            }
+            case kPatch: instance(in.id())->patch(in); break;
             case kLatency: {
                 const int kind = in.integer(), rate = in.integer(), option = in.integer();
                 out.put<int64_t>(effect_latency(kind, rate, option));
@@ -453,12 +758,13 @@ struct Host : juce::AudioIODeviceCallback {
                 limit = std::max(limit, std::min(frames, end) + static_cast<int64_t>(std::ceil(engine.rate * std::min(60.0, tail))));
             }
         }
-        Pool helpers(helper_count(7), true, [] {});
+        Pool helpers(helper_count(15), true, [] {});
         engine.pool = &helpers;
         std::vector<float> block(2 * 1024);
         int64_t keep = frames;
         for (int64_t done = -skip; done < limit;) {
             const int64_t n = done < 0 ? std::min<int64_t>(1024, -done) : std::min<int64_t>(1024, limit - done);
+            target->prefetch(*target->latest, engine.cursor.position, n + 4096);
             engine.process(block.data(), n);
             if (done >= 0 && !file.write(block.data(), static_cast<size_t>(2 * n) * sizeof(float))) throw std::runtime_error("The disk is full");
             if (done + n > frames) {
@@ -524,7 +830,7 @@ struct Host : juce::AudioIODeviceCallback {
     }
 
     std::string open_device(Reader& in) {
-        if (!pool) pool = std::make_unique<Pool>(helper_count(4), false, prefer_this_thread);
+        if (!pool) pool = std::make_unique<Pool>(helper_count(15), false, prefer_this_thread);
         const auto driver = juce::String::fromUTF8(in.text().c_str()), name = juce::String::fromUTF8(in.text().c_str());
         const auto input = juce::String::fromUTF8(in.text().c_str());
         const double rate = in.real();
@@ -572,8 +878,8 @@ struct Host : juce::AudioIODeviceCallback {
             if (input.isNotEmpty()) setup.inputDeviceName = input, setup.inputChannels.setRange(0, 64, true);
             setup.sampleRate = rate, setup.bufferSize = size;
             setup.useDefaultInputChannels = setup.useDefaultOutputChannels = false;
-            setup.outputChannels.setRange(first, 2, true);
-            const auto error = devices.initialise(input.isEmpty() ? 0 : 64, 256, nullptr, false, {}, &setup);
+            setup.outputChannels.setRange(0, 32, true);
+            const auto error = devices.initialise(input.isEmpty() ? 0 : 64, 32, nullptr, false, {}, &setup);
             current = devices.getCurrentAudioDevice();
             if (error.isNotEmpty() || !current) throw std::runtime_error(error.isNotEmpty() ? error.toStdString() : "No audio output found");
             first_output = first;
@@ -600,9 +906,24 @@ struct Host : juce::AudioIODeviceCallback {
         return juce::JSON::toString(value, true).toStdString();
     }
 
+    static void find_vst3_types(juce::VST3PluginFormat& format, juce::OwnedArray<juce::PluginDescription>& found,
+                                const juce::String& path) {
+        format.findAllTypesForFile(found, path);
+#if JUCE_WINDOWS
+        if (found.isEmpty() && !path.containsOnly("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:\\/._- ()")) {
+            wchar_t short_buf[1024]{};
+            const DWORD n = GetShortPathNameW(path.toWideCharPointer(), short_buf, 1024);
+            if (n > 0 && n < 1024) {
+                const juce::String short_path(short_buf);
+                if (short_path != path) format.findAllTypesForFile(found, short_path);
+            }
+        }
+#endif
+    }
+
     std::string scan(const std::string& path) {
         juce::OwnedArray<juce::PluginDescription> found;
-        vst3.findAllTypesForFile(found, juce::String::fromUTF8(path.c_str()));
+        find_vst3_types(vst3, found, juce::String::fromUTF8(path.c_str()));
         juce::Array<juce::var> list;
         for (auto* d : found) {
             auto* entry = new juce::DynamicObject;
@@ -621,7 +942,7 @@ struct Host : juce::AudioIODeviceCallback {
         const double rate = in.real();
         const bool offline = in.flag();
         juce::OwnedArray<juce::PluginDescription> found;
-        vst3.findAllTypesForFile(found, path);
+        find_vst3_types(vst3, found, path);
         juce::PluginDescription* wanted = nullptr;
         for (auto* d : found) if (!wanted || juce::String::toHexString(d->uniqueId) == uid) wanted = d;
         if (!wanted) throw std::runtime_error("No VST3 plug-in in " + path.toStdString());
@@ -645,6 +966,13 @@ struct Host : juce::AudioIODeviceCallback {
         result->setProperty("name", plugin->getName()), result->setProperty("latency", plugin->getLatencySamples());
         result->setProperty("instrument", wanted->isInstrument);
         result->setProperty("sidechain", !wanted->isInstrument && plugin->getBusCount(true) > 1 && plugin->getChannelCountOfBus(true, 1) > 0);
+        result->setProperty("midi", !wanted->isInstrument && plugin->acceptsMidi());
+        juce::Array<juce::var> outputs;
+        if (wanted->isInstrument)
+            for (int bus = 0; bus < plugin->getBusCount(false); ++bus)
+                if (plugin->getChannelCountOfBus(false, bus) > 0)
+                    outputs.add(plugin->getBus(false, bus)->getName());
+        result->setProperty("outputs", outputs);
         juce::Array<juce::var> programs;
         for (int i = 0, n = std::min(1024, plugin->getNumPrograms()); n > 1 && i < n; ++i) programs.add(plugin->getProgramName(i));
         result->setProperty("programs", programs);
@@ -693,12 +1021,12 @@ struct Host : juce::AudioIODeviceCallback {
     }
 
     void send_input() {
-        int64_t width;
-        {
-            const juce::SpinLock::ScopedLockType guard(swap);
-            width = static_cast<int64_t>(input_channels.size());
+        if (recording_native.load(std::memory_order_acquire)) {
+            send_record_status();
+            return;
         }
-        if (!width) return;
+        const int64_t width = input_width.load(std::memory_order_acquire);
+        if (!width || take.empty()) return;
         Stamp stamp{};
         bool any = false;
         while (stamps.pop(stamp)) any = true;
@@ -738,6 +1066,25 @@ struct Host : juce::AudioIODeviceCallback {
         }
     }
 
+    void send_record_status() {
+        std::shared_ptr<NativeTake> take_copy;
+        {
+            const juce::SpinLock::ScopedLockType guard(swap);
+            take_copy = active_take;
+        }
+        if (!take_copy) return;
+        const int64_t w = take_copy->width;
+        Writer out;
+        out.put<int64_t>(take_copy->frames_pushed.load(std::memory_order_acquire));
+        out.put<int64_t>(take_copy->has_begin.load(std::memory_order_acquire) ? 1 : 0);
+        out.put(take_copy->begin_seconds.load(std::memory_order_relaxed));
+        out.put<int64_t>(take_copy->overflow_flag.load(std::memory_order_acquire) ? 1 : 0);
+        out.text(take_copy->get_problem());
+        out.put<int64_t>(w);
+        for (int64_t c = 0; c < w; ++c) out.put(take_copy->peaks[static_cast<size_t>(c)].exchange(0.f, std::memory_order_relaxed));
+        send(0, 5, out.data);
+    }
+
     // The device "Manual" only runs on request, so that a test decides what is played and recorded when.
     void advance(Reader& in, Writer& out) {
         constexpr int kPart = 128;
@@ -745,18 +1092,38 @@ struct Host : juce::AudioIODeviceCallback {
         const int width = std::clamp(in.integer(), 0, 256);
         const auto sound = in.list<float>();
         if (sound.size() != static_cast<size_t>(width) * static_cast<size_t>(frames)) throw std::runtime_error("The input does not fit");
+        const int out_channels = in.left ? std::clamp(in.integer(), 2, 32) : 2;
         std::vector<std::vector<float>> source(static_cast<size_t>(width), std::vector<float>(kPart));
         std::vector<const float*> inputs;
         for (auto& channel : source) inputs.push_back(channel.data());
-        float left[kPart], right[kPart];
-        float* outputs[] = {left, right};
-        out.put<int64_t>(2 * static_cast<int64_t>(frames));
+        std::vector<std::vector<float>> sink(static_cast<size_t>(out_channels), std::vector<float>(kPart));
+        std::vector<float*> outputs;
+        for (auto& channel : sink) outputs.push_back(channel.data());
+        out.put<int64_t>(static_cast<int64_t>(out_channels) * static_cast<int64_t>(frames));
         for (int done = 0; done < frames;) {
             const int n = std::min(kPart, frames - done);
+            std::shared_ptr<Instance> inst;
+            std::shared_ptr<Graph> g;
+            {
+                const std::scoped_lock guard(state);
+                inst = reported;
+            }
+            if (inst && inst->engine) {
+                {
+                    const std::scoped_lock guard(inst->lock);
+                    g = inst->latest;
+                }
+                if (g) {
+                    inst->prefetch(*g, inst->engine->cursor.position, n + 4096);
+                    if (inst->engine->cursor.loop && inst->engine->cursor.position + n + 4096 >= inst->engine->cursor.last)
+                        inst->prefetch(*g, inst->engine->cursor.first, n + 4096);
+                }
+            }
             for (int c = 0; c < width; ++c)
                 for (int i = 0; i < n; ++i) source[static_cast<size_t>(c)][static_cast<size_t>(i)] = sound[static_cast<size_t>((done + i) * width + c)];
-            exchange(inputs.data(), width, outputs, 2, n);
-            for (int i = 0; i < n; ++i) out.put(left[i]).put(right[i]);
+            exchange(inputs.data(), width, outputs.data(), out_channels, n);
+            for (int i = 0; i < n; ++i)
+                for (int c = 0; c < out_channels; ++c) out.put(sink[static_cast<size_t>(c)][static_cast<size_t>(i)]);
             done += n;
             if (done % (64 * kPart) == 0) report_now(false);
         }
@@ -845,6 +1212,7 @@ int main(int argc, char** argv) {
     host.devices.closeAudioDevice();
     host.socket.close();
     listener.join(), reporter.join();
+    if (host.active_take) host.active_take->finish();
     host.editors.clear();
     std::cout.flush();
     std::_Exit(0);  // foreign plug-ins must not hold up the end

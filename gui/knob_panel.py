@@ -69,6 +69,7 @@ FIELDS = {
     "low_mid_db": ("Low Mid Gain", decibels, "linear"), "high_mid_db": ("High Mid Gain", decibels, "linear"),
     "punch": ("Attack", signed_percent, "linear"), "emphasis": ("Resonance", percent, "linear"),
     "sweep": ("Envelope", signed_percent, "linear"), "speaker": ("Cabinet", None, None),
+    "true_peak": ("True Peak", None, None),
     # MIDI effects
     "arp_rate": ("Rate", None, None), "arp_order": ("Order", None, None), "octaves": ("Octaves", str, "linear"),
     "gate": ("Note Length", percent, "linear"), "chord": ("Chord", None, None), "shift": ("Transpose", semitones, "linear"),

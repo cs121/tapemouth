@@ -1,7 +1,10 @@
 """Bounce settings and audio file export."""
 
 from io import BytesIO
+from math import gcd
 
+import numpy as np
+from scipy.signal import resample_poly
 import soundfile as sf
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QLabel,
@@ -11,20 +14,30 @@ from audio.renderer import export_wav
 from models.preset import ExportSettings
 from services.storage import atomic_write
 
-FORMATS = (("WAV", ".wav"), ("FLAC", ".flac"), ("Ogg Vorbis", ".ogg"))
-FILE_FILTER = "WAV (*.wav);;FLAC (*.flac);;Ogg Vorbis (*.ogg)"
+FORMATS = (("WAV", ".wav"), ("FLAC", ".flac"), ("MP3", ".mp3"), ("Ogg Vorbis", ".ogg"))
+FILE_FILTER = "WAV (*.wav);;FLAC (*.flac);;MP3 (*.mp3);;Ogg Vorbis (*.ogg)"
 
 
 def write_audio(path, data, settings):
-    """Write WAV, FLAC or Ogg Vorbis, chosen by the file suffix."""
+    """Write WAV, FLAC, MP3 or Ogg Vorbis, chosen by the file suffix."""
     suffix = path.suffix.lower()
-    if suffix not in (".flac", ".ogg"):
+    if suffix not in (".flac", ".mp3", ".ogg"):
         export_wav(path, data, settings)
         return
     buffer = BytesIO()
     if suffix == ".flac":
         sf.write(buffer, data, settings.sample_rate, format="FLAC",
                  subtype="PCM_16" if settings.bit_depth == 16 else "PCM_24")
+    elif suffix == ".mp3":
+        rate = settings.sample_rate
+        if rate > 48000:
+            common = gcd(48000, rate)
+            data = resample_poly(data, 48000 // common, rate // common, axis=0).astype(np.float32, copy=False)
+            rate = 48000
+        with sf.SoundFile(buffer, "w", rate, data.shape[1], format="MP3", subtype="MPEG_LAYER_III",
+                          bitrate_mode="CONSTANT", compression_level=0.0) as output:
+            for start in range(0, len(data), 65536):
+                output.write(data[start:start + 65536])
     else:
         # Vorbis is encoded in blocks because libsndfile can overflow its stack on long buffers.
         with sf.SoundFile(buffer, "w", settings.sample_rate, data.shape[1], format="OGG", subtype="VORBIS") as output:
@@ -100,7 +113,13 @@ class BounceDialog(QDialog):
         return combo
 
     def refresh(self):
-        self.depth.setEnabled(self.format.currentData() != ".ogg")
+        suffix = self.format.currentData()
+        self.depth.setEnabled(suffix not in (".ogg", ".mp3"))
+        high = self.rate.findData(96000)
+        if high >= 0 and (item := self.rate.model().item(high)) is not None:
+            item.setEnabled(suffix != ".mp3")
+        if suffix == ".mp3" and self.rate.currentData() == 96000:
+            self.rate.setCurrentIndex(self.rate.findData(48000))
         self.target.setEnabled(self.normalize.currentData() == "lufs")
 
     def result_settings(self):

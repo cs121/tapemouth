@@ -93,8 +93,11 @@ def record_over(model, clips, new):
     return result
 
 
-class TakeEditing:
-    """Mixin for ArrangementView."""
+class TakeController:
+    """Controller for ArrangementView take folders and comping."""
+
+    def __init__(self, view):
+        self.view = view
 
     def add_recording(self, row, passes):
         """Add recorded passes to a track. `passes` holds one region per run through the cycle."""
@@ -102,74 +105,80 @@ class TakeEditing:
 
     def add_recordings(self, recordings):
         """Prepare all edits before committing one undo step for a synchronized take."""
+        view = self.view
         updates = {}
         for row, passes in recordings.items():
-            clips = list(self.model.tracks[row].clips)
+            clips = list(view.model.tracks[row].clips)
             for clip in passes:
-                clips = record_over(self.model, clips, clip)
+                clips = record_over(view.model, clips, clip)
             updates[row] = clips
-        if not self.room_for({row: len(clips) - len(self.model.tracks[row].clips) for row, clips in updates.items()}):
+        if not view.room_for({row: len(clips) - len(view.model.tracks[row].clips) for row, clips in updates.items()}):
             return False
 
         def apply():
             for row, clips in updates.items():
-                self.model.tracks[row].clips[:] = clips
+                view.model.tracks[row].clips[:] = clips
                 self.load_clip_peaks(clips)
             row = next(iter(recordings))
             newest = recordings[row][-1].sample_id
-            self.select(row, next((i for i, clip in enumerate(updates[row]) if clip.sample_id == newest), -1))
+            view.select(row, next((i for i, clip in enumerate(updates[row]) if clip.sample_id == newest), -1))
 
-        self.change(apply)
-        return all(self.model.tracks[row].clips == clips for row, clips in updates.items())
+        view.change(apply)
+        return all(view.model.tracks[row].clips == clips for row, clips in updates.items())
 
     def load_clip_peaks(self, clips):
+        view = self.view
         for clip in clips:
-            if not clip.is_midi and clip.source_key not in self.timeline.peaks:
-                self.timeline.peaks[clip.source_key] = self.load_peaks(clip)
+            if not clip.is_midi and clip.source_key not in view.timeline.peaks:
+                view.timeline.peaks[clip.source_key] = view.load_peaks(clip)
 
     def take_range(self, row, clip):
         """Beats of the marquee inside a region, or None for the whole region."""
-        marquee = self.timeline.marquee
+        view = self.view
+        marquee = view.timeline.marquee
         if marquee is None or not marquee[2] <= row <= marquee[3]:
             return None
         first = max(marquee[0], clip.beat)
-        last = min(marquee[1], clip.beat + self.model.region_beats(clip))
+        last = min(marquee[1], clip.beat + view.model.region_beats(clip))
         return (first, last) if last - first > EPSILON else None
 
     def choose_take(self, row, index, take):
         """Play another take in the region, or only in its marquee range (comping)."""
-        clip = self.model.tracks[row].clips[index]
+        view = self.view
+        clip = view.model.tracks[row].clips[index]
         bounds = self.take_range(row, clip)
-        outside, inside = carve(self.model, clip, *bounds) if bounds else ([], [clip])
+        outside, inside = carve(view.model, clip, *bounds) if bounds else ([], [clip])
         chosen = [switched(piece, take) for piece in inside]
         if any(piece is None for piece in chosen):
-            self.window.fail("This take does not cover the whole range. Select a shorter one with the marquee.")
+            view.window.fail("This take does not cover the whole range. Select a shorter one with the marquee.")
             return
         chosen = [seamed(piece, left=any(other.beat < piece.beat for other in outside),
                          right=any(other.beat > piece.beat for other in outside)) for piece in chosen]
         outside = [seamed(piece, left=piece.beat > chosen[0].beat, right=piece.beat < chosen[0].beat)
                    for piece in outside]
         self.load_clip_peaks(chosen)
-        self.timeline.marquee = None
-        self.replace_regions({(row, index): [*chosen, *outside]}, chosen)
+        view.timeline.marquee = None
+        view.replace_regions({(row, index): [*chosen, *outside]}, chosen)
 
     def toggle_take_lanes(self, row=None):
         """Open or close the take folder of a track."""
-        row = self.selection[0] if row is None else row
-        if 0 <= row < len(self.model.tracks):
-            track = self.model.tracks[row]
-            self.change(lambda: setattr(track, "takes_open", not track.takes_open), live=True)
+        view = self.view
+        row = view.selection[0] if row is None else row
+        if 0 <= row < len(view.model.tracks):
+            track = view.model.tracks[row]
+            view.change(lambda: setattr(track, "takes_open", not track.takes_open), live=True)
 
     def swipe_take(self, row, number, first, last):
         """Quick Swipe Comping: play a take between two beats. A click takes the whole passage below it."""
-        clips, result, fresh = self.model.tracks[row].clips, [], []
+        view = self.view
+        clips, result, fresh = view.model.tracks[row].clips, [], []
         for clip in clips:
             fits = not clip.is_midi and number < len(clip.take_list)
-            end = clip.beat + self.model.region_beats(clip)
+            end = clip.beat + view.model.region_beats(clip)
             if fits and first == last and clip.beat <= first < end:
                 outside, inside = [], [clip]
             elif fits and first < last:
-                outside, inside = carve(self.model, clip, first, last)
+                outside, inside = carve(view.model, clip, first, last)
             else:
                 outside, inside = [clip], []
             if not inside or number == clip.take:
@@ -177,31 +186,32 @@ class TakeEditing:
                 continue
             pieces = [switched(piece, number) for piece in inside]
             if any(piece is None for piece in pieces):
-                self.window.fail("This take does not cover the whole passage. Swipe over the part with a waveform.")
+                view.window.fail("This take does not cover the whole passage. Swipe over the part with a waveform.")
                 return
             fresh += [seamed(piece) for piece in pieces]
             result += [seamed(piece) for piece in outside]
         if not fresh:
             return
         result, chosen = self.merged(result + fresh, fresh)
-        if not self.room_for({row: len(result) - len(clips)}):
+        if not view.room_for({row: len(result) - len(clips)}):
             return
         self.load_clip_peaks(fresh)
 
         def apply():
             clips[:] = result
             picked = {(row, index) for index, clip in enumerate(result) if any(clip is piece for piece in chosen)}
-            self.set_selection(min(picked), picked)
+            view.set_selection(min(picked), picked)
 
-        self.change(apply)
+        view.change(apply)
 
     def merged(self, clips, chosen):
         """Join neighbouring passages of the same take again. Returns all regions and the chosen ones."""
+        view = self.view
         result, chosen = [], list(chosen)
         for clip in sorted(clips, key=lambda clip: clip.beat):
             last = result[-1] if result else None
             if (last is not None and not last.is_midi and not clip.is_midi and last.take_list and clip.take_list
-                    and last.take == clip.take and (joined := self.joined_source([last, clip])) is not None):
+                    and last.take == clip.take and (joined := view.joined_source([last, clip])) is not None):
                 if any(piece is last or piece is clip for piece in chosen):
                     chosen.append(joined)
                 result[-1] = joined
@@ -210,40 +220,46 @@ class TakeEditing:
         return result, chosen
 
     def step_take(self, direction):
-        clip = self.clip()
+        view = self.view
+        clip = view.clip()
         if clip is not None and not clip.is_midi and clip.take_list:
-            self.choose_take(*self.selection, (clip.take + direction) % len(clip.takes))
+            self.choose_take(*view.selection, (clip.take + direction) % len(clip.takes))
 
     def flatten_takes(self):
         """Keep only the takes that are heard."""
-        self.map_regions(lambda clip: clip if clip.is_midi else clip.model_copy(update={"takes": [], "take": 0}))
+        self.view.map_regions(lambda clip: clip if clip.is_midi else clip.model_copy(update={"takes": [], "take": 0}))
 
     def unpack_takes(self, row, index):
         """Place every other take on a new muted track below."""
-        clip = self.model.tracks[row].clips[index]
+        view = self.view
+        clip = view.model.tracks[row].clips[index]
         others = [piece for number in range(len(clip.takes)) if number != clip.take
                   and (piece := switched(clip, number)) is not None]
-        if not others or not self.track_room(len(others)):
+        if not others or not view.track_room(len(others)):
             return
         tracks = [AudioTrack(name=piece.name, mute=True, clips=[piece.model_copy(update={"takes": [], "take": 0})])
                   for piece in others]
 
         def apply():
             self.load_clip_peaks(others)
-            self.model.tracks[row].clips[index] = clip.model_copy(update={"takes": [], "take": 0})
-            self.model.tracks[row + 1:row + 1] = tracks
+            view.model.tracks[row].clips[index] = clip.model_copy(update={"takes": [], "take": 0})
+            view.model.tracks[row + 1:row + 1] = tracks
 
-        self.change(apply)
+        view.change(apply)
 
     def fill_takes(self, menu, row, index):
-        clip = self.model.tracks[row].clips[index]
+        view = self.view
+        clip = view.model.tracks[row].clips[index]
         section = menu.addMenu("Takes in Marquee" if self.take_range(row, clip) else "Takes")
         for number, take in enumerate(clip.takes):
             action = section.addAction(f"{number + 1}  {take.name}", partial(self.choose_take, row, index, number))
             action.setCheckable(True)
             action.setChecked(number == clip.take)
         section.addSeparator()
-        section.addAction("Close Take Folder" if self.model.tracks[row].takes_open else "Open Take Folder",
+        section.addAction("Close Take Folder" if view.model.tracks[row].takes_open else "Open Take Folder",
                           partial(self.toggle_take_lanes, row))
         section.addAction("Flatten", self.flatten_takes)
         section.addAction("Unpack to New Tracks", partial(self.unpack_takes, row, index))
+
+
+TakeEditing = TakeController

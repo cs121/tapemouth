@@ -330,10 +330,9 @@ class RecordingPanel(QFrame):
         if self.saving or self.input is None or self.input.take is None:
             return
         capture, self.input = self.input, None
-        rows, beat, run, punch = self.armed_rows(), self.position, self.run, self.punch
+        rows, start_beat, run, punch = self.armed_rows(), self.position, self.run, self.punch
         clock = self.view.model.clock
-        beat, skip = self.placement(capture, beat, clock)
-        spare = 60 / clock.bpm_at(beat)
+        spare = 60 / clock.bpm_at(start_beat)
         name = datetime.now().strftime("Take %H-%M-%S")
         self.saving = True
         self.refresh()
@@ -341,6 +340,7 @@ class RecordingPanel(QFrame):
         def save_take():
             try:
                 paths, warning = capture.finish_take()
+                beat, skip = self.placement(capture, start_beat, clock)
                 results = {}
                 try:
                     for row, path in zip(rows, paths, strict=True):

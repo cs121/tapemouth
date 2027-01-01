@@ -34,7 +34,8 @@ from models.processing import SIDECHAIN_KINDS, Effect
 EVENT = np.dtype([(name, "<i8") for name in ("start", "frames", "gate", "reach", "audio")]
                  + [(name, "<f8") for name in ("left", "right", "velocity", "in_length", "in_at", "in_power",
                                                "out_length", "out_at", "out_power")]
-                 + [(name, "<i8") for name in ("cut", "pitch", "turn", "control", "articulation", "tied")])
+                 + [(name, "<i8") for name in ("cut", "pitch", "turn", "control", "articulation", "tied")]
+                 + [("rate", "<f8"), ("source_frames", "<i8"), ("stretch_mode", "<i8")])
 RECORDINGS, SYNTH, INSTRUMENT_PLUGIN = range(3)
 MAX_CHANNELS = 256  # native/engine.h: kMaxTracks
 SYNTH_FIELDS = ("osc1", "osc2", "voices", "osc_mix", "osc2_pitch", "detune", "width", "sub", "noise", "fm", "fm_ratio",
@@ -53,7 +54,7 @@ CONTROLLERS = {**NUMBERS, "aftertouch": 128}  # MIDI numbers for plug-ins, 128 i
 REACH = {"fm": 10, "cutoff": 6, "cutoff 2": 6, "resonance": 10}  # of a full modulation, in the unit of its target
 MODULATIONS = 8
 SYNTH_SIZE = len(SYNTH_FIELDS) + 3 * MODULATIONS + 2
-MAX_DELAY = 8000
+MAX_DELAY = 32000
 LOOP_FADE = 0.004
 
 
@@ -94,11 +95,13 @@ class EventList:
         return self.numbers[path], frames
 
     def add(self, start, frames, *, audio=-1, first=0, gate=0, left=1.0, right=1.0, velocity=0.0,
-            fade_in=(0, 0, 1), fade_out=(0, 0, 1), cut=0, pitch=0, turn=0, control=0, articulation=-1, tied=0):
+            fade_in=(0, 0, 1), fade_out=(0, 0, 1), cut=0, pitch=0, turn=0, control=0, articulation=-1, tied=0,
+            rate=1.0, source_frames=0, stretch_mode=0):
         if frames > 0:
             source = -1 if audio < 0 else audio << 40 | first
             self.rows.append((start, frames, gate, 0, source, left, right, velocity, *fade_in, *fade_out,
-                              min(cut, frames), pitch, turn, control, articulation, tied))
+                              min(cut, frames), pitch, turn, control, articulation, tied, float(rate), int(source_frames),
+                              int(stretch_mode)))
             self.end = max(self.end, start + frames)
 
     def finish(self, rate, rows=None):
@@ -141,7 +144,12 @@ def add_audio_region(events, clip, clock, rate, samples, cancelled, draft=None):
     start += round(clip.delay_ms * rate / 1000)
     key, (audio, frames) = source_file(clip, rate, samples, events, draft)
     begin, last = first, min(last, frames)
-    if clip.flex_pitch or clip.transpose or clip.effects:
+    event_rate, event_source_frames = 1.0, 0
+    realtime_tape = clip.algorithm == "tape" and clip.transpose and not clip.flex_pitch and not clip.effects
+    if realtime_tape:
+        event_rate = max(0.125, min(4.0, 2.0 ** (clip.transpose / 12.0)))
+        event_source_frames = max(0, frames - first)
+    elif clip.flex_pitch or clip.transpose or clip.effects:
         clip = clip.model_copy(update={"effects": resolved(clip.effects, clock.bpm_at(clip.beat))})
         plain = clip.model_copy(update={"fade_in": 0, "fade_out": 0, "gain_db": 0})
         path = events.files[audio]
@@ -168,7 +176,8 @@ def add_audio_region(events, clip, clock, rate, samples, cancelled, draft=None):
     for offset in range(0, total, max(1, period)):
         length = min(period, total - offset)
         events.add(start + offset, length, audio=audio, first=begin, left=gain, right=gain,
-                   cut=round(LOOP_FADE * rate) if length < period else 0, **fades)
+                   cut=round(LOOP_FADE * rate) if length < period else 0,
+                   rate=event_rate, source_frames=event_source_frames, **fades)
 
 
 def wheel_curves(clip, clock, rate, origin, used=()):
@@ -349,6 +358,8 @@ class ChannelSpec:
     strip: int
     events: Events | None = None
     source: int = RECORDINGS
+    midi_channel: int = 1
+    output_pair: int = -1
     synth: tuple = (0.0,) * SYNTH_SIZE
     samples: object = None  # SampleData
     tables: tuple = (0, 0)  # wavetables of the two oscillators
@@ -366,7 +377,7 @@ class ChannelSpec:
 
     def write(self, message):
         structure = identity(self.strip, self.source, self.plugin, [effect.node for effect in self.effects])
-        message.key(self.strip, structure, self.events.key if self.events else 0).whole(self.source)
+        message.key(self.strip, structure, self.events.key if self.events else 0).whole(self.source, self.midi_channel, self.output_pair)
         message.array(self.synth, "<f8").key(self.samples.key if self.samples else 0, *self.tables)
         if self.source == INSTRUMENT_PLUGIN:
             message.key(*self.plugin)
@@ -477,7 +488,7 @@ class Compiler:
         found = {number: draft for (index, number), draft in drafts.items() if index == row}
         played = playable(track)
         known = self.known.get(row)
-        apart = bool(track.drum_channels) and not track.is_slice_plugin  # the plug-in takes a single MIDI stream
+        apart = bool(track.drum_channels) and not track.is_multi_out_plugin  # the plug-in takes a single MIDI stream
         known = known if known is not None and known[5] == apart else None
         if keep and known is not None and known[3] is clock:
             return known[4]
@@ -498,7 +509,7 @@ class Compiler:
             self.known[row] = [clip.model_copy(deep=True) for clip in track.clips], played, list(track.midi_fx), clock, result, apart
         return result
 
-    def inserts(self, effects, owner, clock, automated=True):
+    def inserts(self, effects, owner, clock, automated=True, rows=None):
         specs = []
         for effect, place in zip(effects, places(owner, effects)):
             if not effect.enabled:
@@ -507,8 +518,9 @@ class Compiler:
                 specs.append(describe(effect, place, clock, self.rate, automated))
                 continue
             loaded, curves = self.plugins.load(effect.plugin, place, self.rate, False), Curves(effect, clock, self.rate, automated)
+            midi = rows.get(effect.midi_source, -1) if rows and effect.midi_source else -1
             specs.append(EffectSpec(identity(owner, "plugin", loaded.key, loaded.latency), PLUGIN, 0, [], curves.param("mix"),
-                                    latency=loaded.latency, plugin=loaded.key, steers=curves.steers(loaded.numbers)))
+                                    latency=loaded.latency, plugin=loaded.key, midi=midi, steers=curves.steers(loaded.numbers)))
         return specs
 
     def compile(self, arrangement, settings, track_index=None, drafts=None, cancelled=None, keep=False,
@@ -523,10 +535,15 @@ class Compiler:
         needed = {row for row, control in enumerate(controls) if any(control.gains)}
         for row in tuple(needed):
             needed |= sources[row]
+        if track_index is not None:
+            for row in tuple(needed):
+                for effect in arrangement.tracks[row].every_effect:
+                    if effect.enabled and effect.midi_source in rows:
+                        needed.add(rows[effect.midi_source])
         channels, ends, drums, tables = [], [], {}, {}
         for row, (track, control) in enumerate(zip(arrangement.tracks, controls)):
             owner = "track", track.uid or row
-            channel, events = ChannelSpec(identity(owner)), {}
+            channel, events = ChannelSpec(identity(owner), midi_channel=track.midi_channel), {}
             if track.clips:
                 events = self.track_events(row, track, clock, cancelled, drafts or {}, keep)
                 ends.append(max((part.end for part in events.values()), default=0))  # a stem is as long as the mix
@@ -537,6 +554,8 @@ class Compiler:
                 channel.synth = synth_values(track.instrument, clock.bpms[0])
                 if (plugin := track.played_plugin) is not None:
                     loaded = self.plugins.load(plugin, (owner, "instrument"), rate, True)
+                    if not track.is_slice_plugin and loaded.outputs:
+                        plugin.output_buses = min(16, max(1, len(loaded.outputs)))
                     channel.steers = Curves(plugin, clock, rate).steers(loaded.numbers)
                     channel.source, channel.plugin = INSTRUMENT_PLUGIN, (identity(owner, "source", loaded.key), loaded.key)
                     channel.total = loaded.latency
@@ -548,13 +567,13 @@ class Compiler:
                         channel.samples = self.sample_map(track.instrument, keep)
             else:
                 channel.synth = synth_values(None)
-            channel.effects = self.inserts(track.played_effects, owner, clock)
+            channel.effects = self.inserts(track.played_effects, owner, clock, rows=rows)
             channel.left, channel.right = control.gains
             channel.volume = control.point_frames, control.point_gains
             channel.pan = control.pan_frames, control.pan_values
             channels.append(channel)
             if track.drum_channels:
-                drums[row] = self.drum_strips(track, row, events, clock)
+                drums[row] = self.drum_strips(track, row, events, clock, rows)
         order = self.connect(channels, arrangement.tracks, drums, order, rows)
 
         shared = track_index is None
@@ -565,8 +584,9 @@ class Compiler:
             config = arrangement.groups.get(name, GroupBus()) if name is not None else None
             effects = [hall_effect(arrangement)] if config is None else config.effects
             gain = arrangement.reverb_return_db if config is None else config.gain_db
-            bus = ChannelSpec(identity("bus", name), synth=synth_values(None))
-            bus.effects = self.inserts(effects, ("bus", name), clock)
+            bus = ChannelSpec(identity("bus", name), synth=synth_values(None),
+                              output_pair=config.output_pair if config is not None and config.output_pair is not None else -1)
+            bus.effects = self.inserts(effects, ("bus", name), clock, rows=rows)
             bus.left = bus.right = 0.0 if config is not None and config.mute else 10 ** (gain / 20)
             bus.latency = max((channels[row].total for row, _ in members[name]), default=0)
             self.align(bus, effects, rows, None, channels)
@@ -580,12 +600,13 @@ class Compiler:
                     channels[row].routes.append([names[name], wait, level, False])
             buses.append(bus)
         output = ChannelSpec(identity("output"), synth=synth_values(None), left=master, right=master)
-        output.effects = self.inserts(arrangement.master_effects if shared else (), ("output",), clock)
+        output.effects = self.inserts(arrangement.master_effects if shared else (), ("output",), clock, rows=rows)
         direct = [channel for row, (channel, track) in enumerate(zip(channels, arrangement.tracks))
                   if not (shared and track.group) and row not in separate]
-        output.latency = max((channel.total for channel in [*direct, *buses]), default=0)
+        routed_buses = [bus for bus in buses if bus.output_pair < 0]
+        output.latency = max((channel.total for channel in [*direct, *routed_buses]), default=0)
         self.align(output, arrangement.master_effects if shared else (), rows, None, channels)
-        for channel in [*direct, *buses]:
+        for channel in [*direct, *routed_buses]:
             channel.routes.append([len(buses), output.latency - channel.total, 1.0, False])
         buses.append(output)
 
@@ -615,12 +636,12 @@ class Compiler:
                 tables[keys[place]] = path
         return tuple(keys)
 
-    def drum_strips(self, track, row, events, clock):
+    def drum_strips(self, track, row, events, clock, rows=None):
         """[(group, effects of the model, channel)]"""
         strips, gains = [], drum_gains(track.drum_channels)
         for group, settings in track.drum_channels.items():
             channel = ChannelSpec(drum_strip(track, row, group), events.get(group), synth=synth_values(track.instrument))
-            channel.effects = self.inserts(settings.effects, ("drum", track.uid or row, group), clock)
+            channel.effects = self.inserts(settings.effects, ("drum", track.uid or row, group), clock, rows=rows)
             channel.left, channel.right = gains[group]
             strips.append((group, settings.effects, channel))
         return strips

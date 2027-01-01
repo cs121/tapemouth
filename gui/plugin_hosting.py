@@ -117,6 +117,12 @@ class PluginHosting:
             if (loaded := self.running_plugin(spec)) is not None or monotonic() > deadline:
                 self.awaited = None
                 if loaded is not None:
+                    if loaded.instrument and spec.name != "Slice Sampler" and loaded.outputs:
+                        buses = min(16, max(1, len(loaded.outputs)))
+                        if spec.output_buses != buses:
+                            spec.output_buses = buses
+                            self.mixer.refresh(self.model, self.selection[0])
+                            self.inspector.refresh()
                     self.window.statusBar().showMessage("Ready")
                     self.show_window(loaded)
         if touches := plugin_touches():

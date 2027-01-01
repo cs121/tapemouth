@@ -401,6 +401,7 @@ class AudioTrack(Model):
     alternative: int = Field(0, ge=0, description="Index of the active alternative")
     kind: Literal["audio", "instrument"] = "audio"
     uid: str = Field("", pattern=r"^(?:[a-f0-9]{32})?$", description="Set once the track feeds a side chain or holds a plug-in")
+    midi_channel: int = Field(1, ge=1, le=16, description="MIDI output channel (1-16) for software instruments")
     instrument: Instrument | None = None
     color: int | None = Field(None, ge=0, lt=64)
     icon: str = Field("", max_length=20)
@@ -417,7 +418,9 @@ class AudioTrack(Model):
     reverb_send: float = Field(0, ge=0, le=1)
     drum_mix: dict[Literal["Kick", "Snare", "Hi-Hat", "Toms", "Cymbals", "Percussion",
                            "Pad 1", "Pad 2", "Pad 3", "Pad 4", "Pad 5", "Pad 6", "Pad 7", "Pad 8",
-                           "Pad 9", "Pad 10", "Pad 11", "Pad 12", "Pad 13", "Pad 14", "Pad 15", "Pad 16"], DrumChannel] = Field(
+                           "Pad 9", "Pad 10", "Pad 11", "Pad 12", "Pad 13", "Pad 14", "Pad 15", "Pad 16",
+                           "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8",
+                           "Out 9", "Out 10", "Out 11", "Out 12", "Out 13", "Out 14", "Out 15", "Out 16"], DrumChannel] = Field(
         default_factory=dict, description="Empty while the kit is mixed as a whole")
     drums_open: bool = Field(False, description="Show the strips of the drums in the mixer")
 
@@ -444,9 +447,17 @@ class AudioTrack(Model):
         return self.kind == "instrument" and plugin is not None and plugin.enabled and plugin.name == "Slice Sampler"
 
     @property
+    def is_multi_out_plugin(self):
+        plugin = self.plugin_instrument
+        return (self.kind == "instrument" and plugin is not None and plugin.enabled
+                and (self.is_slice_plugin or plugin.output_buses > 1))
+
+    @property
     def mixer_groups(self):
         if self.is_slice_plugin:
             return tuple(f"Pad {n}" for n in range(1, 17))
+        if self.is_multi_out_plugin:
+            return tuple(f"Out {n}" for n in range(1, self.plugin_instrument.output_buses + 1))
         return self.instrument.drum_groups if self.is_drums else ()
 
     @property
@@ -510,6 +521,7 @@ class GroupBus(Model):
     effects: list[Effect] = Field(default_factory=list, max_length=MAX_INSERTS)
     name: str = Field("", max_length=40)
     mute: bool = False
+    output_pair: int | None = Field(None, ge=0, le=30, description="Hardware stereo output pair (even channel index), or None for Stereo Out")
 
 
 class VcaFader(Model):

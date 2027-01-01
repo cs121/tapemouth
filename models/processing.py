@@ -76,6 +76,7 @@ class ExternalPlugin(Model):
     state: str = Field("", max_length=24_000_000, pattern=r"^[A-Za-z0-9+/=]*$", description="Everything the plug-in saves")
     parameters: dict[str, float] = Field(default_factory=dict, max_length=4096)
     controls: dict[str, PluginControl] = Field(default_factory=dict, max_length=256)
+    output_buses: int = Field(1, ge=1, le=16, description="Active output buses reported by a plug-in instrument")
     parameter_automation: dict[str, list[ParameterPoint]] = Field(
         default_factory=dict, description="Curves of an instrument. An effect keeps them itself.")
 
@@ -105,6 +106,8 @@ class EqBand(Model):
     frequency: float = Field(1000, ge=20, le=20000)
     gain_db: float = Field(0, ge=-24, le=24)
     q: float = Field(0.71, ge=0.1, le=30)
+    dynamic_db: float = Field(0, ge=-18, le=18)
+    threshold: float = Field(-18, ge=-60, le=0)
 
 
 def default_bands():
@@ -137,6 +140,7 @@ class Effect(Model):
     semitones: float = Field(0, ge=-24, le=24)
     phase_invert: bool = False
     sidechain: str = Field("", pattern=r"^(?:[a-f0-9]{32})?$", description="Track whose level drives the dynamics")
+    midi_source: str = Field("", pattern=r"^(?:[a-f0-9]{32})?$", description="Instrument track whose MIDI drives this plug-in")
     style: str = Field("", description="Model of the effect, one of STYLES; empty means the first one")
     detector_hz: float = Field(20, ge=20, le=500, description="The detector of a compressor ignores what lies below")
     predelay_ms: float = Field(0, ge=0, le=250)
@@ -170,6 +174,7 @@ class Effect(Model):
     emphasis: float = Field(0.3, ge=0, le=1)
     sweep: float = Field(0.5, ge=-1, le=1, description="How far the level moves the filter")
     speaker: bool = True
+    true_peak: bool = False
     plugin: ExternalPlugin | None = Field(None, description="The VST3 plug-in of the kind external")
     bands: list[EqBand] = Field(default_factory=list, max_length=8)
     automation: list[RackMixPoint] = Field(default_factory=list, max_length=128)
@@ -204,7 +209,8 @@ class Effect(Model):
         if self.plugin is not None:
             return ["mix", *self.plugin.controls]
         fields = [name for name in EFFECT_FIELDS[self.kind] if type(self).model_fields[name].annotation is float]
-        bands = [f"band{index}.{name}" for index in range(len(self.bands)) for name in ("frequency", "gain_db", "q")]
+        bands = [f"band{index}.{name}" for index in range(len(self.bands))
+                 for name in ("frequency", "gain_db", "q", "dynamic_db", "threshold")]
         return ["mix", *fields, *(bands if self.kind == "channel_eq" else ())]
 
     def parameter_range(self, name):
@@ -267,7 +273,7 @@ EFFECT_FIELDS = {
     "impact_rack": ("amount", "tone", "motion"), "spectral_rack": ("amount", "tone", "motion"),
     "tape_rack": ("amount", "tone", "motion"), "material_resonator": ("frequency", "amount", "tone", "motion"),
     "channel_eq": ("bands", "makeup_db"), "compressor": ("style", *DYNAMICS_FIELDS, "detector_hz"),
-    "limiter": ("makeup_db", "threshold", "release_ms"), "noise_gate": ("threshold", "attack_ms", "release_ms"),
+    "limiter": ("makeup_db", "threshold", "release_ms", "true_peak"), "noise_gate": ("threshold", "attack_ms", "release_ms"),
     "gain": ("makeup_db", "pan", "phase_invert"), "pitch_shift": ("semitones",), "external": (),
     "vintage_eq": ("style", "low_db", "low_hz", "mid_db", "mid_hz", "high_db", "high_hz", "drive"),
     "stereo_delay": ("style", "sync", "time", "sync_right", "time_right", "amount", "ping_pong", "low_cut", "high_cut",
@@ -276,7 +282,7 @@ EFFECT_FIELDS = {
                   "low_mid_threshold", "low_mid_db", "high_mid_threshold", "high_mid_db", "high_threshold", "high_db"),
     "de_esser": ("frequency", "threshold", "amount"), "transient": ("punch", "sustain", "makeup_db"),
     "auto_filter": ("style", "frequency", "emphasis", "sweep", "attack_ms", "release_ms", "motion", "rate", "drive"),
-    "amp": ("style", "amount", "low_db", "mid_db", "high_db", "makeup_db", "speaker"),
+    "amp": ("style", "amount", "low_db", "mid_db", "high_db", "makeup_db", "speaker", "ir_sample_id"),
     "rotary": ("motion", "drive", "amount", "tone", "width"),
 }
 

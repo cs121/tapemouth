@@ -4,9 +4,11 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from gui.chrome import caption, clear, local_bar, menu_button
+from gui.controls import LabelledKnob
 from gui.drum_designer import edit_drum_kit
 from gui.instrument_window import InstrumentWindow
-from gui.knob_panel import ModelKnobs
+from gui.knob_panel import ModelKnobs, field_label
+from gui.midi_learn import attach_midi_learn
 from gui.plugins import effect_name, fill_plugin_menu
 from models.instrument import note_name
 from models.midi_fx import MIDI_FX_FIELDS, MIDI_FX_NAMES
@@ -135,19 +137,20 @@ class SmartControls(QFrame):
         elif track.instrument is not None:
             for line, groups in zip(lines, INSTRUMENT_GROUPS[instrument_kind(track.instrument)]):
                 for title, fields in groups:
-                    group = self.group(title, track.instrument, fields, GROUP_COLORS[title])
+                    group = self.group(title, track.instrument, fields, GROUP_COLORS[title], "instrument", 0)
                     group.edited.connect(lambda update: self.view.edit_instrument(self.row, update, self))
                     self.instrument_groups.append(group)
                     line.append(group)
         for index, effect in enumerate(track.midi_fx):
-            group = self.group(MIDI_FX_NAMES[effect.kind], effect, MIDI_FX_FIELDS[effect.kind], "#e8a33d")
+            group = self.group(MIDI_FX_NAMES[effect.kind], effect, MIDI_FX_FIELDS[effect.kind], "#e8a33d",
+                               "midi_fx", index)
             group.edited.connect(lambda update, index=index: self.view.edit_midi_fx(self.row, index, update, self))
             self.midi_groups.append(group)
             lines[0].insert(index, group)
         for index, effect in enumerate(track.effects):
             fields = [field for field in shown_fields(effect)
                       if field not in ("bands", "ir_sample_id", "style", "sync", "sync_right")]
-            group = self.group(effect_name(effect), effect, (*fields[:4], "mix"), "#6f9be8")
+            group = self.group(effect_name(effect), effect, (*fields[:4], "mix"), "#6f9be8", "effect", index)
             group.edited.connect(lambda update, index=index: self.edit_effect(index, update))
             self.effect_groups.append(group)
             lines[1 if lines[0] and (lines[1] or index % 2) else 0].append(group)
@@ -163,12 +166,17 @@ class SmartControls(QFrame):
                 rows.addWidget(box)
         rows.addStretch()
 
-    def group(self, title, model, fields, color):
+    def group(self, title, model, fields, color, section=None, index=0):
         names = [item.name for item in model.sample_map.articulations] if getattr(model, "sample_map", None) else None
         group = ModelKnobs(title, model, fields, size=44, color=color, texts={"root": note_name}, choices={"articulation": names})
         group.setProperty("clear", False)
         group.pressed.connect(lambda: self.view.begin_mix_gesture(self))
         group.released.connect(lambda: self.view.end_mix_gesture(self))
+        if section is not None:
+            for field, control in group.controls.items():
+                if isinstance(control, LabelledKnob):
+                    attach_midi_learn(control.knob, self.view, ("smart", section, index, field),
+                                      f"Smart Control · {field_label(model, field)}")
         return group
 
     def edit_effect(self, index, update):

@@ -2,6 +2,26 @@
 
 ## Unveröffentlicht
 
+- **ElevenLabs-Samples für Gitarren, 808s, Bässe, Pads und VST3-Quellen (304 Credits verbraucht):**
+  - 24 spielbare Instrumente wurden gesampelt, auf `-1,5 dBFS` normalisiert, FFT-tonhöhenkalibriert, mit Loops versehen und ersetzen ihre Synth-Gegenstücke nahtlos in der Library (ohne Duplikate): 8 Gitarren (`Synth Clean Electric`, `Synth Crunch Guitar`, `Synth Lead Guitar`, `Synth Palm Mute`, `Synth Twelve String`, `Synth Slide Guitar`, `Synth Ukulele`, `Synth Banjo`), 10 Bässe/808s (`808 Sub`, `Trap Glide 808`, `Synth String Bass`, `Round Finger Bass`, `Picked Bass`, `Muted Bass`, `Slap Machine`, `Metal Bass`, `Analog Bass`, `Reese Bass`) und 6 Pads (`Warm Pad`, `Synth Choir`, `Evolving Spectrum`, `Glass Pad`, `Cold Void`, `Tape Memory`).
+  - 9 Rohmaterial-WAVs (24-Bit/48 kHz) für die eigenen VST3-Plug-ins liegen unter `sounds/vst-sources/` bereit (`euclidean-drone`, `vault-resonance`, `material-resonator`, `slice-sampler`).
+- **3-Phasen-Synth-Upgrade für verbliebene Instrumente:**
+  - Engine: subtiler deterministischer Analog-Pitch-Drift (±0,8 Cent) für mehrstimmige Synth-Voices (`voices > 1`) in `native/synth.h`; keine Beeinflussung von Samplern oder reinen Einzeltönen.
+  - Vier neue akustische Formant-Wavetables (`Bowed String`, `Brass Bell`, `Woodwind Reed`, `Electric Piano`, Wavetable-Cache `VERSION = 2`).
+  - Überarbeitete Presets für `Strings`, `Winds & Brass`, `Keys`, `Mallets`, `Pluck`, `Lead`, `Pad`, `Bass` und `Game FX` (ausdrucksstärkere Velocity-/Modwheel-/Bogen-/Atem-Modulation, dezentes `random -> pan`, Hochpass-Rumpelfilter bei dichten Pads/Leads).
+- Bugfix: Absturz beim Speichern der Audio-Einstellungen behoben (entfernten `prefs.output_id()`-Aufruf in `gui/audio_settings.py` bereinigt).
+- Lock-free Parameter-Updates (`kPatch`): Fader, Panorama, Mute, Solo, VCA, Bus-Pegel und nicht-automatisierte Insert-Regler werden ohne Graph-Neukompilierung direkt in die laufende Engine gepatcht (`~3 ms` statt `39 ms` bei 64 Spuren).
+- Echtzeit-Engine skaliert live und offline dynamisch auf bis zu 16 Threads (bisher max. 5 live).
+- True-Peak-Limiter mit optionalem 4×-Oversampling gegen Intersample-Peaks (Standard für neu eingefügte Limiter, alte Projekte bleiben unverändert).
+- Dynamischer Channel EQ: Jedes Glocken- und Kuhschwanzband bietet optional `dynamic_db` und `threshold` (Shift+Mausrad im Graphen, Rechtsklick auf die `Dyn`-Zelle für den Threshold).
+- Guitar Amp unterstützt eigene Cabinet-Impulsantworten (**Cab IR…** / **Clear IR**), verzögerungsfrei gefaltet.
+- Oberfläche mit 60-FPS-Takt und gezieltem Neuzeichnen von Abspielkopf und Pegelanzeigen.
+- Mixer und Piano Roll lassen sich per **Pop Out** / **View → Detach…** für Zweitmonitore abdocken und beim Schließen wieder andocken.
+- VST3-Plug-in-Fenster leiten die Leertaste zum Transport weiter; unter Windows nutzt der Scanner bei nicht-ASCII-Pfaden einen 8.3-Kurzpfad-Fallback.
+- **Separate into Stems** erkennt automatisch verfügbare GPU-Provider (`CUDA`, `DirectML`, `CoreML`) mit sauberem CPU-Fallback.
+- Zustandsloses Echtzeit-OLA-Time-Stretching in C++ (`stretch_mode = 1`) erhält die Tonhöhe bei variabler Abspielgeschwindigkeit.
+- Piano Roll zeigt optional **Ghosts** (Noten anderer MIDI-Spuren transparent im Hintergrund).
+- Mackie-Control-Universal-Unterstützung (MCU) in den MIDI-Einstellungen für Fader, VPots, Spur-Taster, Bänke und Transport.
 - Zehn neue Effekte unter **Tapemouth VST3**, alle auch in anderen Hosts. Das Menü ist jetzt nach Aufgabe sortiert.
   - **Linear EQ**: acht Bänder ohne Phasenverschiebung, auch nur für Mitte oder Seiten, gleicht eine Spur an eine Vorlage an.
   - **Multi Dynamics**: verdichtet, öffnet oder hebt bis zu vier Bänder getrennt.

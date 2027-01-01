@@ -25,7 +25,7 @@ from audio.generators.registry import GENERATORS, RECIPE_GENERATORS, SOURCE_GENE
 from audio.devices import AudioSettings
 from audio.preview_manager import PreviewManager
 from audio.renderer import waveform
-from audio.samples.sample_loader import MAX_SAMPLE_SECONDS
+from audio.samples.sample_loader import AUDIO_FILTER, MAX_SAMPLE_SECONDS
 from audio.sound_instruments import INSTRUMENTS, sound_instrument
 from gui.arrangement_view import ArrangementView
 from gui.command_setup import TRANSPORT, build_commands, build_menus
@@ -81,7 +81,7 @@ class MainWindow(Help, ProjectSession, QMainWindow):
         self.history = []
         self.future = []
         self.clock = QTimer(self)
-        self.clock.setInterval(33)
+        self.clock.setInterval(16)
         self.clock.timeout.connect(self.tick)
         self.clock.start()
         self.job_clock = QTimer(self)
@@ -354,12 +354,15 @@ class MainWindow(Help, ProjectSession, QMainWindow):
         render.setIconSize(QSize(16, 16))
         render.setToolTip("Render without playing (Ctrl+R)")
         render.clicked.connect(lambda: self.render())
+        send = QPushButton("To Tracks")
+        send.setToolTip("Render this sound onto the Tracks workspace at the playhead (Ctrl+Shift+T)")
+        send.clicked.connect(self.send_to_tracks)
         lcd = Lcd()
         self.lcd_sound = lcd.add(QLabel(), "SOUND", 150)
         self.lcd_sound.setStyleSheet("font-size: 11pt;")
         self.lcd_length = lcd.add(QLabel("—"), "LENGTH", 84)
         self.lcd_format = lcd.add(QLabel("—"), "FORMAT", 96)
-        self.designer_transport = bar_row(segmented(*controls), lcd, render, spacing=10)
+        self.designer_transport = bar_row(segmented(*controls), lcd, segmented(render, send), spacing=10)
 
         def toggle(label, widget, tip):
             control = QPushButton(label)
@@ -484,6 +487,16 @@ class MainWindow(Help, ProjectSession, QMainWindow):
             self.arrangement.export_mix()
         else:
             self.export()
+
+    def send_to_tracks(self):
+        """Render the current Sound Designer sound directly onto the Tracks workspace at the playhead."""
+        try:
+            self.current()
+        except ValueError as exc:
+            self.fail(str(exc))
+            return
+        self.workspaces.setCurrentIndex(0)
+        self.arrangement.add_designer_sound()
 
     def configure_midi(self):
         changed = edit_midi_settings(self, self.workstation.root / "midi.json")
@@ -711,7 +724,7 @@ class MainWindow(Help, ProjectSession, QMainWindow):
         self.checkpoint()
 
     def import_sample(self):
-        filename, _ = QFileDialog.getOpenFileName(self, "Import sample", filter="Audio (*.wav *.aiff *.aif *.flac)")
+        filename, _ = QFileDialog.getOpenFileName(self, "Import sample", filter=AUDIO_FILTER)
         if filename:
             path = Path(filename)
             self.start("Importing sample…",
@@ -773,7 +786,7 @@ class MainWindow(Help, ProjectSession, QMainWindow):
     def import_sample_source(self):
         if not self.select_sample_layer():
             return
-        filename, _ = QFileDialog.getOpenFileName(self, "Import source", filter="Audio (*.wav *.aiff *.aif *.flac)")
+        filename, _ = QFileDialog.getOpenFileName(self, "Import source", filter=AUDIO_FILTER)
         if filename:
             self.start("Importing sample…", lambda: self.workstation.samples.import_file(Path(filename)),
                        self.assign_sample_source)
@@ -782,7 +795,7 @@ class MainWindow(Help, ProjectSession, QMainWindow):
         if self.layer_index < 0 or self.sound.layers[self.layer_index].kind != "ambient_calls":
             self.fail("Select an Ambient calls layer.")
             return
-        filenames, _ = QFileDialog.getOpenFileNames(self, "Import call bank", filter="Audio (*.wav *.aiff *.aif *.flac)")
+        filenames, _ = QFileDialog.getOpenFileNames(self, "Import call bank", filter=AUDIO_FILTER)
         if not filenames:
             return
         if len(filenames) > 16:
@@ -1331,6 +1344,7 @@ class MainWindow(Help, ProjectSession, QMainWindow):
             self.clock.stop()
             self.designer_updates.cancel()
             self.arrangement.library.stop_downloads()
+            self.arrangement.close_detached()
             self.arrangement.close_recording_panel()
             self.arrangement.close_audio()
             self.job_manager.close()

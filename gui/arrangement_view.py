@@ -14,12 +14,13 @@ from PySide6.QtWidgets import (
 from app.theme import COLORS
 from audio.engine_playback import EnginePlayback, ProjectSound
 from audio.engine_plugins import culprit
-from audio.engine_process import EngineError, device_loss, last_crash
+from audio.engine_process import EngineError, device_loss, last_crash, transport_toggle_requested
 from audio.plugin_catalog import PluginCatalog
 from audio.engine_session import render_arrangement
 from audio.flex_time import warp_peaks
 from audio.live_instrument import LiveInstrument
 from audio.midi_file import read_midi, write_midi
+from audio.samples.sample_loader import AUDIO_MIDI_FILTER
 from audio.samples.waveform_edit import apply_sample_edits
 from gui.arrangement_mixer import ArrangementMixer, channel_level
 from gui.arrangement_timeline import TOOLS, ArrangementTimeline, clip_peaks
@@ -27,7 +28,7 @@ from gui.automation_writing import INSTRUMENT, AutomationWriting
 from gui.bounce_dialog import FILE_FILTER, BounceDialog, write_audio
 from gui.browser_panel import BrowserPanel
 from gui.channel_editing import ChannelEditing, fill_color_menu
-from gui.chord_track import ChordEditing
+from gui.chord_track import ChordController
 from gui.chrome import Lcd, bar_row, caption, icon_button, local_bar, menu_button, segmented
 from gui.clip_waveform import ClipWaveformEditor
 from gui.generator_clips import GeneratorClips
@@ -35,9 +36,11 @@ from gui.icons import icon, pixmap
 from gui.inspector import TrackInspector, number
 from gui.library_panel import LibraryPanel
 from gui.list_editor import edit_model
-from gui.loop_browser import LOOP, LoopEditing
+from gui.loop_browser import LOOP, LoopController
 from gui.live_render import LiveRender
+from gui.mcu import McuController
 from gui.meters import MeterWindow, TunerWindow
+from gui.midi_learn import MidiLearnController, attach_midi_learn
 from gui.midi_recording import MidiRecording
 from gui.new_tracks import NewTracksDialog
 from gui.piano_roll import PianoRoll
@@ -45,14 +48,14 @@ from gui.plugin_hosting import PluginHosting
 from gui.plugins import SettingsStore
 from gui.recording_panel import RecordingPanel
 from gui.region_editing import RegionEditing
-from gui.region_stretching import RegionStretching
-from gui.sections import SectionEditing
-from gui.screensets import Screensets
+from gui.region_stretching import StretchController
+from gui.sections import SectionController
+from gui.screensets import ScreensetController
 from gui.smart_controls import SmartControls
 from gui.start_page import StartPage
 from gui.step_sequencer import StepSequencer
-from gui.takes import TakeEditing
-from gui.studio import Studio
+from gui.takes import TakeController
+from gui.studio import StudioController
 from gui.worker import Worker
 from models.arrangement import (
     MAX_CLIPS, MAX_MARKERS, MAX_NOTES, MAX_START_BEAT, MAX_TRACKS, Arrangement, AudioClip, AudioTrack, Marker, MidiClip,
@@ -77,10 +80,12 @@ def range_frames(model, settings, bounds, frame_count):
     return first, last
 
 
-class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing, SectionEditing, RegionStretching, RegionEditing, ChannelEditing, PluginHosting,
+class ArrangementView(RegionEditing, ChannelEditing, PluginHosting,
                       AutomationWriting, GeneratorClips, MidiRecording, QWidget):
     plugin_offset = QPoint(28, 28)
     stepped = Signal(object, int, int)  # a played key for step input, possibly from the MIDI thread
+    midi_cc_received = Signal(int, int, float)  # a raw CC message from the MIDI driver thread
+    midi_mcu_received = Signal(int, int, int)  # a raw MCU short message from the MIDI driver thread
 
     def __init__(self, window):
         super().__init__()
@@ -94,6 +99,8 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
         self.live = LiveInstrument(window.workstation.samples, self.attach_sound)
         self.settings_store = SettingsStore(window.workstation.root / "plugin-settings")
         self.plugin_windows = []
+        self.detached = {}
+        self._tick_count = 0
         self.copied_effects = []
         self.mix_gesture = None
         self.taps = []
@@ -104,9 +111,214 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
         self.selected_clips = set()
         self.clipboard, self.clipboard_curves = [], []
         self.midi_editor = "piano"
+        self.screensets = ScreensetController(self)
+        self.sections = SectionController(self)
+        self.chords = ChordController(self)
+        self.studio = StudioController(self)
+        self.takes = TakeController(self)
+        self.loops = LoopController(self)
+        self.stretching = StretchController(self)
+        self.midi_learn = MidiLearnController(self)
+        self.midi_cc_received.connect(self.midi_learn.handle_cc)
+        self.mcu = McuController(self)
+        self.midi_mcu_received.connect(self.mcu.handle_message)
         self.init_midi()
         self.build()
         self.set_model(self.model)
+
+    def sounding_model(self):
+        model = super().sounding_model()
+        if self.loops.audition_track is None:
+            return model
+        return model.model_copy(update={"tracks": [*model.tracks, self.loops.audition_track]})
+
+    # ------------------------------------------------- controller forwarding
+    @property
+    def screenset(self):
+        return self.screensets.screenset
+
+    @screenset.setter
+    def screenset(self, value):
+        self.screensets.screenset = value
+
+    @property
+    def screenset_path(self):
+        return self.screensets.screenset_path
+
+    def load_screensets(self):
+        return self.screensets.load_screensets()
+
+    def layout_state(self):
+        return self.screensets.layout_state()
+
+    def recall_screenset(self, number):
+        return self.screensets.recall_screenset(number)
+
+    def apply_layout(self, layout):
+        return self.screensets.apply_layout(layout)
+
+    def edit_section(self, action):
+        return self.sections.edit_section(action)
+
+    def fill_chords(self, menu, beat):
+        return self.chords.fill_chords(menu, beat)
+
+    def store_chords(self, chords):
+        return self.chords.store_chords(chords)
+
+    def edit_chord(self, chord, beat):
+        return self.chords.edit_chord(chord, beat)
+
+    def move_chord(self, chord, beat):
+        return self.chords.move_chord(chord, beat)
+
+    def analyze_chords(self):
+        return self.chords.analyze_chords()
+
+    def toggle_stack(self, key):
+        return self.studio.toggle_stack(key)
+
+    def stack_level(self, key):
+        return self.studio.stack_level(key)
+
+    def solo_stack(self, key, state):
+        return self.studio.solo_stack(key, state)
+
+    def stack_menu(self, key, position):
+        return self.studio.stack_menu(key, position)
+
+    def dissolve_stack(self, key):
+        return self.studio.dissolve_stack(key)
+
+    def create_stack(self):
+        return self.studio.create_stack()
+
+    def fill_studio(self, menu):
+        return self.studio.fill_studio(menu)
+
+    def open_studio(self, dialog, *args):
+        return self.studio.open_studio(dialog, *args)
+
+    def edit_timing(self, beat=None):
+        return self.studio.edit_timing(beat)
+
+    def flex_time(self):
+        return self.studio.flex_time()
+
+    def flex_pitch(self):
+        return self.studio.flex_pitch()
+
+    def score(self):
+        return self.studio.score()
+
+    def add_recording(self, row, passes):
+        return self.takes.add_recording(row, passes)
+
+    def add_recordings(self, recordings):
+        return self.takes.add_recordings(recordings)
+
+    def load_clip_peaks(self, clips):
+        return self.takes.load_clip_peaks(clips)
+
+    def take_range(self, row, clip):
+        return self.takes.take_range(row, clip)
+
+    def choose_take(self, row, index, take):
+        return self.takes.choose_take(row, index, take)
+
+    def toggle_take_lanes(self, row=None):
+        return self.takes.toggle_take_lanes(row)
+
+    def swipe_take(self, row, number, first, last):
+        return self.takes.swipe_take(row, number, first, last)
+
+    def merged(self, clips, chosen):
+        return self.takes.merged(clips, chosen)
+
+    def step_take(self, direction):
+        return self.takes.step_take(direction)
+
+    def flatten_takes(self):
+        return self.takes.flatten_takes()
+
+    def unpack_takes(self, row, index):
+        return self.takes.unpack_takes(row, index)
+
+    def fill_takes(self, menu, row, index):
+        return self.takes.fill_takes(menu, row, index)
+
+    @property
+    def auditioned(self):
+        return self.loops.auditioned
+
+    @auditioned.setter
+    def auditioned(self, value):
+        self.loops.auditioned = value
+
+    @property
+    def audition_track(self):
+        return self.loops.audition_track
+
+    @audition_track.setter
+    def audition_track(self, value):
+        self.loops.audition_track = value
+
+    def audition_loop(self, name):
+        return self.loops.audition_loop(name)
+
+    def loop_track(self, loop, model, beat=0):
+        return self.loops.loop_track(loop, model, beat)
+
+    def prepare_loop(self, loop, use, beat=0):
+        return self.loops.prepare_loop(loop, use, beat)
+
+    def end_audition(self):
+        return self.loops.end_audition()
+
+    def insert_loop(self, name, row, beat):
+        return self.loops.insert_loop(name, row, beat)
+
+    def keep_loop(self):
+        return self.loops.keep_loop()
+
+    def browse_loops(self):
+        return self.loops.browse_loops()
+
+    def stretch_region(self, row, index, beats):
+        return self.stretching.stretch_region(row, index, beats)
+
+    def place_of(self, clip, row, index):
+        return self.stretching.place_of(clip, row, index)
+
+    def restretch(self, factors, finish=lambda clip: clip, message="Stretching region…", update=None, joined=False):
+        return self.stretching.restretch(factors, finish, message, update, joined)
+
+    def set_algorithm(self, name):
+        return self.stretching.set_algorithm(name)
+
+    def separate_stems(self):
+        return self.stretching.separate_stems()
+
+    def lay_stems(self, clip, row, index, tracks):
+        return self.stretching.lay_stems(clip, row, index, tracks)
+
+    def follow_tempo(self, on=None):
+        return self.stretching.follow_tempo(on)
+
+    def check_tempo(self):
+        return self.stretching.check_tempo()
+
+    def fit_followers(self):
+        return self.stretching.fit_followers()
+
+    def region_beats_of(self, use):
+        return self.stretching.region_beats_of(use)
+
+    def tempo_from_region(self):
+        return self.stretching.tempo_from_region()
+
+    def region_to_tempo(self):
+        return self.stretching.region_to_tempo()
 
     # ----------------------------------------------------------------- build
     def build(self):
@@ -187,6 +399,10 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
                                   color=COLORS["record"], active="#ffffff", object_name="RecordButton", checkable=True)
         self.loop_button = push("cycle", "Cycle (C). Drag in the upper ruler to set the range.", self.toggle_cycle,
                                 active="#fff3c4", object_name="LoopToggle", checkable=True)
+        attach_midi_learn(self.play_button, self, ("transport", "play"), "Transport · Play / Stop")
+        attach_midi_learn(self.stop_button, self, ("transport", "stop"), "Transport · Stop")
+        attach_midi_learn(self.record_button, self, ("transport", "record"), "Transport · Record")
+        attach_midi_learn(self.loop_button, self, ("transport", "cycle"), "Transport · Cycle")
         self.metronome_button = push("metronome", "Metronome click (K)", self.toggle_metronome, active="#ffffff",
                                      object_name="MetronomeToggle", checkable=True)
         self.count_button = push("count_in", "Count-in before recording (Shift+K)", self.toggle_count_in,
@@ -274,6 +490,7 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
         token.sliderPressed.connect(partial(self.begin_mix_gesture, token))
         token.sliderReleased.connect(partial(self.end_mix_gesture, token))
         token.valueChanged.connect(lambda value: self.set_mix_value(None, "master_db", value / 10, token))
+        attach_midi_learn(self.master_volume, self, ("channel", "master", None, "gain_db"), "Master Volume")
         self.view_bar = bar_row(self.master_volume, segmented(self.browser_toggle))
 
     def build_local_menu(self):
@@ -367,6 +584,10 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
 
     def fill_view(self, menu):
         self.add_commands(menu, ("global_tracks", "seconds_ruler", None, "zoom_fit", "colors"))
+        menu.addSeparator()
+        for name, label in (("mixer", "Mixer"), ("piano", "Piano Roll")):
+            text = f"Dock {label}" if name in self.detached else f"Detach {label}…"
+            menu.addAction(text, partial(self.toggle_detach_panel, name))
 
     def region_menu(self, row, index, beat, position):
         menu = QMenu(self)
@@ -611,14 +832,104 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
             self.zoom_y.setValue(self.timeline.lane)
 
     # ---------------------------------------------------------------- panels
+    def _set_detach_button(self, name, detached):
+        panel = self.panels.get(name)
+        button = getattr(panel, "detach_button", None)
+        if button is not None:
+            button.setText("Dock" if detached else "Pop Out")
+            button.setToolTip(f"Dock {name.title()} back into main window" if detached
+                              else f"Detach {name.title()} into a separate window")
+
+    def detach_panel(self, name):
+        """Move Mixer or Piano Roll into its own top-level window for multi-monitor setups."""
+        if name not in ("mixer", "piano") or name in self.detached:
+            return
+        panel = self.panels[name]
+        was_current = self.current_panel() == name
+        if was_current:
+            self.panel_heights[name] = self.bottom.height()
+            self.bottom.hide()
+        self.bottom.removeWidget(panel)
+        view = self
+
+        class _DetachedWindow(QWidget):
+            def __init__(self):
+                super().__init__(None, Qt.WindowType.Window)
+                self._docking = False
+
+            def closeEvent(self, event):
+                if not self._docking:
+                    self._docking = True
+                    view.dock_panel(name)
+                event.accept()
+
+        win = _DetachedWindow()
+        title = "Mixer" if name == "mixer" else "Piano Roll"
+        win.setWindowTitle(f"Tapemouth — {title}")
+        win.setWindowIcon(self.window.windowIcon())
+        layout = QVBoxLayout(win)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(panel)
+        panel.show()
+        win.resize(960, 560) if name == "mixer" else win.resize(900, 480)
+        self.detached[name] = win
+        self._set_detach_button(name, True)
+        if name == "mixer":
+            self.show_channels()
+        else:
+            self.refresh_editor()
+        win.show()
+        win.raise_()
+        win.activateWindow()
+
+    def dock_panel(self, name):
+        """Return a detached panel window back to the bottom stack of the main window."""
+        win = self.detached.pop(name, None)
+        if win is None:
+            return
+        panel = self.panels[name]
+        if win.layout() is not None:
+            win.layout().removeWidget(panel)
+        self.bottom.addWidget(panel)
+        win._docking = True
+        win.close()
+        win.deleteLater()
+        self._set_detach_button(name, False)
+        self.show_panel(name)
+
+    def toggle_detach_panel(self, name):
+        if name in self.detached:
+            self.dock_panel(name)
+        else:
+            self.detach_panel(name)
+
+    def close_detached(self):
+        for name in tuple(self.detached):
+            self.dock_panel(name)
+
     def current_panel(self):
         """Name of the open bottom panel or None."""
         if self.bottom.isHidden():
             return None
-        return next(name for name, panel in self.panels.items() if panel is self.bottom.currentWidget())
+        current = self.bottom.currentWidget()
+        return next((name for name, panel in self.panels.items() if panel is current), None)
 
     def show_panel(self, name=None):
         """Open one of the panels below the tracks, or close them with None."""
+        if name is not None and name in self.detached:
+            win = self.detached[name]
+            win.show()
+            win.raise_()
+            win.activateWindow()
+            if name == "mixer":
+                self.show_channels()
+            else:
+                self.refresh_editor()
+            for control, names in ((self.smart_toggle, ("smart",)), (self.mixer_toggle, ("mixer",)),
+                                   (self.editor_toggle, EDITORS)):
+                if name in names:
+                    control.setChecked(True)
+            return
         before = self.current_panel()
         if before is not None:
             self.panel_heights[before] = self.bottom.height()
@@ -644,7 +955,7 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
                 self.piano.canvas.setFocus()
         for control, names in ((self.smart_toggle, ("smart",)), (self.mixer_toggle, ("mixer",)),
                                (self.editor_toggle, EDITORS)):
-            control.setChecked(name in names)
+            control.setChecked(name in names or any(n in self.detached for n in names))
 
     def toggle_panel(self, name):
         self.show_panel(None if self.current_panel() == name else name)
@@ -963,8 +1274,7 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
 
     # ---------------------------------------------------------------- import
     def choose_files(self, beat=None):
-        files, _ = QFileDialog.getOpenFileNames(
-            self, "Import Audio or MIDI", filter="Audio and MIDI (*.wav *.aif *.aiff *.flac *.mid *.midi)")
+        files, _ = QFileDialog.getOpenFileNames(self, "Import Audio or MIDI", filter=AUDIO_MIDI_FILTER)
         if files:
             self.import_files(files, self.selection[0], self.playhead_beat() if beat is None else beat)
 
@@ -1025,9 +1335,9 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
                 model.tracks[row].clips.append(regions[0])
                 self.select(row, len(model.tracks[row].clips) - 1)
                 return
-            for (instrument, effects), region in zip(sounds, regions):
+            for (instrument, effects), region, part in zip(sounds, regions, song.parts):
                 model.tracks.append(AudioTrack(name=region.name, kind="instrument", instrument=instrument,
-                                               effects=effects, clips=[region]))
+                                               midi_channel=part.channel + 1, effects=effects, clips=[region]))
             self.select(len(model.tracks) - 1, 0)
 
         if onto and not self.room_for({row: 1}):
@@ -1168,6 +1478,10 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
         QThreadPool.globalInstance().start(worker)
 
     def tick(self):
+        self._tick_count += 1
+        heavy = (self._tick_count % 2) == 0
+        if transport_toggle_requested():
+            self.window.toggle_play()
         if self.live.error:
             self.window.statusBar().showMessage(self.live.error)
             self.live.error = None
@@ -1175,12 +1489,13 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
             self.device_lost(loss)
         if (crash := last_crash()) is not None:
             self.engine_crashed(crash)
-        self.follow_plugins()
-        self.recording_panel.tick()
-        self.waveform_editor.tick()
         playback = self.playback
-        for window in self.plugin_windows:
-            window.follow_sound(playback)
+        if heavy:
+            self.follow_plugins()
+            self.recording_panel.tick()
+            self.waveform_editor.tick()
+            for window in self.plugin_windows:
+                window.follow_sound(playback)
         if playback is None:
             return
         self.window.preview.underruns = playback.underruns
@@ -1193,16 +1508,18 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
             return
         self.extend_automation()
         beat = self.current_beat()
-        for window in self.plugin_windows:
-            window.follow_automation()
+        if heavy:
+            for window in self.plugin_windows:
+                window.follow_automation()
+            if self.meters is not None and self.meters.isVisible():
+                self.meters.follow(playback)
         self.timeline.show_playhead(beat, playback.levels)
         self.update_position(beat)
         self.show_levels()
-        if self.meters is not None and self.meters.isVisible():
-            self.meters.follow(playback)
-        panel = self.current_panel()
-        if panel in ("piano", "steps"):
-            (self.piano.canvas if panel == "piano" else self.steps).show_playhead(beat)
+        if self.piano.isVisible():
+            self.piano.canvas.show_playhead(beat)
+        if self.steps.isVisible():
+            self.steps.show_playhead(beat)
 
     def engine_crashed(self, crash):
         """Name the plug-in that ended the engine and offer to go on without it."""
@@ -1461,7 +1778,9 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
         return data[first:last]
 
     def export(self, row, default, bounds=None, settings=None):
-        filename, _ = QFileDialog.getSaveFileName(self, "Bounce", default, FILE_FILTER)
+        default_suffix = Path(default).suffix.lower()
+        chosen_filter = next((entry for entry in FILE_FILTER.split(";;") if f"*{default_suffix})" in entry), "")
+        filename, _ = QFileDialog.getSaveFileName(self, "Bounce", default, FILE_FILTER, chosen_filter)
         if not filename:
             return
         path = Path(filename)
@@ -1505,6 +1824,8 @@ class ArrangementView(LoopEditing, Studio, ChordEditing, Screensets, TakeEditing
                 self.window.statusBar().showMessage(f"Exported {filename}")
 
     def close_audio(self):
+        self.midi_learn.cancel_learn(silent=True)
+        self.midi_learn._end_gesture()
         self.live_render.cancel()
         self.close_plugins()
         for window in (self.meters, self.tuner, self.typing):

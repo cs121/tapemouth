@@ -78,6 +78,8 @@ class Loaded:
     controls: list = field(default_factory=list)  # {id, name, value, automatable} of every control
     programs: list = field(default_factory=list)  # settings that come with the plug-in
     sidechain: bool = False
+    midi: bool = False
+    outputs: list = field(default_factory=list)
     dropped: bool = False
 
     def __post_init__(self):
@@ -161,7 +163,8 @@ class PluginRack:
             self.process.ask(PLUGIN_DROP, Message().key(key))
             raise ValueError(f"{spec.name} is not {'an instrument' if instrument else 'an effect'}.")
         loaded = Loaded(key, info["latency"], instrument, self.process, controls=info["parameters"],
-                        programs=info["programs"], sidechain=info["sidechain"])
+                        programs=info["programs"], sidechain=info["sidechain"],
+                        midi=info.get("midi", False), outputs=info.get("outputs", []))
         if spec.state:
             loaded.write_state(spec.state)
         elif spec.parameters:  # projects from before plug-ins kept their complete state

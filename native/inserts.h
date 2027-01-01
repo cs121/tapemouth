@@ -4,7 +4,7 @@
 
 inline int effect_latency(int kind, double rate, int oversample) {
     if (kind == kCompressor || kind == kGate) return kDynamicsDelay;
-    if (kind == kLimiter) return LimiterNode::delay(rate);
+    if (kind == kLimiter) return LimiterNode::delay(rate, oversample);
     if (kind == kDrive) return Oversampler::delay(oversample);
     if (kind == kVintageEq || kind == kAmp) return Oversampler::delay(2);
     return kind == kPitch ? PitchNode::delay(rate) : 0;
@@ -17,7 +17,7 @@ inline std::unique_ptr<Node> make_node(int kind, double rate, int option) {
         case kChannelEq: return std::make_unique<ChannelEqNode>(rate);
         case kCompressor: if (option > 1) return std::make_unique<CharacterNode>(rate, option); [[fallthrough]];
         case kGate: return std::make_unique<DynamicsNode>(kind, rate);
-        case kLimiter: return std::make_unique<LimiterNode>(rate);
+        case kLimiter: return std::make_unique<LimiterNode>(rate, option);
         case kTremolo: return std::make_unique<TremoloNode>(rate);
         case kDelay: return std::make_unique<DelayNode>(rate);
         case kDrive: return std::make_unique<DriveNode>(rate, option);
@@ -61,7 +61,9 @@ inline void run_effect(const Effect& effect, float* data, int frames, double fra
             for (size_t i = 0; i < effect.params.size(); ++i) {
                 const Param& p = effect.params[i];
                 double& now = node.value[i];
-                const double goal = p.curve.empty() ? p.value : curve_at(p.curve, frame);
+                const double base = p.curve.empty() && node.live_param_on[i].load(std::memory_order_acquire)
+                    ? node.live_param[i].load(std::memory_order_relaxed) : p.value;
+                const double goal = p.curve.empty() ? base : curve_at(p.curve, frame);
                 const bool near = std::abs(goal - now) <= 1e-4 * (std::abs(goal) + 1e-3);
                 now = at.jumped || !p.curve.empty() || near || node.discrete(static_cast<int>(i)) ? goal : now + (goal - now) * 0.12;
             }
@@ -71,7 +73,9 @@ inline void run_effect(const Effect& effect, float* data, int frames, double fra
                                              [](double f, const IrStep& s) { return f < s.frame; });
                 node.respond((next - 1)->ir);
             }
-            mix = effect.mix.curve.empty() ? effect.mix.value : curve_at(effect.mix.curve, frame);
+            const double mix_base = effect.mix.curve.empty() && node.live_mix_on.load(std::memory_order_acquire)
+                ? node.live_mix.load(std::memory_order_relaxed) : effect.mix.value;
+            mix = effect.mix.curve.empty() ? mix_base : curve_at(effect.mix.curve, frame);
             if (at.jumped) node.mix = mix;
         }
         if (node.dry_delay) {

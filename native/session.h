@@ -61,27 +61,6 @@ struct Reader {
     Param param() { Param p; p.value = real(), p.curve = curve(); return p; }
 };
 
-struct Recording {
-    juce::MemoryMappedFile file;
-    explicit Recording(const std::string& path)
-        : file(juce::File(juce::String::fromUTF8(path.c_str())), juce::MemoryMappedFile::readOnly) {
-        if (!file.getData()) throw std::runtime_error("Cannot open " + path);
-    }
-    const float* data() const { return static_cast<const float*>(file.getData()); }
-    int64_t frames() const { return static_cast<int64_t>(file.getSize() / (2 * sizeof(float))); }
-};
-
-struct Recordings {  // every file is mapped once
-    std::mutex lock;
-    std::map<std::string, std::weak_ptr<Recording>> files;
-    std::shared_ptr<Recording> open(const std::string& path) {
-        const std::scoped_lock guard(lock);
-        auto found = files[path].lock();
-        if (!found) files[path] = found = std::make_shared<Recording>(path);
-        return found;
-    }
-};
-
 // Which plug-in runs on this thread. When the engine crashes, it can tell the application whose fault it was.
 struct Inside {
     static inline thread_local uint64_t plugin = 0;
@@ -97,20 +76,23 @@ struct PluginNode : Node, NoteSink, juce::AudioPlayHead {
     juce::MidiBuffer midi;
     PositionInfo now;
     std::vector<double> turned;
-    int bent = -1, sent[129];  // the last values, so that only changes are sent
+    int bent[16], sent[16][129];  // the last values per channel, so that only changes are sent
     struct Pair { int left = -1, right = -1; } input, side;  // channels of the buffer, equal for a mono bus
-    std::vector<Pair> outputs;
+    std::vector<Pair> outputs, all_outputs;
 
     PluginNode(std::shared_ptr<juce::AudioPluginInstance> instance, uint64_t key, double hz, bool instrument)
         : Node(kPlugin, hz, instrument ? 0 : instance->getLatencySamples()), plugin(std::move(instance)), id(key),
           turned(static_cast<size_t>(plugin->getParameters().size()), -1.0) {
-        std::fill(std::begin(sent), std::end(sent), -1);
+        std::fill(std::begin(bent), std::end(bent), -1);
+        std::fill(&sent[0][0], &sent[0][0] + 16 * 129, -1);
         buffer.setSize(std::max({2, plugin->getTotalNumInputChannels(), plugin->getTotalNumOutputChannels()}), kQuantum);
         midi.ensureSize(4096);
         input = pair(true, 0), side = pair(true, 1);
-        // The other outputs of an instrument join the main one. An effect may use them for its own purposes.
-        for (int bus = 0; bus < (instrument && !pads() ? plugin->getBusCount(false) : 1); ++bus)
-            if (const Pair p = pair(false, bus); p.left >= 0) outputs.push_back(p);
+        for (int bus = 0; bus < plugin->getBusCount(false); ++bus)
+            if (const Pair p = pair(false, bus); p.left >= 0) all_outputs.push_back(p);
+        // The other outputs of an instrument join the main one when not split. An effect may use them for its own purposes.
+        if (instrument && !pads()) outputs = all_outputs;
+        else if (!all_outputs.empty()) outputs.push_back(all_outputs[0]);
     }
     // The Slice Sampler plays every pad on a bus of its own as well. Its main output already contains them.
     bool pads() const { return plugin->getTotalNumOutputChannels() == 34 && plugin->getName() == "Slice Sampler"; }
@@ -150,10 +132,12 @@ struct PluginNode : Node, NoteSink, juce::AudioPlayHead {
         }
     }
     void readPad(int bus, float* x, int n) const override {
-        if (bus < 1 || bus * 2 + 1 >= buffer.getNumChannels() || n > buffer.getNumSamples()) return;
-        for (int c = 0; c < 2; ++c) {
-            const auto* src = buffer.getReadPointer(bus * 2 + c);
-            for (int i = 0; i < n; ++i) x[2 * i + c] = std::isfinite(src[i]) ? src[i] : 0.f;
+        if (bus < 0 || static_cast<size_t>(bus) >= all_outputs.size() || n > buffer.getNumSamples()) return;
+        const Pair& from = all_outputs[static_cast<size_t>(bus)];
+        const float *l = buffer.getReadPointer(from.left), *r = buffer.getReadPointer(from.right);
+        for (int i = 0; i < n; ++i) {
+            x[2 * i] = std::isfinite(l[i]) ? l[i] : 0.f;
+            x[2 * i + 1] = std::isfinite(r[i]) ? r[i] : 0.f;
         }
     }
     void turn(int control, double goal) override {  // only on a change, so that a hand on the control is not fought
@@ -163,20 +147,33 @@ struct PluginNode : Node, NoteSink, juce::AudioPlayHead {
         turned[at] = goal;
         plugin->getParameters()[control]->setValue(static_cast<float>(std::clamp(goal, 0.0, 1.0)));
     }
-    void note(int offset, int pitch, double velocity) override {
-        midi.addEvent(velocity > 0 ? juce::MidiMessage::noteOn(1, pitch, static_cast<float>(velocity))
-                                   : juce::MidiMessage::noteOff(1, pitch), offset);
+    void note(int offset, int pitch, double velocity, int channel = 1) override {
+        const int ch = std::clamp(channel, 1, 16);
+        midi.addEvent(velocity > 0 ? juce::MidiMessage::noteOn(ch, pitch, static_cast<float>(velocity))
+                                   : juce::MidiMessage::noteOff(ch, pitch), offset);
     }
-    void wheel(int offset, double bend) override {
+    void wheel(int offset, double bend, int channel = 1) override {
+        const int ch = std::clamp(channel, 1, 16);
         const int now_at = std::clamp(static_cast<int>(8192 + 8191 * bend), 0, 16383);
-        if (std::exchange(bent, now_at) != now_at) midi.addEvent(juce::MidiMessage::pitchWheel(1, now_at), offset);
+        if (std::exchange(bent[ch - 1], now_at) != now_at) midi.addEvent(juce::MidiMessage::pitchWheel(ch, now_at), offset);
     }
-    void control(int offset, int number, double goal) override {
+    void control(int offset, int number, double goal, int channel = 1) override {
+        const int ch = std::clamp(channel, 1, 16);
         const int now_at = std::clamp(static_cast<int>(std::lround(127 * goal)), 0, 127);
-        if (std::exchange(sent[number], now_at) == now_at) return;
-        midi.addEvent(number == 128 ? juce::MidiMessage::channelPressureChange(1, now_at) : juce::MidiMessage::controllerEvent(1, number, now_at), offset);
+        if (std::exchange(sent[ch - 1][number], now_at) == now_at) return;
+        midi.addEvent(number == 128 ? juce::MidiMessage::channelPressureChange(ch, now_at) : juce::MidiMessage::controllerEvent(ch, number, now_at), offset);
     }
-    void silence() override { midi.addEvent(juce::MidiMessage::allNotesOff(1), 0); }
+    void poly_pressure(int offset, int note, double pressure, int channel = 1) override {
+        const int ch = std::clamp(channel, 1, 16);
+        midi.addEvent(juce::MidiMessage::aftertouchChange(
+                          ch, std::clamp(note, 0, 127),
+                          std::clamp(static_cast<int>(std::lround(pressure * 127)), 0, 127)),
+                      offset);
+    }
+    void silence() override {
+        waiting = 0;
+        for (int ch = 1; ch <= 16; ++ch) midi.addEvent(juce::MidiMessage::allNotesOff(ch), 0);
+    }
     void clock(double bpm, double beat, const Meter& meter, double seconds, bool rolling) override {
         now.setBpm(bpm), now.setPpqPosition(beat), now.setTimeInSeconds(seconds), now.setIsPlaying(rolling);
         now.setTimeInSamples(static_cast<int64_t>(std::llround(seconds * rate)));
@@ -271,7 +268,9 @@ struct Instance {
         auto result = std::make_shared<Events>();
         std::vector<std::shared_ptr<Recording>> files;
         for (auto n = in.count(8); n--;) files.push_back(recordings.open(in.text()));
-        auto list = in.list<Event>();
+        auto wire = in.list<WireEvent>();
+        std::vector<Event> list(wire.size());
+        for (size_t i = 0; i < wire.size(); ++i) static_cast<WireEvent&>(list[i]) = wire[i];
         for (size_t n = in.count(24); n--;) {
             Control c;
             c.origin = in.whole(), c.bend = in.curve(), c.depth = in.curve(), c.level = in.curve();
@@ -285,16 +284,27 @@ struct Instance {
         for (Event& e : list) {
             int64_t index;  // travels in the place of the pointer: file number and first frame
             std::memcpy(&index, &e.audio, sizeof(index));
+            if (e.rate == 0.0) e.rate = 1.0;
             if (e.start < start || e.frames < 0 || e.gate < 0 || e.pitch < 0 || e.pitch > 127 ||
-                e.control < 0 || e.control > static_cast<int64_t>(result->controls.size()) || e.cut < 0)
+                e.control < 0 || e.control > static_cast<int64_t>(result->controls.size()) || e.cut < 0 ||
+                e.source_frames < 0 || !(e.rate >= 0.125 && e.rate <= 4.0))
                 throw std::runtime_error("Invalid event");
+            const int64_t avail = e.source_frames > 0 ? e.source_frames : e.frames;
+            e.source_frames = avail;
             start = e.start, reach = e.reach = std::max(reach, e.start + e.frames);
             e.audio = nullptr;
+            e.stream = nullptr;
+            e.stream_offset = 0;
             if (index < 0) continue;
             const auto file = static_cast<size_t>(index >> 40);
             const int64_t first = index & ((int64_t(1) << 40) - 1);
-            if (file >= files.size() || first + e.frames > files[file]->frames()) throw std::runtime_error("Event leaves its recording");
-            e.audio = files[file]->data() + 2 * first;
+            if (file >= files.size() || first + avail > files[file]->frames()) throw std::runtime_error("Event leaves its recording");
+            if (const float* ram = files[file]->data()) {
+                e.audio = ram + 2 * first;
+            } else {
+                e.stream = files[file]->stream.get();
+                e.stream_offset = first;
+            }
         }
         result->list = std::move(list);
         for (auto& f : files) result->keep.push_back(std::move(f));
@@ -321,9 +331,8 @@ struct Instance {
         const auto id = in.id();
         auto map = std::make_shared<SampleMap>();
         std::vector<std::shared_ptr<Recording>> files;
-        for (auto n = in.count(8); n--;) files.push_back(recordings.open(in.text()));
+        for (auto n = in.count(8); n--;) files.push_back(recordings.open(in.text(), true));
         map->zones = in.list<Zone>();
-        float sum = 0;
         for (size_t i = 0; i < map->zones.size(); ++i) {
             Zone& z = map->zones[i];
             int64_t file;
@@ -335,10 +344,7 @@ struct Instance {
                 z.loop_fade <= std::max(0.0, z.loop_end - z.loop_start) && z.rate >= 1000 && z.turns >= 0 && z.release > 0 && z.full > 0 && z.low_key >= 0;
             if (!fits) throw std::runtime_error("Invalid sample zone");
             for (int key = static_cast<int>(z.low_key); key <= std::min(127, static_cast<int>(z.high_key)); ++key) map->keys[key].push_back(static_cast<int>(i));
-            // The beginning of every recording stays in memory, so that a key sounds at once.
-            for (auto k = static_cast<int64_t>(z.start); k < std::min(static_cast<int64_t>(z.end), static_cast<int64_t>(z.start) + 16384); k += 512) sum += z.audio[2 * k];
         }
-        touched = sum;
         for (auto& f : files) map->keep.push_back(std::move(f));
         const std::scoped_lock guard(lock);
         maps[id] = std::move(map);
@@ -346,14 +352,12 @@ struct Instance {
 
     void read_table(Reader& in) {
         const auto id = in.id();
-        auto file = recordings.open(in.text());
+        auto file = recordings.open(in.text(), true);
         auto table = std::make_shared<Wavetable>();
         table->frames = static_cast<int>(2 * file->frames() / (int64_t(kTableLevels) * kTableSize));
         if (table->frames < 1 || table->frames > 256) throw std::runtime_error("Invalid wavetable");
-        float sum = 0;
         table->data = file->data();
-        for (int64_t i = 0; i < 2 * file->frames(); i += 1024) sum += table->data[i];
-        touched = sum, table->keep = std::move(file);
+        table->keep = std::move(file);
         const std::scoped_lock guard(lock);
         tables[id] = std::move(table);
     }
@@ -389,9 +393,10 @@ struct Instance {
         e.kind = in.integer();
         const int option = in.integer();
         const auto plugin = in.id();
-        e.key = in.integer(), e.delay = in.integer(), e.key_delay = in.integer(), e.latency = in.integer();
-        if (e.key >= static_cast<int>(tracks) || e.key < -1 || e.delay < 0 || e.delay > 8000 || e.key_delay < 0 ||
-            e.key_delay > 16000 || option < 0 || option > 65536) throw std::runtime_error("Invalid effect");
+        e.key = in.integer(), e.delay = in.integer(), e.key_delay = in.integer(), e.latency = in.integer(), e.midi = in.integer();
+        if (e.key >= static_cast<int>(tracks) || e.key < -1 || e.midi >= static_cast<int>(tracks) || e.midi < -1 ||
+            e.delay < 0 || e.delay > kMaxEffectDelay || e.key_delay < 0 ||
+            e.key_delay > kMaxRouteDelay || option < 0 || option > 65536) throw std::runtime_error("Invalid effect");
         e.mix = in.param();
         for (auto n = in.count(16); n--;) e.params.push_back(in.param());
         if (e.params.size() > kMaxParams) throw std::runtime_error("Too many parameters");
@@ -406,10 +411,13 @@ struct Instance {
         }
         for (auto n = in.count(16); n--;) e.children.push_back(read_effect(in, g, tracks, depth + 1));
         if (e.kind == kPlugin) e.steers = read_steers(in);
-        static constexpr int kNeeded[] = {3, 4, 41, 7, 7, 3, 2, 3, 2, 1, 3, 3, 1, 1, 1, 1, 0, 0, 8, 7, 8, 14, 3, 3, 8, 6};
+        static constexpr int kNeeded[] = {3, 4, 57, 7, 7, 3, 2, 3, 2, 1, 3, 3, 1, 1, 1, 1, 0, 0, 8, 7, 8, 14, 3, 3, 8, 6, 5};
         if (e.kind < 0 || e.kind >= kKinds || static_cast<int>(e.params.size()) < kNeeded[e.kind] ||
             (e.kind == kDrive && option != 1 && option != 2 && option != 4 && option != 8)) throw std::runtime_error("Invalid effect settings");
         auto owned = node(id, e.kind, option, plugin);
+        if (e.kind == kAmp && !e.irs.empty())
+            if (auto* amp = dynamic_cast<AmpNode*>(owned.get())) amp->enable_ir();
+        if (e.delay > 0 && owned->held.data.empty()) throw std::runtime_error("Invalid effect");
         e.node = owned.get();
         g.keep.push_back(std::move(owned));
         return e;
@@ -429,6 +437,9 @@ struct Instance {
             c.events = found->second;
         }
         c.source = in.integer();
+        c.midi_channel = std::clamp(in.integer(), 1, 16);
+        c.output_pair = in.integer();
+        if (c.output_pair < -1 || c.output_pair > 30) throw std::runtime_error("Invalid output pair");
         const auto synth = in.list<double>();
         if (synth.size() == kSynthFields) std::memcpy(&c.synth, synth.data(), sizeof(Synth));
         else throw std::runtime_error("Invalid instrument");
@@ -461,13 +472,13 @@ struct Instance {
         for (auto n = in.count(24); n--;) {
             Route r{};
             r.bus = in.integer(), r.delay = in.integer(), r.level = in.real(), r.early = in.flag();
-            if (r.bus < 0 || r.bus >= static_cast<int>(buses) || r.delay < 0 || r.delay > 16000) throw std::runtime_error("Invalid route");
+            if (r.bus < 0 || r.bus >= static_cast<int>(buses) || r.delay < 0 || r.delay > kMaxRouteDelay) throw std::runtime_error("Invalid route");
             c.routes.push_back(r);
         }
         for (auto n = in.count(16); n--;) {
             Feed f{};
             f.track = in.integer(), f.delay = in.integer();
-            if (f.track < 0 || f.track >= static_cast<int>(tracks) || f.delay < 0 || f.delay > 16000) throw std::runtime_error("Invalid feed");
+            if (f.track < 0 || f.track >= static_cast<int>(tracks) || f.delay < 0 || f.delay > kMaxRouteDelay) throw std::runtime_error("Invalid feed");
             c.feeds.push_back(f);
         }
         c.latency = in.whole(), c.left = in.real(), c.right = in.real();
@@ -506,12 +517,15 @@ struct Instance {
         for (size_t i = 0; i < tracks; ++i) g->tracks.push_back(read_channel(in, *g, tracks, buses));
         for (size_t i = 0; i < tracks; ++i) {
             auto& channel = g->tracks[i];
-            if (channel.source != 2 || channel.feeds.size() != 16) continue;
+            if (channel.source != 2 || channel.feeds.empty()) continue;
             const auto* node = dynamic_cast<const PluginNode*>(channel.plugin);
-            if (!node || !node->pads()) continue;  // older stereo-only builds
+            if (!node) continue;
+            const bool is_pads = node->pads();
+            const size_t available = is_pads ? 16 : std::min<size_t>(16, node->all_outputs.size());
+            if (available <= 1 || channel.feeds.size() != available) continue;
             channel.split = true;
             g->split_instruments.push_back(int(i));
-            int bus = 1;
+            int bus = is_pads ? 1 : 0;
             for (const auto& feed : channel.feeds) {
                 auto& strip = g->tracks[size_t(feed.track)];
                 strip.pad_source = channel.plugin;
@@ -547,10 +561,42 @@ struct Instance {
         }
     }
 
+    // Apply lock-free live overrides for strip gains and insert scalar parameters without rebuilding the graph.
+    void patch(Reader& in) {
+        const std::scoped_lock guard(lock);
+        for (auto n = in.count(24); n--;) {
+            const auto strip_id = in.id();
+            const double left = in.real(), right = in.real();
+            if (const auto found = strips.find(strip_id); found != strips.end()) {
+                if (auto strip = found->second.lock()) strip->set_live_gain(left, right);
+            }
+        }
+        for (auto n = in.count(24); n--;) {
+            const auto node_id = in.id();
+            const bool has_mix = in.flag();
+            const double mix = in.real();
+            const auto param_count = in.count(16);
+            std::shared_ptr<Node> node;
+            if (const auto found = nodes.find(node_id); found != nodes.end()) node = found->second.lock();
+            if (node && has_mix) {
+                node->live_mix.store(mix, std::memory_order_relaxed);
+                node->live_mix_on.store(true, std::memory_order_release);
+            }
+            for (size_t i = 0; i < param_count; ++i) {
+                const int idx = in.integer();
+                const double val = in.real();
+                if (node && idx >= 0 && idx < kMaxParams) {
+                    node->live_param[idx].store(val, std::memory_order_relaxed);
+                    node->live_param_on[idx].store(true, std::memory_order_release);
+                }
+            }
+        }
+    }
+
     void command(Reader& in) {
         const std::scoped_lock guard(lock);
         Command c;
-        c.type = static_cast<Command::Type>(std::clamp(in.integer(), 0, 4));
+        c.type = static_cast<Command::Type>(std::clamp(in.integer(), 0, 5));
         const auto strip = strips[in.id()].lock();
         c.pitch = std::clamp(in.integer(), 0, 127), c.key = in.whole(), c.frames = in.whole(), c.wait = std::max<int64_t>(0, in.whole());
         c.velocity = in.real(), c.gain = in.real(), c.right = in.real(), c.release = in.real(), c.bend = in.real(), c.depth = in.real();
@@ -559,9 +605,8 @@ struct Instance {
         c.articulation = in.whole();
         c.strip = strip.get();
         if (c.type == Command::SampleOn) {
-            auto file = recordings.open(path);
+            auto file = recordings.open(path, true);
             c.audio = file->data(), c.frames = file->frames();
-            for (int64_t i = 0; i < 2 * c.frames; i += 1024) touched += c.audio[i];
             Reading reading{};
             if (engine) engine->read(reading);
             for (auto it = live.begin(); it != live.end();)  // nothing rings longer than a minute
@@ -573,37 +618,25 @@ struct Instance {
         if (engine && strip) engine->commands.push(c);
     }
 
-    volatile float touched = 0;
-
-    // Read what sounds soon, so that the audio thread never waits for the disk.
+    // Fill streaming ring buffers ahead of the playhead so the audio thread never touches the disk.
     void prefetch(const Graph& g, int64_t position, int64_t length) {
-        float sum = 0;
         for (const auto& t : g.tracks) {
             if (!t.events) continue;
             const auto& list = t.events->list;
             auto e = std::upper_bound(list.begin(), list.end(), position, [](int64_t at, const Event& x) { return at < x.reach; });
             for (; e != list.end() && e->start < position + length; ++e) {
-                if (!e->audio) continue;
-                const auto first = std::max(position, e->start) - e->start, last = std::min(position + length, e->start + e->frames) - e->start;
-                for (auto i = first; i < last; i += 512) sum += e->audio[2 * i];
+                if (!e->stream) continue;
+                const auto first = std::max(position, e->start) - e->start;
+                const auto last = std::min(position + length, e->start + e->frames) - e->start;
+                const double speed = e->rate > 0 ? e->rate : 1.0;
+                const int64_t src_limit = e->source_frames > 0 ? e->source_frames : e->frames;
+                const int64_t margin = e->stretch_mode == 1 ? 4096 : 4;
+                const int64_t src_first = std::max<int64_t>(0, static_cast<int64_t>(std::floor(first * speed)) - 2);
+                const int64_t src_last = std::min<int64_t>(src_limit, static_cast<int64_t>(std::ceil(last * speed)) + margin);
+                if (src_last > src_first)
+                    const_cast<StreamReader*>(e->stream)->ensure_range(e->stream_offset + src_first, src_last - src_first);
             }
         }
-        touched = sum;
-    }
-
-    // Bring the rest of the sampler's recordings into memory, a part at a time.
-    void warm(const Graph& g) {
-        int64_t left = 24 << 20;
-        float sum = 0;
-        for (const auto& t : g.tracks) {
-            auto* map = const_cast<SampleMap*>(t.samples);
-            while (map && left > 0 && map->warm < map->keep.size()) {
-                const auto* file = static_cast<const Recording*>(map->keep[map->warm].get());
-                for (int64_t i = 0; i < 2 * file->frames(); i += 1024) sum += file->data()[i];
-                left -= 8 * file->frames(), ++map->warm;
-            }
-        }
-        touched = sum;
     }
 
     void look_ahead() {
@@ -616,7 +649,6 @@ struct Instance {
             engine->read(reading);
             collect();
         }
-        if (g) warm(*g);
         if (!g || !reading.playing) return;
         prefetch(*g, reading.position, 3 * rate);
         if (reading.loop) prefetch(*g, reading.first, rate);

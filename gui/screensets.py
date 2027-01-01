@@ -7,12 +7,14 @@ from services.storage import atomic_write
 SWITCHES = ("library_toggle", "inspector_toggle", "browser_toggle", "automation_toggle")
 
 
-class Screensets:
-    screenset = 1
+class ScreensetController:
+    def __init__(self, view):
+        self.view = view
+        self.screenset = 1
 
     @property
     def screenset_path(self):
-        return self.window.workstation.root / "screensets.json"
+        return self.view.window.workstation.root / "screensets.json"
 
     def load_screensets(self):
         try:
@@ -22,14 +24,16 @@ class Screensets:
         return layouts if isinstance(layouts, dict) else {}
 
     def layout_state(self):
-        if (panel := self.current_panel()) is not None:
-            self.panel_heights[panel] = self.bottom.height()
-        return {"panel": panel, "heights": dict(self.panel_heights),
-                "switches": {name: getattr(self, name).isChecked() for name in SWITCHES},
-                "global_tracks": self.timeline.global_tracks, "scale": self.timeline.scale, "lane": self.timeline.lane}
+        view = self.view
+        if (panel := view.current_panel()) is not None:
+            view.panel_heights[panel] = view.bottom.height()
+        return {"panel": panel, "heights": dict(view.panel_heights),
+                "switches": {name: getattr(view, name).isChecked() for name in SWITCHES},
+                "global_tracks": view.timeline.global_tracks, "scale": view.timeline.scale, "lane": view.timeline.lane}
 
     def recall_screenset(self, number):
         """Keep the present layout under its number and open another. An unused number starts with the present layout."""
+        view = self.view
         layouts = self.load_screensets()
         layouts[str(self.screenset)] = self.layout_state()
         layout = layouts.setdefault(str(number), layouts[str(self.screenset)])
@@ -37,22 +41,26 @@ class Screensets:
         try:
             atomic_write(self.screenset_path, json.dumps(layouts, indent=1).encode())
         except OSError as exc:
-            self.window.fail(str(exc))
+            view.window.fail(str(exc))
             return
         try:
             self.apply_layout(layout)
         except (KeyError, TypeError, ValueError, AttributeError):
-            self.window.fail(f"Screenset {number} is damaged and was not opened.")
+            view.window.fail(f"Screenset {number} is damaged and was not opened.")
             return
-        self.window.statusBar().showMessage(f"Screenset {number}")
+        view.window.statusBar().showMessage(f"Screenset {number}")
 
     def apply_layout(self, layout):
+        view = self.view
         for name in SWITCHES:
-            if getattr(self, name).isChecked() != layout["switches"][name]:
-                getattr(self, name).click()
-        self.panel_heights |= {name: int(height) for name, height in layout["heights"].items() if name in self.panels}
-        self.show_panel(layout["panel"] if layout["panel"] in self.panels else None)
-        self.timeline.global_tracks = bool(layout["global_tracks"])
-        self.timeline.set_scale(float(layout["scale"]))
-        self.timeline.set_lane(int(layout["lane"]))
-        self.refresh()
+            if getattr(view, name).isChecked() != layout["switches"][name]:
+                getattr(view, name).click()
+        view.panel_heights |= {name: int(height) for name, height in layout["heights"].items() if name in view.panels}
+        view.show_panel(layout["panel"] if layout["panel"] in view.panels else None)
+        view.timeline.global_tracks = bool(layout["global_tracks"])
+        view.timeline.set_scale(float(layout["scale"]))
+        view.timeline.set_lane(int(layout["lane"]))
+        view.refresh()
+
+
+Screensets = ScreensetController

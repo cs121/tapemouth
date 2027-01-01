@@ -12,7 +12,7 @@ enum Kind {
     kWidth, kShimmer, kConvolution, kPitch, kRack, kPlugin, kReverb, kVintageEq, kStereoDelay, kMultiband, kDeEsser,
     kTransient, kAutoFilter, kAmp, kRotary, kKinds
 };
-constexpr int kMaxParams = 48;
+constexpr int kMaxParams = 64;
 constexpr int kQuantum = 128;  // longest block the engine works on
 constexpr int kDynamicsDelay = kBlock + kBlock / 2;
 
@@ -39,12 +39,22 @@ struct Node {
     int64_t count = 0;
     bool fresh = true;
     double value[kMaxParams]{}, mix = 0;
+    std::atomic<bool> live_param_on[kMaxParams]{};
+    std::atomic<double> live_param[kMaxParams]{};
+    std::atomic<bool> live_mix_on{false};
+    std::atomic<double> live_mix{1.0};
     Ring dry, held;  // for the dry signal and for waiting on a side chain
     int dry_delay = 0;
 
+    void clear_live() {
+        live_mix_on.store(false, std::memory_order_relaxed);
+        for (int i = 0; i < kMaxParams; ++i) live_param_on[i].store(false, std::memory_order_relaxed);
+    }
+
     Node(int kind, double rate, int latency = 0) : kind(kind), rate(rate), dry_delay(latency) {
         if (latency) dry.resize(latency + 2 * kQuantum);
-        held.resize(8192);
+        if (kind == kCompressor || kind == kGate || kind == kAutoFilter || kind == kPlugin)
+            held.resize(kHeldRing);
     }
     virtual ~Node() { delete scope.load(); }
     std::atomic<Scope*> scope{nullptr};
@@ -92,32 +102,85 @@ struct FilterNode : Node {
     void run(float* x, int n, const float*) override { state.run(filter, x, n); }
 };
 
-// Parameters: output gain, then shape, enabled, frequency, gain and q of eight bands.
+// Parameters: output gain, then shape, enabled, frequency, gain, q, dynamic_db, threshold of eight bands.
 struct ChannelEqNode : Node {
-    Biquad filters[8];
-    bool on[8]{}, twice[8]{};
-    BiquadState states[8][2];
+    Biquad filters[8], det_filters[8];
+    Shape shapes[8]{};
+    bool on[8]{}, twice[8]{}, dynamic[8]{};
+    BiquadState states[8][2], det_states[8];
+    double base_freq[8]{}, base_gain[8]{}, base_q[8]{}, dyn_range[8]{}, dyn_thresh[8]{};
+    double env[8]{}, dyn_amount[8]{};
     double gain = 1;
     explicit ChannelEqNode(double rate) : Node(kChannelEq, rate) {}
-    bool discrete(int index) const override { return index && (index - 1) % 5 < 2; }
+    bool discrete(int index) const override { return index && (index - 1) % 7 < 2; }
     void update(const double* p, Moment) override {
         gain = from_db(p[0]);
         for (int b = 0; b < 8; ++b) {
-            const double* q = p + 1 + 5 * b;
+            const double* q = p + 1 + 7 * b;
             const auto shape = static_cast<Shape>(static_cast<int>(q[0]));
+            shapes[b] = shape;
             twice[b] = shape == Shape::Lowpass || shape == Shape::Highpass;
-            const bool active = q[1] > 0.5 && (twice[b] || q[3] != 0);
-            if (active && !on[b]) states[b][0] = states[b][1] = {};
+            base_freq[b] = q[2];
+            base_gain[b] = q[3];
+            base_q[b] = q[4];
+            dyn_range[b] = q[5];
+            dyn_thresh[b] = q[6];
+            dynamic[b] = !twice[b] && std::abs(dyn_range[b]) > 0.01;
+            const bool active = q[1] > 0.5 && (twice[b] || base_gain[b] != 0 || dynamic[b]);
+            if (active && !on[b]) {
+                states[b][0] = states[b][1] = {};
+                det_states[b] = {};
+                env[b] = 0;
+                dyn_amount[b] = 0;
+            }
             on[b] = active;
-            if (active) filters[b] = Biquad::design(shape, q[2], rate, q[4], q[3]);
+            if (active) {
+                const double eff_gain = dynamic[b] ? std::clamp(base_gain[b] + dyn_amount[b], -24.0, 24.0) : base_gain[b];
+                filters[b] = Biquad::design(shape, base_freq[b], rate, base_q[b], eff_gain);
+                if (dynamic[b]) {
+                    const Shape det_shape = shape == Shape::Lowshelf ? Shape::Lowpass
+                        : shape == Shape::Highshelf ? Shape::Highpass : Shape::Peak;
+                    // For shelf detectors use unity-gain LP/HP; for peak use bandpass-like peak detector.
+                    if (det_shape == Shape::Peak)
+                        det_filters[b] = Biquad::design(Shape::Peak, base_freq[b], rate, std::max(0.7, base_q[b]), 6.0);
+                    else
+                        det_filters[b] = Biquad::design(det_shape, base_freq[b], rate, 0.707);
+                }
+            }
         }
     }
     void run(float* x, int n, const float*) override {
+        double worst_cut = 0.0;
+        const double att = 1.0 - std::exp(-static_cast<double>(n) / (rate * 0.008));
+        const double rel = 1.0 - std::exp(-static_cast<double>(n) / (rate * 0.090));
         for (int b = 0; b < 8; ++b) {
             if (!on[b]) continue;
+            if (dynamic[b]) {
+                double sq = 0.0;
+                for (int i = 0; i < n; ++i) {
+                    const double dl = det_states[b].tick(det_filters[b], 0, x[2 * i]);
+                    const double dr = det_states[b].tick(det_filters[b], 1, x[2 * i + 1]);
+                    const double m = std::max(std::abs(dl), std::abs(dr));
+                    sq += m * m;
+                }
+                const double rms = std::sqrt(sq / std::max(1, n));
+                const double coeff = rms > env[b] ? att : rel;
+                env[b] += coeff * (rms - env[b]);
+                const double db = 20.0 * std::log10(std::max(env[b], 1e-6));
+                const double over = std::max(0.0, db - dyn_thresh[b]);
+                const double ratio = std::clamp(over / 18.0, 0.0, 1.0);
+                const double target_dyn = dyn_range[b] * ratio;
+                if (std::abs(target_dyn - dyn_amount[b]) > 0.02) {
+                    dyn_amount[b] = target_dyn;
+                    const double eff_gain = std::clamp(base_gain[b] + dyn_amount[b], -24.0, 24.0);
+                    filters[b] = Biquad::design(shapes[b], base_freq[b], rate, base_q[b], eff_gain);
+                }
+                if (dyn_amount[b] < worst_cut) worst_cut = dyn_amount[b];
+            }
             states[b][0].run(filters[b], x, n);
             if (twice[b]) states[b][1].run(filters[b], x, n);
         }
+        reduce(0, worst_cut, n);
         if (gain != 1) for (int i = 0; i < 2 * n; ++i) x[i] = static_cast<float>(x[i] * gain);
     }
 };
@@ -172,37 +235,118 @@ struct DynamicsNode : Node {
     }
 };
 
-// Look-ahead brickwall limiter. Parameters: input gain, ceiling, release.
+// Forward declaration: Oversampler is defined below Drive/Delay helpers.
+struct Oversampler;
+
+// Look-ahead brickwall limiter with optional 4x true-peak oversampling. Parameters: input gain, ceiling, release.
 struct LimiterNode : Node {
-    int window, size;
+    int window, size, factor;
     double drive = 1, ceiling = 1, release = 0, slow = 0, sum = 0;
     std::vector<double> need, low, gains;  // rings over the look-ahead
     std::vector<int64_t> queue;            // frames whose need can still become the minimum
     int64_t first = 0, last = 0, at = 0;
     Ring input;
     double block[kBlock]{}, ready[kBlock];
+    // Inline polyphase 4x true-peak detector / clipper state (allocated once in constructor when factor > 1).
+    std::vector<float> tp_taps, tp_phases[8], tp_up, tp_down;
+    int64_t tp_at = 0;
+    int64_t det_at = 0;
+    std::vector<float> det_up;
 
     static int width(double rate) { return std::max(3, static_cast<int>(std::nearbyint(rate * 0.003))) | 1; }
-    static int delay(double rate) { return width(rate) - 1 + kBlock; }
+    static int delay(double rate, int oversample = 1) { return width(rate) - 1 + kBlock + (oversample > 1 ? 20 : 0); }
 
-    explicit LimiterNode(double rate) : Node(kLimiter, rate, delay(rate)), window(width(rate)), size(1) {
+    static float tp_dot(const float* a, const float* b, int n) {
+        int i = 0;
+        float s = 0;
+#if defined(__SSE2__) || defined(_M_X64)
+        __m128 lo = _mm_setzero_ps(), hi = lo;
+        for (; i + 8 <= n; i += 8) {
+            lo = _mm_add_ps(lo, _mm_mul_ps(_mm_loadu_ps(a + i), _mm_loadu_ps(b + i)));
+            hi = _mm_add_ps(hi, _mm_mul_ps(_mm_loadu_ps(a + i + 4), _mm_loadu_ps(b + i + 4)));
+        }
+        alignas(16) float part[4];
+        _mm_store_ps(part, _mm_add_ps(lo, hi));
+        s = part[0] + part[1] + part[2] + part[3];
+#endif
+        for (; i < n; ++i) s += a[i] * b[i];
+        return s;
+    }
+
+    explicit LimiterNode(double rate, int oversample = 1)
+        : Node(kLimiter, rate, delay(rate, oversample)), window(width(rate)), size(1),
+          factor(oversample > 1 ? 4 : 1) {
         while (size < window + 2 * kBlock) size *= 2;
         need.assign(size, 1), low.assign(size, 1), queue.assign(size, 0), sum = window;
-        input.resize(delay(rate) + 2 * kBlock);
+        input.resize(width(rate) - 1 + kBlock + 2 * kBlock);
         std::fill_n(ready, kBlock, 1.0);
+        if (factor > 1) {
+            const int half = 10 * factor;
+            auto bessel = [](double x) {
+                double s = 1, term = 1;
+                for (int k = 1; k < 40; ++k) term *= x * x / (4.0 * k * k), s += term;
+                return s;
+            };
+            std::vector<double> h(2 * half + 1);
+            double total = 0;
+            for (int k = 0; k <= 2 * half; ++k) {
+                const double t = static_cast<double>(k - half) / factor, r = static_cast<double>(k - half) / half;
+                h[k] = (t == 0 ? 1 : std::sin(kPi * t) / (kPi * t)) * bessel(5 * std::sqrt(1 - r * r));
+                total += h[k];
+            }
+            for (double v : h) tp_taps.push_back(static_cast<float>(v / total));
+            for (int p = 0; p < factor; ++p)
+                for (int k = p; k <= 2 * half; k += factor)
+                    tp_phases[p].insert(tp_phases[p].begin(), tp_taps[k] * static_cast<float>(factor));
+            tp_up.assign(2 * 2 * 32, 0.f);
+            det_up.assign(2 * 2 * 32, 0.f);
+            tp_down.assign(2 * 2 * 256, 0.f);
+        }
     }
     void update(const double* p, Moment) override {
         drive = from_db(p[0]), ceiling = from_db(p[1]), release = pole(p[2], rate);
     }
     void run(float* x, int n, const float*) override {
-        const int offset = static_cast<int>(count % kBlock), wait = delay(rate);
+        const int offset = static_cast<int>(count % kBlock), wait = width(rate) - 1 + kBlock;
         for (int i = 0; i < n; ++i) {
             float driven[2] = {static_cast<float>(x[2 * i] * drive), static_cast<float>(x[2 * i + 1] * drive)};
-            block[offset + i] = std::min(1.0, ceiling / std::max<double>(std::max(std::abs(driven[0]), std::abs(driven[1])), 1e-9));
+            double peak = std::max(std::abs(driven[0]), std::abs(driven[1]));
+            if (factor > 1) {
+                for (int c = 0; c < 2; ++c) {
+                    float* u = &det_up[c * 64];
+                    u[det_at & 31] = u[(det_at & 31) + 32] = driven[c];
+                    const float* recent = u + (det_at & 31) + 32;
+                    for (int p = 0; p < factor; ++p) {
+                        const int cnt = static_cast<int>(tp_phases[p].size());
+                        peak = std::max(peak, static_cast<double>(std::abs(tp_dot(tp_phases[p].data(), recent - cnt + 1, cnt))));
+                    }
+                }
+                ++det_at;
+            }
+            block[offset + i] = std::min(1.0, ceiling / std::max<double>(peak, 1e-9));
             input.push(driven);
             const float* past = input.back(wait);
-            for (int c = 0; c < 2; ++c)
-                x[2 * i + c] = static_cast<float>(std::clamp(past[c] * ready[offset + i], -ceiling, ceiling));
+            if (factor > 1) {
+                for (int c = 0; c < 2; ++c) {
+                    const float val = static_cast<float>(past[c] * ready[offset + i]);
+                    float* u = &tp_up[c * 64];
+                    float* d = &tp_down[c * 512];
+                    u[tp_at & 31] = u[(tp_at & 31) + 32] = val;
+                    const float* recent = u + (tp_at & 31) + 32;
+                    const int length = static_cast<int>(tp_taps.size());
+                    for (int p = 0; p < factor; ++p) {
+                        const int cnt = static_cast<int>(tp_phases[p].size());
+                        const float s = tp_dot(tp_phases[p].data(), recent - cnt + 1, cnt);
+                        const int64_t slot = (tp_at * factor + p) & 255;
+                        d[slot] = d[slot + 256] = static_cast<float>(std::clamp(static_cast<double>(s), -ceiling, ceiling));
+                        if (p == 0) x[2 * i + c] = tp_dot(tp_taps.data(), d + slot + 256 - length + 1, length);
+                    }
+                }
+                ++tp_at;
+            } else {
+                for (int c = 0; c < 2; ++c)
+                    x[2 * i + c] = static_cast<float>(std::clamp(past[c] * ready[offset + i], -ceiling, ceiling));
+            }
         }
         if (offset + n < kBlock) return;
         const double lowest = 20 * std::log10(*std::min_element(block, block + kBlock));

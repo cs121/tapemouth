@@ -7,7 +7,7 @@ from threading import Timer
 from audio.engine_effects import identity
 from audio.engine_graph import CONTROLLERS, EventList, drum_files
 from audio.engine_process import EngineError
-from audio.engine_session import ALL_OFF, NOTE_OFF, NOTE_ON, SAMPLE_ON, WHEEL
+from audio.engine_session import ALL_OFF, NOTE_OFF, NOTE_ON, POLY_PRESSURE, SAMPLE_ON, WHEEL
 from audio.instruments import BEND_RANGE
 from audio.sampler import MAPS
 from audio.stream_cache import cache_for
@@ -55,6 +55,11 @@ class LiveInstrument:
             self.send(WHEEL, bend=BEND_RANGE * self.wheels["pitch_bend"], gain=self.wheels["expression"] ** 2,
                       depth=min(1.0, sum(self.wheels[name] for name in ("modulation", "aftertouch", "breath"))),
                       key=CONTROLLERS.get(name, 0), velocity=value)
+
+    def poly_pressure(self, pitch, value):
+        """Per-note polyphonic aftertouch (0..1). Also called on the MIDI thread."""
+        if self.session is not None and self.strip is not None and 0 <= pitch <= 127:
+            self.send(POLY_PRESSURE, pitch=pitch, velocity=max(0.0, min(1.0, float(value))))
 
     # ------------------------------------------------------------------- notes
     @staticmethod

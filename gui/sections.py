@@ -94,31 +94,38 @@ def rearrange(model, action, first, last):
     model.chords = [chord.model_copy(update={"beat": beat}) for beat, chord in chords if chord is not None]
 
 
-class SectionEditing:
-    """Mixin of the arrangement view. A section is the cycle range."""
+class SectionController:
+    """Controller for ArrangementView. A section is the cycle range."""
+
+    def __init__(self, view):
+        self.view = view
 
     def edit_section(self, action):
-        bounds = self.timeline.time_range
+        view = self.view
+        bounds = view.timeline.time_range
         if bounds is None:
-            self.window.fail("Drag a cycle range in the ruler first. It marks the section.")
+            view.window.fail("Drag a cycle range in the ruler first. It marks the section.")
             return
         first, last = bounds
-        draft = self.model.model_copy(deep=True)
+        draft = view.model.model_copy(deep=True)
         try:
             rearrange(draft, action, first, last)
         except ValueError as exc:
-            self.window.fail(str(exc))
+            view.window.fail(str(exc))
             return
 
         def apply():
             for name in ("bpm", "bpm_ramp", "numerator", "denominator", "tempos", "meters", "markers", "chords"):
-                setattr(self.model, name, getattr(draft, name))
-            for track, changed in zip(self.model.tracks, draft.tracks):
+                setattr(view.model, name, getattr(draft, name))
+            for track, changed in zip(view.model.tracks, draft.tracks):
                 for name in ("clips", "volume", "pan_points", "effects", "plugin_instrument"):
                     setattr(track, name, getattr(changed, name))
-            self.set_selection((self.selection[0], -1), set())
+            view.set_selection((view.selection[0], -1), set())
             if action == "repeat":  # the copy can be repeated at once
-                self.timeline.time_range = last, 2 * last - first
+                view.timeline.time_range = last, 2 * last - first
 
-        self.change(apply)
-        self.window.statusBar().showMessage({"repeat": "Section repeated", "silence": "Silence inserted", "cut": "Section removed"}[action])
+        view.change(apply)
+        view.window.statusBar().showMessage({"repeat": "Section repeated", "silence": "Silence inserted", "cut": "Section removed"}[action])
+
+
+SectionEditing = SectionController

@@ -249,7 +249,19 @@ class TrackInspector(QFrame):
             self.color.addItem(QIcon(swatch), f"Color {index + 1}", index)
         self.color.activated.connect(self.edit_color)
         form.addRow("Color", self.color)
+        self.midi_channel = QComboBox()
+        for channel in range(1, 17):
+            self.midi_channel.addItem(f"Channel {channel}", channel)
+        self.midi_channel.setToolTip("MIDI channel sent to the software instrument and routed MIDI inserts")
+        self.midi_channel.activated.connect(self.edit_midi_channel)
+        form.addRow("MIDI Channel", self.midi_channel)
         return self.track
+
+    def edit_midi_channel(self):
+        track = self.view.track()
+        channel = self.midi_channel.currentData()
+        if track is not None and track.kind == "instrument" and track.midi_channel != channel:
+            self.view.change(lambda: setattr(track, "midi_channel", channel), live=True)
 
     def edit_color(self):
         track = self.view.track()
@@ -267,6 +279,9 @@ class TrackInspector(QFrame):
             if not self.track_name.hasFocus():
                 self.track_name.setText(track.name)
             self.color.setCurrentIndex(max(0, self.color.findData(track.color)))
+            self.track.form.setRowVisible(self.midi_channel, track.kind == "instrument")
+            if track.kind == "instrument":
+                self.midi_channel.setCurrentIndex(max(0, self.midi_channel.findData(track.midi_channel)))
         self.refresh_strips()
 
     def refresh_strips(self):
