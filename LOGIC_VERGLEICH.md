@@ -87,7 +87,7 @@ Der Aufwand steht hier in keinem Verhältnis zum Nutzen für dieses Werkzeug: Vi
 
 ## Leistung
 
-Stand `2.6.0` (Protokoll 5): Die Engine nutzt ein lock-free `AudioBinding` mit epochenbasierter Freigabe, 64-Bit-`double`-Summierung, atomare `kPatch`-Updates inkl. Sends (`~7,6 ms` bei 64 Spuren inkl. Python-Diff) und dynamisches Threading bis 16 Kerne. Ein 16-Spur-Benchmark erreicht ca. `8,2×` Echtzeit; pro Spur und Bus zeigt der **Performance Monitor** (`Strg+Umschalt+M`) CPU-Last, PDC und aktive Stimmen mit 1-Klick-Freeze/Unfreeze. Frühere Messung auf einem Intel Core Ultra 7 165H bei 48 kHz mit vier Minuten langen Instrumentenspuren, jede mit Compressor, jede zweite zusätzlich mit Hall:
+Stand `2.7.0` (Protokoll 5): Die Engine nutzt ein lock-free `AudioBinding` mit epochenbasierter Freigabe, 64-Bit-`double`-Summierung, atomare `kPatch`-Updates inkl. Sends (`~7,6 ms` bei 64 Spuren inkl. Python-Diff) und dynamisches Threading bis 16 Kerne. Ein 16-Spur-Benchmark erreicht ca. `8,2×` Echtzeit; pro Spur und Bus zeigt der **Performance Monitor** (`Strg+Umschalt+M`) CPU-Last, PDC und aktive Stimmen mit 1-Klick-Freeze/Unfreeze. Frühere Messung auf einem Intel Core Ultra 7 165H bei 48 kHz mit vier Minuten langen Instrumentenspuren, jede mit Compressor, jede zweite zusätzlich mit Hall:
 
 | | vorher, 24 Spuren | jetzt, 24 Spuren | jetzt, 64 Spuren |
 | --- | --- | --- | --- |

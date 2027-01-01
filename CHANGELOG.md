@@ -1,6 +1,6 @@
 # Changelog
 
-## Unveröffentlicht
+## 2.7.0 (2027-01-02)
 
 - **FM Six**: Neuer FM-Synthesizer unter **Sound → FM Six…**, auch in anderen Hosts. Sechs Operatoren und die 32 Algorithmen des DX7, dazu neun Wellenformen und eigenes Feedback je Operator, Überblenden zwischen zwei Algorithmen, Unison, Filter, Chorus, Echo und Hall. 61 eigene Presets von klassischen E-Pianos bis zu modernen Bässen und Flächen. Lädt DX7-Bänke (`.syx`).
 - **Analog Five**: Neuer analoger Synthesizer unter **Sound → Analog Five…**, auch in anderen Hosts, im Stil der fünfstimmigen Geräte um 1980. Zwei Oszillatoren mit Sync, Filter mit 24 dB in zwei Schaltungen, Poly-Mod, Wheel-Mod und Unison, dazu Chorus, Echo und Hall. 50 eigene Presets, von Bläsern und Streichern über Sync Leads bis zu Poly-Mod-Glocken.
