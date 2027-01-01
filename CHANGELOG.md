@@ -1,6 +1,8 @@
 # Changelog
 
-## Unveröffentlicht
+## 2.4.0 (2027-01-01)
+
+Die Abnahme von Hand mit echten Audio-Interfaces und kommerziellen Plug-ins steht noch aus, siehe `docs/beta-testplan.md`.
 
 - **Zwei neue Instrumente** unter **Sound**, auch in anderen Hosts:
   - **Vintage Keys**: Orgel mit drehendem Cabinet, zwei E-Pianos und Clav, berechnet statt gesampelt.
@@ -18,11 +20,6 @@
 - Sampler: Beim Morphen klingt der Ausklang auch zwischen zwei Stufen gleichmäßig. Bei Klavieren war er dort bis zu 3 dB leiser.
 - VST3-Instrumente mit Zusatzausgängen, die der Hersteller ausgeschaltet lässt, klingen nicht mehr doppelt. Surge XT war dadurch 6 dB zu laut. Beim Aufklappen der Einzelausgänge starten diese Züge stumm.
 - `build.ps1` findet Python auch, wenn `AETHERFORGE_PYTHON` nur den Programmnamen nennt. Daran scheiterte das Windows-Paket auf GitHub.
-
-## 2.4.0-beta.1 (2027-01-01)
-
-Erster öffentlicher Beta-Stand (Phasen 0–5 abgeschlossen; Hardware- & Top-25-VST3-Abnahme siehe `docs/beta-testplan.md`):
-
 - **Echtzeit-Engine & Latenzsicherheit (Phase 0 & 1):**
   - Lock-free unveränderliches `AudioBinding` mit epochenbasierter Freigabe statt `ScopedTryLockType` im Audio-Thread.
   - 64-Bit-`double`-Summierung (`Engine::mixes`) und atomare Send-Pegel-Updates über `kPatch` ohne Graph-Neukompilierung.
