@@ -530,12 +530,17 @@ class AudioTrack(Model):
         names = self.plugin_instrument.outputs if group in OUTPUTS and self.plugin_instrument is not None else ()
         return next((name for key, name in zip(OUTPUTS, names) if key == group), group)
 
+    def default_strip(self, group):
+        """Outputs that a plug-in leaves off often repeat the main one. Their strips begin muted."""
+        spare = self.plugin_instrument.spare if group in OUTPUTS and self.plugin_instrument is not None else ()
+        return DrumChannel(mute=group in OUTPUTS and OUTPUTS.index(group) in spare)
+
     @property
     def drum_channels(self):
         """{group: channel} of every drum the kit has, or nothing while it is mixed as a whole."""
         if not self.drum_mix:
             return {}
-        return {group: self.drum_mix.get(group) or DrumChannel() for group in self.mixer_groups}
+        return {group: self.drum_mix.get(group) or self.default_strip(group) for group in self.mixer_groups}
 
     @property
     def every_effect(self):

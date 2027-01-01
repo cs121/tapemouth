@@ -79,7 +79,7 @@ Stand 01.01.2027. Grundlage ist das Inhaltsverzeichnis des [Logic Pro User Guide
 | Dolby Atmos | 3D-Panner mit festen Objekten, ADM-BWF-Austausch und 7.1.4-Export, kein Dolby-Encoder | teilweise |
 | Video | – | nein |
 
-Die Bedienung der neuen Funktionen steht im [Abschnitt Studio](README.md#studio). Der ADM-Export wurde mit dem EBU ADM Renderer auf Kanal- und Objektzuordnung geprüft. Eine Prüfung im Dolby Renderer steht aus. VST3 ist mit 53 Beispiel-Plug-ins aus dem VST3 SDK (darunter die mda-Sammlung) und aus JUCE geprüft: Klang, Zustand, Automation, Fenster und wiederholtes Laden. Verbreitete kommerzielle Plug-ins sind noch nicht getestet.
+Die Bedienung der neuen Funktionen steht im [Abschnitt Studio](README.md#studio). Der ADM-Export wurde mit dem EBU ADM Renderer auf Kanal- und Objektzuordnung geprüft. Eine Prüfung im Dolby Renderer steht aus. VST3 ist mit 53 Beispiel-Plug-ins aus dem VST3 SDK (darunter die mda-Sammlung) und aus JUCE geprüft: Klang, Zustand, Automation, Fenster und wiederholtes Laden. Dazu kommen Surge XT 1.3.4 (Instrument und Effekte), Dexed 1.1.1 und die vier Dragonfly-Halleffekte 3.2.10 unter Windows. Kommerzielle Plug-ins sind noch nicht getestet.
 
 ## Bewusst ausgelassen
 
@@ -87,7 +87,7 @@ Der Aufwand steht hier in keinem Verhältnis zum Nutzen für dieses Werkzeug: Vi
 
 ## Leistung
 
-Stand `2.4.0-beta.1` (Protokoll 4): Die Engine nutzt ein lock-free `AudioBinding` mit epochenbasierter Freigabe, 64-Bit-`double`-Summierung, atomare `kPatch`-Updates inkl. Sends (`~7,6 ms` bei 64 Spuren inkl. Python-Diff) und dynamisches Threading bis 16 Kerne. Ein 16-Spur-Benchmark erreicht ca. `8,2×` Echtzeit; pro Spur und Bus zeigt der **Performance Monitor** (`Strg+Umschalt+M`) CPU-Last, PDC und aktive Stimmen mit 1-Klick-Freeze/Unfreeze. Frühere Messung auf einem Intel Core Ultra 7 165H bei 48 kHz mit vier Minuten langen Instrumentenspuren, jede mit Compressor, jede zweite zusätzlich mit Hall:
+Stand `2.4.0` (Protokoll 5): Die Engine nutzt ein lock-free `AudioBinding` mit epochenbasierter Freigabe, 64-Bit-`double`-Summierung, atomare `kPatch`-Updates inkl. Sends (`~7,6 ms` bei 64 Spuren inkl. Python-Diff) und dynamisches Threading bis 16 Kerne. Ein 16-Spur-Benchmark erreicht ca. `8,2×` Echtzeit; pro Spur und Bus zeigt der **Performance Monitor** (`Strg+Umschalt+M`) CPU-Last, PDC und aktive Stimmen mit 1-Klick-Freeze/Unfreeze. Frühere Messung auf einem Intel Core Ultra 7 165H bei 48 kHz mit vier Minuten langen Instrumentenspuren, jede mit Compressor, jede zweite zusätzlich mit Hall:
 
 | | vorher, 24 Spuren | jetzt, 24 Spuren | jetzt, 64 Spuren |
 | --- | --- | --- | --- |

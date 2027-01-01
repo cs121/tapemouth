@@ -131,13 +131,13 @@ class PluginHosting:
             if spec is None:
                 continue
             loaded = self.project_sound.plugin(spec, (("track", track.uid or row), "instrument"))
-            if loaded is None or loaded.outputs == spec.outputs:
+            if loaded is None or (loaded.outputs, loaded.spare) == (spec.outputs, spec.spare):
                 continue
 
-            def note(model, key=spec.plugin_id, outputs=loaded.outputs):
+            def note(model, key=spec.plugin_id, loaded=loaded):
                 for other in model.tracks:
                     if other.plugin_instrument is not None and other.plugin_instrument.plugin_id == key:
-                        other.plugin_instrument.outputs = list(outputs)
+                        other.plugin_instrument.outputs, other.plugin_instrument.spare = list(loaded.outputs), list(loaded.spare)
 
             self.window.note_fact(note)
             self.show_channels()

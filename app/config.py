@@ -3,7 +3,7 @@ from pathlib import Path
 
 # The visible name. Data folder, file types and environment variables keep their old names.
 APP_NAME = "Tapemouth"
-VERSION = "2.4.0-beta.1"
+VERSION = "2.4.0"
 
 
 def data_root() -> Path:

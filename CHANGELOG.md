@@ -2,6 +2,13 @@
 
 ## Unveröffentlicht
 
+- **Aufgeräumte Plug-in-Fenster**: **Motion** blendet Kurven und Spielquellen ein und aus, bei Effekten sind sie anfangs eingeklappt. Vintage Keys zeigt nur die Regler des gewählten Instruments, Vault Resonance hat zwei Seiten, Script FX bricht lange Zeilen um, und Motion FX zeigt seine Effektwahl als Menüs.
+- **Low-Latency Monitoring**: Das Side Chain bleibt beim richtigen Effekt, wenn ein Effekt davor übersprungen wird. Auch die Kanalzüge einzelner Trommeln überspringen jetzt Effekte mit langer Verzögerung.
+
+## 2.4.0 (2027-01-01)
+
+Die Abnahme von Hand mit echten Audio-Interfaces und kommerziellen Plug-ins steht noch aus, siehe `docs/beta-testplan.md`.
+
 - **Zwei neue Instrumente** unter **Sound**, auch in anderen Hosts:
   - **Vintage Keys**: Orgel mit drehendem Cabinet, zwei E-Pianos und Clav, berechnet statt gesampelt.
   - **Drum Synth**: 16 berechnete Trommeln mit eigenen Reglern und einzelnen Ausgängen je Pad.
@@ -15,14 +22,9 @@
 - **MPE**: Jede Note hat ihre eigene Tonhöhe, ihren eigenen Druck und ihr eigenes Gleiten, beim Spielen, in der Aufnahme, im Piano Roll und in MIDI-Dateien. Einschalten unter **Settings → MIDI Devices… → Keyboard sends MPE**. Die eingebauten Instrumente und HELIX folgen, VST3-Instrumente mit **Send MPE**.
 - **Hardware Insert** (**Utility**) schickt eine Spur durch ein externes Gerät und gleicht die gemessene Laufzeit aus.
 - **Verschachtelte Track Stacks**: Ein Stack kann in einem anderen liegen, ein Bus in einen anderen Bus führen.
-- **Aufgeräumte Plug-in-Fenster**: **Motion** blendet Kurven und Spielquellen ein und aus, bei Effekten sind sie anfangs eingeklappt. Vintage Keys zeigt nur die Regler des gewählten Instruments, Vault Resonance hat zwei Seiten, Script FX bricht lange Zeilen um, und Motion FX zeigt seine Effektwahl als Menüs.
-- **Low-Latency Monitoring**: Das Side Chain bleibt beim richtigen Effekt, wenn ein Effekt davor übersprungen wird. Auch die Kanalzüge einzelner Trommeln überspringen jetzt Effekte mit langer Verzögerung.
+- Sampler: Beim Morphen klingt der Ausklang auch zwischen zwei Stufen gleichmäßig. Bei Klavieren war er dort bis zu 3 dB leiser.
+- VST3-Instrumente mit Zusatzausgängen, die der Hersteller ausgeschaltet lässt, klingen nicht mehr doppelt. Surge XT war dadurch 6 dB zu laut. Beim Aufklappen der Einzelausgänge starten diese Züge stumm.
 - `build.ps1` findet Python auch, wenn `AETHERFORGE_PYTHON` nur den Programmnamen nennt. Daran scheiterte das Windows-Paket auf GitHub.
-
-## 2.4.0-beta.1 (2027-01-01)
-
-Erster öffentlicher Beta-Stand (Phasen 0–5 abgeschlossen; Hardware- & Top-25-VST3-Abnahme siehe `docs/beta-testplan.md`):
-
 - **Echtzeit-Engine & Latenzsicherheit (Phase 0 & 1):**
   - Lock-free unveränderliches `AudioBinding` mit epochenbasierter Freigabe statt `ScopedTryLockType` im Audio-Thread.
   - 64-Bit-`double`-Summierung (`Engine::mixes`) und atomare Send-Pegel-Updates über `kPatch` ohne Graph-Neukompilierung.

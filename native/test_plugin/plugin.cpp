@@ -1,5 +1,5 @@
 // Two tiny plug-ins for the tests: a gain that reports latency and adds its side chain, and an instrument that holds a
-// constant level, from C5 on through its second output. The switches stand for what plug-ins do on their own.
+// constant level, from C5 on through its second output. A third one, which it leaves off, repeats the first. The switches stand for what plug-ins do on their own.
 #include <juce_audio_processors/juce_audio_processors.h>
 
 struct TestPlugin : juce::AudioProcessor, juce::AudioProcessorParameter::Listener {
@@ -14,6 +14,7 @@ struct TestPlugin : juce::AudioProcessor, juce::AudioProcessorParameter::Listene
 
     TestPlugin() : AudioProcessor(TEST_INSTRUMENT
             ? BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo()).withOutput("High", juce::AudioChannelSet::stereo())
+                               .withOutput("Copy", juce::AudioChannelSet::stereo(), false)
             : BusesProperties().withInput("Input", juce::AudioChannelSet::stereo()).withOutput("Output", juce::AudioChannelSet::stereo())
                                .withInput("Key", juce::AudioChannelSet::mono())) {
         addParameter(crash = new juce::AudioParameterFloat({"crash", 1}, "Crash", 0.f, 1.f, 0.f));
@@ -77,6 +78,7 @@ struct TestPlugin : juce::AudioProcessor, juce::AudioProcessorParameter::Listene
                 }
                 if (clock->get() > 0.5f) sample = beat;
                 if (TEST_INSTRUMENT && audio.getNumChannels() > 3) audio.getWritePointer(2 + c)[i] = high ? level->get() / 2 : 0.f;
+                if (TEST_INSTRUMENT && audio.getNumChannels() > 5) audio.getWritePointer(4 + c)[i] = sample;
             }
             at = (at + 1) % kDelay;
         }

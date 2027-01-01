@@ -79,9 +79,8 @@ struct PluginNode : Node, NoteSink, juce::AudioPlayHead {
     int bent[16], sent[16][129];  // the last values per channel, so that only changes are sent
     int touched[16][3];
     bool mpe = false;
-    struct Pair { int left = -1, right = -1; } input, side;  // channels of the buffer, equal for a mono bus
+    struct Pair { int left = -1, right = -1; bool heard = true; } input, side;  // channels of the buffer, equal for a mono bus
     std::vector<Pair> outputs;
-    size_t mixed = 1;  // outputs that are heard while the instrument has a single strip
 
     PluginNode(std::shared_ptr<juce::AudioPluginInstance> instance, uint64_t key, double hz, bool instrument)
         : Node(kPlugin, hz, instrument ? 0 : instance->getLatencySamples()), plugin(std::move(instance)), id(key),
@@ -93,10 +92,10 @@ struct PluginNode : Node, NoteSink, juce::AudioPlayHead {
         midi.ensureSize(4096);
         midi_out.ensureSize(4096);
         input = pair(true, 0), side = pair(true, 1);
-        // The other outputs of an instrument join the main one. An effect may use them for its own purposes.
+        // The other outputs of an instrument join the main one, unless the plug-in leaves them off by itself: those often
+        // repeat what the main one contains. An effect may use them for its own purposes.
         for (int bus = 0; bus < (instrument ? plugin->getBusCount(false) : 1); ++bus)
-            if (const Pair p = pair(false, bus); p.left >= 0) outputs.push_back(p);
-        mixed = pads() ? 1 : outputs.size();
+            if (Pair p = pair(false, bus); p.left >= 0) p.heard = bus == 0 || (!pads() && plugin->getBus(false, bus)->isEnabledByDefault()), outputs.push_back(p);
     }
     // The Slice Sampler and the Drum Synth play every pad on a bus of its own as well. Their main output already contains them.
     bool pads() const { return plugin->getTotalNumOutputChannels() == 34 && (plugin->getName() == "Slice Sampler" || plugin->getName() == "Drum Synth"); }
@@ -132,7 +131,7 @@ struct PluginNode : Node, NoteSink, juce::AudioPlayHead {
         }
         midi.clear();
         std::fill_n(x, 2 * n, 0.f);
-        for (size_t i = 0; i < mixed; ++i) add(outputs[i], x, n);
+        for (const Pair& from : outputs) if (from.heard) add(from, x, n);
     }
     void add(const Pair& from, float* x, int n) const {
         const float *l = buffer.getReadPointer(from.left), *r = buffer.getReadPointer(from.right);
@@ -142,7 +141,7 @@ struct PluginNode : Node, NoteSink, juce::AudioPlayHead {
     void read_output(int which, int rest, float* x, int n) const override {
         if (n > buffer.getNumSamples()) return;
         if (const auto i = static_cast<size_t>(which); i < outputs.size()) add(outputs[i], x, n);
-        if (rest > 0) for (auto i = static_cast<size_t>(rest); i < outputs.size(); ++i) add(outputs[i], x, n);
+        if (rest > 0) for (auto i = static_cast<size_t>(rest); i < outputs.size(); ++i) if (outputs[i].heard) add(outputs[i], x, n);
     }
     void turn(int control, double goal) override {  // only on a change, so that a hand on the control is not fought
         const auto at = static_cast<size_t>(control);
