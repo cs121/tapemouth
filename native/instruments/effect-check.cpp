@@ -86,6 +86,11 @@ float probe(const Audio& b, int from, int n, double low, double high) {  // the 
     for (int i = 0; i < 24; ++i) { const double t = tone(b, from, n, low + (high - low) * (i + 0.5) / 24); sum += t * t; }
     return float(std::sqrt(sum));
 }
+float rmsApart(const Audio& a, const Audio& b, int from, int n) {
+    double sum = 0;
+    for (int i = from; i < from + n; ++i) { const double d = a.getSample(0, i) - b.getSample(0, i); sum += d * d; }
+    return float(std::sqrt(sum / n));
+}
 float pitchOf(const Audio& b, int from, int n) {  // middle of all measurements
     PitchFinder finder;
     finder.prepare(float(rate));
@@ -396,7 +401,7 @@ int main(int argc, char** argv) {
         synth->apply({"Check/Range", {{"depth", 1}, {"low", 4000}}});
         check(std::abs(db(tone(run(*synth, music), 96000, 65536, 2600)) - db(tone(music, 96000, 65536, 2600))) < 0.6f, "outside the range nothing happens");
     }
-    if (synth->find("room")) {  // Track Unmasker
+    if (synth->getName() == "Track Unmasker") {
         auto music = noise(4, 0.05f);
         synth->apply({"Check/None", {}});
         check(difference(run(*synth, music), later(music, latency)) < 1.e-4f, "without a side chain the track is untouched");
@@ -804,8 +809,115 @@ int main(int argc, char** argv) {
         check(stairs.getMagnitude(0, 0, stairs.getNumSamples()) < 3, "the feedback stays in hand");
     }
 
+    if (name == "Audio Repair") {
+        const int wait = synth->getLatencySamples();
+        const Values off{{"noise", 0}, {"room", 0}, {"clicks", 0}, {"hum", 0}};
+        const auto with = [&](Values more) { auto v = off; v.insert(v.end(), more.begin(), more.end()); synth->apply({"Check/Repair", v}); };
+        const auto apart = [&](const Audio& got, const Audio& want, int from, int n) {  // what differs from the clean sound
+            double sum = 0;
+            for (int i = from; i < from + n; ++i) { const double d = got.getSample(0, i + wait) - want.getSample(0, i); sum += d * d; }
+            return float(std::sqrt(sum / n));
+        };
+        const auto clean = voice(6, {220 * 1.02, 246.94, 196, 164.81});
+        with({});
+        check(apart(run(*synth, clean), clean, 0, 240000) < 1.e-4f, "everything off changes nothing");
+        {
+            auto bad = clean;
+            for (int h = 1; h <= 8; ++h) addTone(bad, 50 * h, 0.06f / float(h));
+            with({{"hum", 1}});
+            const auto good = run(*synth, bad);
+            const float before = db(tone(bad, 192000, 65536, 50)), after = db(tone(good, 192000, 65536, 50));
+            std::printf("  hum %.1f dB -> %.1f dB, difference to the clean voice %.1f dB -> %.1f dB\n", before, after, db(rmsApart(bad, clean, 192000, 48000)), db(apart(good, clean, 192000, 48000)));
+            check(after < before - 30, "the hum is gone"), check(apart(good, clean, 192000, 48000) < 0.5f * rmsApart(bad, clean, 192000, 48000), "the voice stays");
+        }
+        {
+            auto bad = clean;
+            Random dice{11};
+            int count = 0;
+            for (int i = 12000; i < 250000; i += 3000 + int(4000 * dice.unit()), ++count) {
+                const int n = 1 + int(dice.unit() * 24);
+                const float size = (0.15f + 0.4f * dice.unit()) * (dice.unit() < 0.5f ? -1.f : 1.f);
+                for (int k = 0; k < n; ++k) for (int c = 0; c < 2; ++c) bad.addSample(c, i + k, size * (k % 3 == 1 ? -0.6f : 1.f));
+            }
+            with({{"clicks", 0.6}});
+            const auto good = run(*synth, bad), untouched = run(*synth, clean);
+            const float was = db(rmsApart(bad, clean, 12000, 230000)), is = db(apart(good, clean, 12000, 230000)), harm = db(apart(untouched, clean, 12000, 230000));
+            std::printf("  %d clicks: error %.1f dB -> %.1f dB, error on a clean voice %.1f dB\n", count, was, is, harm);
+            check(is < was - 15, "the clicks are repaired"), check(harm < -60, "a clean voice stays as it is");
+        }
+        {
+            auto words = clean;  // every second word is missing: pauses of almost a second
+            for (int k = 1; k < 8; k += 2) words.applyGain(int(0.8 * k * rate), std::min(38400, words.getNumSamples() - int(0.8 * k * rate)), 0);
+            auto bad = words;
+            const auto hiss = noise(6, 0.012f, 21);
+            for (int c = 0; c < 2; ++c) bad.addFrom(c, 0, hiss, c, 0, bad.getNumSamples());
+            for (float amount : {0.3f, 0.6f}) {
+                with({{"noise", amount}});
+                const auto good = run(*synth, bad);
+                const float gap = db(loud(good, int(4.2 * rate) + wait, 19200)) - db(loud(bad, int(4.2 * rate), 19200)), speech = db(loud(good, int(3.4 * rate) + wait, 14400)) - db(loud(words, int(3.4 * rate), 14400));
+                std::printf("  noise %.0f %%: pauses %.1f dB, voice %.1f dB, error %.1f dB -> %.1f dB\n", 100 * amount, gap, speech, db(rmsApart(bad, words, 144000, 120000)), db(apart(good, words, 144000, 120000)));
+                check(gap < -25 * amount, "the noise goes down"), check(std::abs(speech) < 1, "the voice keeps its level");
+                check(apart(good, words, 144000, 120000) < 0.6f * rmsApart(bad, words, 144000, 120000), "nearer to the clean voice than before");
+            }
+        }
+        {   // a chord that never pauses needs the learned noise
+            auto bad = wave({{220, 0.1f}, {277.18, 0.08f}, {329.63, 0.07f}}, 6);
+            const auto pure = bad;
+            const auto hiss = noise(6, 0.012f, 31);
+            for (int c = 0; c < 2; ++c) bad.addFrom(c, 0, hiss, c, 0, bad.getNumSamples());
+            with({{"noise", 0.6}});
+            const std::unique_ptr<juce::AudioProcessorEditor> window(synth->createEditor());
+            juce::TextButton* learn = nullptr;
+            for (auto* c : window->getChildComponent(0)->getChildren()) for (auto* d : c->getChildren()) if (auto* b = dynamic_cast<juce::TextButton*>(d); b && b->getButtonText() == "Learn Noise") learn = b;
+            check(learn != nullptr, "the Learn button");
+            if (learn) {
+                learn->onClick();
+                run(*synth, hiss);
+                learn->onClick();
+                check(synth->find("noiseFrom")->get() == 1 && synth->find("profile20")->get() > -100, "a profile is stored with the project");
+                for (float amount : {0.3f, 0.6f, 1.f}) {
+                    synth->find("noise")->setValueNotifyingHost(amount);
+                    const auto rest = run(*synth, hiss);
+                    std::printf("  learned hiss %.0f %%: %.1f dB, profile %.1f\n", 100 * amount, db(loud(rest, 96000, 96000)) - db(loud(hiss, 96000, 96000)), synth->find("profile30")->get());
+                }
+                synth->find("noise")->setValueNotifyingHost(0.6f);
+                const auto good = run(*synth, bad);
+                const float kept = db(tone(good, 96000, 65536, 220)) - db(tone(pure, 96000, 65536, 220));
+                const float was = db(rmsApart(bad, pure, 96000, 144000)), is = db(apart(good, pure, 96000, 144000));
+                std::printf("  learned: chord %.2f dB, error %.1f dB -> %.1f dB\n", kept, was, is);
+                check(std::abs(kept) < 0.5f, "the chord stays"), check(is < was - 8, "the learned noise goes");
+            }
+        }
+        {   // a room as decaying noise behind the voice
+            Audio bad(4, clean.getNumSamples());
+            bad.clear();
+            Random dice{5};
+            std::vector<std::pair<int, float>> taps;
+            for (int k = 0; k < 900; ++k) { const float t = 0.012f + 0.7f * dice.unit(); taps.emplace_back(int(t * rate), 0.16f * dice.bipolar() * std::exp(-6.9f * t / 0.8f)); }
+            for (int c = 0; c < 2; ++c) {
+                float* to = bad.getWritePointer(c);
+                const float* x = clean.getReadPointer(c);
+                for (int i = 0; i < bad.getNumSamples(); ++i) to[i] = x[i];
+                for (const auto& [late_, gain_] : taps) for (int i = late_; i < bad.getNumSamples(); ++i) to[i] += gain_ * x[i - late_];
+            }
+            with({{"room", 0.7}, {"roomLength", 0.8}});
+            const auto good = run(*synth, bad);
+            float gap = 0, speech = 0;
+            for (int k = 2; k < 7; ++k) gap += db(loud(good, int((0.8 * k + 0.74) * rate) + wait, 2400)) - db(loud(bad, int((0.8 * k + 0.74) * rate), 2400)), speech += db(loud(good, int((0.8 * k + 0.1) * rate) + wait, 9600)) - db(loud(clean, int((0.8 * k + 0.1) * rate), 9600));
+            std::printf("  room: after the words %.1f dB, the words against the dry voice %.1f dB\n", gap / 5, speech / 5);
+            check(gap / 5 < -6, "the room is turned down"), check(std::abs(speech / 5) < 3, "the words stay");
+        }
+    }
+
+    if (name == "Audio Repair") {  // how well the noise is guessed on its own
+        const auto hiss = noise(6, 0.012f, 41);
+        for (float calm : {0.f, 1.f}) {
+            synth->apply({"Check/Guess", {{"noise", 0.6}, {"calm", calm}}});
+            std::printf("  adaptive hiss at calm %.0f: %.1f dB\n", calm, db(loud(run(*synth, hiss), 192000, 90000)) - db(loud(hiss, 192000, 90000)));
+        }
+    }
     for (double hz : {48000., 96000., 192000.}) {
-        synth->apply(synth->presets()[1]);
+        synth->apply(synth->presets()[name == "Audio Repair" ? 6 : 1]);
         synth->setRateAndBufferSizeDetails(hz, 64);
         synth->prepareToPlay(hz, 64);
         Audio part(synth->getTotalNumInputChannels(), 64);

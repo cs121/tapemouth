@@ -14,7 +14,7 @@ from models.preset import ExportSettings
 
 INSTRUMENTS = {"euclidean-drone": "Euclidean Drone", "vault-resonance": "Vault Resonance",
                "slice-sampler": "Slice Sampler", "material-resonator": "Material Resonator",
-               "helix": "HELIX"}
+               "helix": "HELIX", "vintage-keys": "Vintage Keys", "drum-synth": "Drum Synth"}
 SOUND_EFFECTS = {  # by group, each with its purpose
     "EQ": {"Linear EQ": "Eight bands without phase shift, learns the sound of another recording",
            "Low and Air": "Adds a sub below and fresh overtones above",
@@ -30,7 +30,8 @@ SOUND_EFFECTS = {  # by group, each with its purpose
               "Beat Bender": "Repeats, reverses, stops and cuts the beat in steps"},
     "Stereo": {"Stereo Field": "Sets the width by frequency and shows what is lost in mono"},
     "Voice": {"Voice Tuner": "Puts a voice in tune and adds voices that sing along",
-              "Chord Vocoder": "Lets a voice speak through chords or through another track"}}
+              "Chord Vocoder": "Lets a voice speak through chords or through another track"},
+    "Repair": {"Audio Repair": "Takes hum, clicks, steady noise and the sound of the room out of a recording"}}
 
 
 def _register(samples, name, instrument=True):

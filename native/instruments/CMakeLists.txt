@@ -34,10 +34,13 @@ tapemouth_plugin(euclidean-drone "Euclidean Drone" Eudr TRUE TRUE "Instrument;Sy
 tapemouth_plugin(vault-resonance "Vault Resonance" Vars TRUE TRUE "Instrument;Synth")
 tapemouth_plugin(material-resonator "Material Resonator" Mtre TRUE TRUE "Instrument;Synth")
 tapemouth_plugin(slice-sampler "Slice Sampler" Slsp TRUE TRUE "Instrument;Sampler")
+tapemouth_plugin(vintage-keys "Vintage Keys" Vnky TRUE TRUE "Instrument;Piano")
+tapemouth_plugin(drum-synth "Drum Synth" Drsy TRUE TRUE "Instrument;Drum")
 tapemouth_plugin(voice-tuner "Voice Tuner" Vctn FALSE TRUE "Fx;Pitch Shift")
 tapemouth_plugin(chord-vocoder "Chord Vocoder" Chvc FALSE TRUE "Fx;Filter")
 tapemouth_plugin(beat-bender "Beat Bender" Bbnd FALSE TRUE "Fx;Delay")
 tapemouth_plugin(resonance-tamer "Resonance Tamer" Rstm FALSE FALSE "Fx;EQ")
+tapemouth_plugin(audio-repair "Audio Repair" Adrp FALSE FALSE "Fx;Restoration")
 tapemouth_plugin(track-unmasker "Track Unmasker" Trum FALSE FALSE "Fx;Dynamics")
 tapemouth_plugin(linear-eq "Linear EQ" Lneq FALSE FALSE "Fx;EQ")
 tapemouth_plugin(master-limiter "Master Limiter" Mslm FALSE FALSE "Fx;Mastering")
@@ -60,7 +63,7 @@ function(plugin_check source)
         add_dependencies(instruments-check ${target}-check)
     endforeach()
 endfunction()
-plugin_check(check.cpp euclidean-drone vault-resonance material-resonator slice-sampler)
-plugin_check(effect-check.cpp voice-tuner chord-vocoder beat-bender resonance-tamer track-unmasker
+plugin_check(check.cpp euclidean-drone vault-resonance material-resonator slice-sampler vintage-keys drum-synth)
+plugin_check(effect-check.cpp voice-tuner chord-vocoder beat-bender resonance-tamer track-unmasker audio-repair
     linear-eq master-limiter multi-dynamics stereo-field
     colour-drive low-and-air stompboxes tap-delay ensemble-fx ring-shifter)

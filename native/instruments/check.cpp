@@ -6,7 +6,8 @@ int main(int argc, char** argv) {
     const juce::ScopedJuceInitialiser_GUI gui;
     auto synth = make();
     const bool drums = synth->groups == 16;
-    const auto music = drums ? chord({60}, 3.5) : chord({45, 52, 57}, 3);
+    const bool struck_ = synth->find("pad1Freq") != nullptr;  // drums without recordings
+    const auto music = drums ? chord({60}, 3.5) : struck_ ? chord({36, 38, 42, 45}, 3) : chord({45, 52, 57}, 3);
     std::printf("%s, %d parameters\n", synth->title.toRawUTF8(), int(synth->controls.size()));
 
     if (argc > 4) {  // <number of a preset> <sound.wav> <seconds> <key:start:length>...
@@ -78,7 +79,7 @@ int main(int argc, char** argv) {
             Host a, b;
             a.seconds = b.seconds = 1.37;
             const float apart = difference(render(*synth, music, 1, 480, &a), render(*synth, music, 1, block, &b));
-            check(apart < 0.02f, "curves on the song in blocks of " + juce::String(block) + ": " + juce::String(apart));
+            check(apart < (struck_ ? 0.05f : 0.02f), "curves on the song in blocks of " + juce::String(block) + ": " + juce::String(apart));
         }
         moved(5, 2, 1);
         render(*synth, music, 3.5);
@@ -282,6 +283,85 @@ int main(int argc, char** argv) {
         const float bright = tone(fresh, 4800, 96000, 440), dim = tone(worn, 4800, 96000, 440);
         check(dim < 0.8f * bright, "an old tape wavers: " + juce::String(dim) + " of " + juce::String(bright));
     }
+    if (synth->find("bar1")) {  // the keyboards
+        const auto play = [&](Values v, std::vector<Event> events, double seconds) {
+            Values all{{"tremolo", 0}, {"chorus", 0}, {"rotor", 0}, {"mechanics", 0}, {"drive", 0}, {"leak", 0}};
+            for (int i = 1; i <= 9; ++i) all.emplace_back("bar" + juce::String(i), i == 3 ? 8 : 0);
+            all.insert(all.end(), v.begin(), v.end());
+            synth->apply({"Check/Keys", all});
+            return render(*synth, events, seconds);
+        };
+        const auto hertz = [](int key) { return 440 * std::exp2((key - 69) / 12.); };
+        constexpr std::array<const char*, 4> names{"organ", "tine", "reed", "clav"};
+        for (int kind = 0; kind < 4; ++kind) for (int key : {33, 45, 57, 69, 81, 93}) {
+            const auto sound = play({{"instrument", kind}, {"decay", 12}}, {{0, juce::MidiMessage::noteOn(1, key, 0.7f)}}, 1.6);
+            double best = 0, most = 0;
+            for (double c = -40; c <= 40; c += 1) if (const double t = tone(sound, 4800, 65536, hertz(key) * std::exp2(c / 1200)); t > most) most = t, best = c;
+            std::printf("  %-5s %3d  %+3.0f cents  %6.1f dB\n", names[size_t(kind)], key, best, db(loud(sound, 4800, 24000)));
+            check(std::abs(best) <= 3, juce::String(names[size_t(kind)]) + " in tune at " + juce::String(key) + ": " + juce::String(best) + " cents");
+            check(db(loud(sound, 4800, 24000)) > -42, juce::String(names[size_t(kind)]) + " loud enough at " + juce::String(key));
+        }
+        for (int kind = 1; kind < 4; ++kind) {  // soft is rounder than hard, held rings longer than released
+            const auto bright = [&](float velocity) {
+                const auto s = play({{"instrument", kind}, {"pickup", 0.6}}, {{0, juce::MidiMessage::noteOn(1, 57, velocity)}}, 1);
+                float top = 0;
+                for (int h = 2; h < 14; ++h) { const float t = tone(s, 2400, 24000, 220 * h); top += t * t; }
+                return std::sqrt(top) / tone(s, 2400, 24000, 220);
+            };
+            const float soft = bright(0.15f), hard = bright(1);
+            std::printf("  %-5s overtones soft %.2f hard %.2f\n", names[size_t(kind)], soft, hard);
+            check(hard > 1.25f * soft, juce::String(names[size_t(kind)]) + " follows the touch");
+            const auto shorter = play({{"instrument", kind}, {"release", 0.05}}, chord({57}, 0.5), 1.5), longer = play({{"instrument", kind}}, chord({57}, 1.4), 1.5);
+            check(loud(longer, 43200, 9600) > 20 * loud(shorter, 43200, 9600), juce::String(names[size_t(kind)]) + " is damped");
+            const auto length = [&](float seconds) { const auto s = play({{"instrument", kind}, {"decay", seconds}}, {{0, juce::MidiMessage::noteOn(1, 57, 0.7f)}}, 3); return db(loud(s, 96000, 24000)) - db(loud(s, 4800, 24000)); };
+            check(length(10) > length(1) + 8, juce::String(names[size_t(kind)]) + " obeys the decay: " + juce::String(length(1)) + " " + juce::String(length(10)));
+        }
+        {
+            const Values organ_{{"instrument", 0}};
+            auto one = organ_;
+            one.emplace_back("bar5", 8);
+            const auto a = play(organ_, chord({60}, 1), 1), b = play(one, chord({60}, 1), 1);
+            check(tone(b, 9600, 32768, 3 * hertz(60)) > 20 * tone(a, 9600, 32768, 3 * hertz(60)), "a drawbar adds its overtone");
+            one.emplace_back("bar3", 4);
+            const float less = db(tone(play(one, chord({60}, 1), 1), 9600, 32768, hertz(60))) - db(tone(b, 9600, 32768, hertz(60)));
+            check(std::abs(less + 12) < 1, "four steps are 12 dB: " + juce::String(less));
+            auto perc = organ_;
+            perc.emplace_back("percussion", 1);
+            const auto legato = play(perc, {{0, juce::MidiMessage::noteOn(1, 60, 0.8f)}, {48000, juce::MidiMessage::noteOn(1, 67, 0.8f)}, {67200, juce::MidiMessage::noteOff(1, 60)}, {67200, juce::MidiMessage::noteOff(1, 67)}, {72000, juce::MidiMessage::noteOn(1, 67, 0.8f)}}, 2.5);
+            const float first = tone(legato, 480, 9600, 2 * hertz(60)), bound = tone(legato, 48480, 9600, 2 * hertz(67)), again = tone(legato, 72480, 9600, 2 * hertz(67));
+            check(first > 0.01f && bound < 0.2f * first && again > 0.6f * first, "percussion only on the first key: " + juce::String(first) + " " + juce::String(bound) + " " + juce::String(again));
+            auto turning = organ_;
+            turning.emplace_back("rotor", 2);
+            const auto moving = play(turning, {{0, juce::MidiMessage::noteOn(1, 72, 0.8f)}}, 5);
+            float most = 0;
+            for (int i = 144000; i + 2400 < moving.getNumSamples(); i += 600) most = std::max(most, std::abs(db(moving.getRMSLevel(0, i, 2400)) - db(moving.getRMSLevel(1, i, 2400))));
+            check(most > 2, "the rotor turns: " + juce::String(most) + " dB between the sides");
+        }
+    }
+    if (struck_) {
+        for (int kit = 0; kit < 8; ++kit) {
+            synth->apply(synth->presets()[size_t(kit)]);
+            setTo(*synth, "level", 1);
+            std::printf("  %-28s", synth->presets()[size_t(kit)].name);
+            for (int pad = 0; pad < 16; ++pad) {
+                const auto hit = render(*synth, {{0, juce::MidiMessage::noteOn(1, 36 + pad, 1.f)}}, 3.5);
+                const float peak = hit.getMagnitude(0, hit.getNumSamples());
+                std::printf(" %.3f", peak);
+                check(peak > 0.15f && peak < 0.8f, juce::String(synth->presets()[size_t(kit)].name) + " pad " + juce::String(pad + 1) + " loudness " + juce::String(peak));
+                check(hit.getMagnitude(hit.getNumSamples() - 2400, 2400) < 0.02f, "pad " + juce::String(pad + 1) + " ends");
+            }
+            std::printf("\n");
+        }
+        synth->apply({"Check/Bass", {{"keys", 1}, {"pad1Freq", 130.81}, {"pad1Sweep", 0}, {"pad1Decay", 2}, {"pad1Drive", 0}, {"pad1Click", 0}}});
+        for (int key : {53, 60, 67, 72}) {
+            const auto sound = render(*synth, {{0, juce::MidiMessage::noteOn(1, key, 0.8f)}}, 1);
+            const double hz = 130.81 * std::exp2((key - 60) / 12.);
+            check(tone(sound, 2400, 32768, hz) > 0.05f && tone(sound, 2400, 32768, hz) > 10 * tone(sound, 2400, 32768, hz * 1.06), "the kick plays in tune at " + juce::String(key));
+        }
+        synth->apply({"Check/Choke", {{"pad11Ring", 2}, {"pad11Noise", 0}}});
+        const auto open = render(*synth, {{0, juce::MidiMessage::noteOn(1, 46, 1.f)}}, 1), closed = render(*synth, {{0, juce::MidiMessage::noteOn(1, 46, 1.f)}, {9600, juce::MidiMessage::noteOn(1, 42, 1.f)}}, 1);
+        check(loud(closed, 28800, 9600) < 0.05f * loud(open, 28800, 9600), "the closed hat stops the open one");
+    }
     if (synth->find("textureMode")) {
         const auto play = [&](const Preset& patch) {
             synth->apply(patch);
@@ -319,7 +399,7 @@ int main(int argc, char** argv) {
     check(difference(whole, render(*synth, music, 4, 480)) < 1.e-6f, "a restart sounds the same");
 
     // Sustain pedal, all sound off.
-    if (!drums) {
+    if (!drums && !struck_) {
         auto held = chord({57}, 0.3);
         held.insert(held.begin(), {0, juce::MidiMessage::controllerEvent(1, 64, 127)});
         synth->apply({"Check/Pedal", {{"duration", 5}, {"ring", 0}, {"damping", 0}, {"release", 0.05f}}});
