@@ -12,7 +12,9 @@ from PySide6.QtWidgets import (
 from app.theme import COLORS as C
 from gui.chrome import caption, editor_tabs, info_label, local_bar, menu_button, tool_buttons
 from gui.midi_transform import TransformDialog
-from models.arrangement import NEUTRAL, MAX_NOTES, QUANTIZE_STEPS, MidiNote, overlaid
+from models.arrangement import (
+    NEUTRAL, MAX_NOTES, QUANTIZE_STEPS, TOUCH_RANGE, TOUCH_REST, TOUCHES, MidiNote, NoteTouch, overlaid,
+)
 from models.instrument import note_name
 
 RULER = 24
@@ -21,9 +23,14 @@ BLACK = {1, 3, 6, 8, 10}
 SHORTEST = 1 / 64
 CELLS = 48  # drawn controller values per beat
 LANES = {"velocity": "Velocity", "pitch_bend": "Pitch Bend", "modulation": "Modulation", "aftertouch": "Aftertouch",
-         "expression": "Expression", "breath": "Breath"}
+         "expression": "Expression", "breath": "Breath",
+         "note_bend": "Note Bend", "note_pressure": "Note Pressure", "note_slide": "Note Slide"}
+TOUCH_LANES = {"note_bend": "bend", "note_pressure": "pressure", "note_slide": "slide"}  # of each note alone
+BEND_SHOWN = 12 / TOUCH_RANGE  # the lane of the note bend reaches an octave up and down
 TOOLS = (("pointer", "Pointer: select, move and resize notes"), ("pencil", "Pencil: draw notes"),
          ("eraser", "Eraser: delete notes"), ("velocity", "Velocity: drag notes up or down"))
+
+BENDS = ("pitch_bend", "note_bend")
 
 
 def velocity_color(velocity):
@@ -219,6 +226,19 @@ class PianoCanvas(QAbstractScrollArea):
             painter.setPen(QColor("#141416"))
             painter.drawText(rect.adjusted(4, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter, note_name(note.pitch))
 
+        if note.touch is not None and note.touch.bend:
+            line, level = [QPointF(rect.left(), rect.center().y())], rect.center().y()
+            for point in note.touch.bend:
+                if point.beat >= note.length:
+                    break
+                x = rect.left() + point.beat * self.scale
+                line.append(QPointF(x, level))
+                level = rect.center().y() - point.value * TOUCH_RANGE * self.row_height
+                line.append(QPointF(x, level))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor("#c58af9"), 1.8))
+            painter.drawPolyline(QPolygonF([*line, QPointF(rect.right(), level)]))
+
     def paint_lane(self, painter, width, top, height):
         painter.fillRect(0, top, width, height - top, QColor("#232326"))
         painter.setPen(QColor(C["border"]))
@@ -230,7 +250,7 @@ class PianoCanvas(QAbstractScrollArea):
         painter.setClipRect(self.keys, top + 1, width - self.keys, height - top)
         self.paint_grid(painter, width, top + 1, height)
         if self.lane != "velocity":
-            self.paint_curve(painter, width)
+            self.paint_touches(painter, width) if self.lane in TOUCH_LANES else self.paint_curve(painter, width)
             painter.restore()
             return
         span = height - top - 12
@@ -255,18 +275,54 @@ class PianoCanvas(QAbstractScrollArea):
 
     @property
     def neutral(self):
-        return NEUTRAL.get(self.lane, 0.0)
+        return TOUCH_REST[TOUCH_LANES[self.lane]] if self.lane in TOUCH_LANES else NEUTRAL.get(self.lane, 0.0)
 
     def value_y(self, value):
+        if self.lane == "note_bend":
+            value = max(-1, min(1, value / BEND_SHOWN))
         low, high = self.grid_bottom + 7, self.viewport().height() - 5
-        return high - (high - low) * ((value + 1) / 2 if self.lane == "pitch_bend" else value)
+        return high - (high - low) * ((value + 1) / 2 if self.lane in BENDS else value)
 
     def curve_value(self, y):
-        low, high = self.value_y(-1 if self.lane == "pitch_bend" else 0), self.value_y(1)
+        low, high = self.value_y(-1 if self.lane in BENDS else 0), self.value_y(1)
         share = max(0, min(1, (low - y) / (low - high)))
+        if self.lane == "note_bend":  # whole semitones are easy to hit
+            steps = (share * 2 - 1) * BEND_SHOWN * TOUCH_RANGE
+            return (round(steps) if abs(steps - round(steps)) < 0.2 else steps) / TOUCH_RANGE
         if self.lane != "pitch_bend":
             return share
         return 0.0 if abs(share - 0.5) < 0.04 else share * 2 - 1
+
+    def paint_touches(self, painter, width):
+        """A curve for every note, the selected ones in front."""
+        neutral, name = self.value_y(self.neutral), TOUCH_LANES[self.lane]
+        painter.setPen(QPen(QColor(255, 255, 255, 50), 1))
+        painter.drawLine(QLineF(self.keys, neutral, width, neutral))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        for index, note in sorted(enumerate(self.notes()), key=lambda item: item[0] in self.selected):
+            left = self.x(self.project_beat(note.start))
+            right = left + note.length * self.scale
+            if right < self.keys or left > width:
+                continue
+            line, level = [QPointF(left, neutral)], neutral
+            for point in getattr(note.touch, name) if note.touch is not None else ():
+                if point.beat >= note.length:
+                    break
+                x = left + point.beat * self.scale
+                line += [QPointF(x, level), QPointF(x, level := self.value_y(point.value))]
+            painter.setPen(QPen(QColor("#ffffff") if index in self.selected else velocity_color(note.velocity), 1.8))
+            painter.drawPolyline(QPolygonF([*line, QPointF(right, level)]))
+
+    def touched(self, note):
+        """The note with the stroke that is being drawn over it."""
+        name = TOUCH_LANES[self.lane]
+        cells = [cell for cell in sorted(self.stroke) if note.start - 1 / CELLS < cell / CELLS < note.start + note.length]
+        if not cells:
+            return note
+        curves = {other: getattr(note.touch, other) if note.touch is not None else [] for other in TOUCHES}
+        curves[name] = overlaid(curves[name], [(max(0, cell / CELLS - note.start), self.stroke[cell]) for cell in cells],
+                                (cells[-1] + 1) / CELLS - note.start, self.neutral)
+        return note.model_copy(update={"touch": NoteTouch(**curves) if any(curves.values()) else None})
 
     def paint_curve(self, painter, width):
         neutral = self.value_y(self.neutral)
@@ -528,7 +584,8 @@ class PianoCanvas(QAbstractScrollArea):
             for index in self.selected:
                 note = notes[index]
                 shift = min(change, note.length - SHORTEST)
-                notes[index] = note.model_copy(update={"start": note.start + shift, "length": note.length - shift})
+                notes[index] = note.model_copy(update={"start": note.start + shift, "length": note.length - shift,
+                                                       "touch": note.touch and note.touch.later(shift)})
             return notes
         steps = self.pitch(point.y()) - self.pitch(drag["origin"].y())
         pitches = [notes[index].pitch for index in self.selected]
@@ -553,6 +610,9 @@ class PianoCanvas(QAbstractScrollArea):
         for cell in range(min(start, end), max(start, end) + 1):
             phase = (cell - start) / (end - start) if end != start else 1
             self.stroke[cell] = first + (last - first) * phase
+        if self.lane in TOUCH_LANES:
+            chosen = self.selected or range(len(self.roll.clip.notes))
+            self.draft = [self.touched(note) if index in chosen else note for index, note in enumerate(self.roll.clip.notes)]
         self.redraw()
 
     def draw_velocity(self, point):
@@ -580,8 +640,11 @@ class PianoCanvas(QAbstractScrollArea):
             self.pressed_key = None
         self.lasso = None
         if drag["mode"] == "curve":
-            curve, self.stroke = self.curve(), {}
-            self.curve_drawn.emit(self.lane, curve)
+            if self.lane in TOUCH_LANES:
+                self.stroke = {}
+            else:
+                curve, self.stroke = self.curve(), {}
+                self.curve_drawn.emit(self.lane, curve)
         if self.draft is not None:
             self.commit(self.draft, self.selected)
         self.redraw()
@@ -780,7 +843,13 @@ class PianoRoll(QFrame):
             action.setCheckable(True)
             action.setChecked(name == self.canvas.lane)
         name = self.canvas.lane
-        if self.clip is not None and name != "velocity":
+        if self.clip is not None and name in TOUCH_LANES:
+            menu.addSeparator()
+            part = TOUCH_LANES[name]
+            menu.addAction(f"Delete {LANES[name]}", lambda: self.update_notes(lambda note: note if note.touch is None else note.model_copy(
+                update={"touch": NoteTouch.of({other: [(p.beat, p.value) for p in getattr(note.touch, other)] for other in TOUCHES if other != part})}))
+                           ).setEnabled(any(note.touch and getattr(note.touch, part) for note in self.clip.notes))
+        elif self.clip is not None and name != "velocity":
             menu.addSeparator()
             menu.addAction(f"Delete {LANES[name]}", lambda: self.store_curve(name, [])).setEnabled(
                 bool(getattr(self.clip, name)))
@@ -870,7 +939,7 @@ class PianoRoll(QFrame):
         if self.clip is not None:
             self.update_notes(lambda note: note.model_copy(update={
                 "start": self.clip.offset + (note.start - self.clip.offset) * factor,
-                "length": max(SHORTEST, note.length * factor)}))
+                "length": max(SHORTEST, note.length * factor), **note.stretched(factor)}))
 
     def reverse(self):
         chosen = self.selected_notes() or (self.clip.notes if self.clip is not None else [])

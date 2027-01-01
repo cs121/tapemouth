@@ -323,6 +323,12 @@ class PluginHosting:
                 except OSError as exc:
                     self.window.fail(str(exc))
 
+        if any(track.plugin_instrument is spec for track in self.model.tracks):
+            action = menu.addAction("Send MPE", lambda: self.change(lambda: setattr(spec, "mpe", not spec.mpe)))
+            action.setToolTip("Every note gets a channel of its own with its bend, pressure and slide. The plug-in must understand MPE.")
+            action.setCheckable(True)
+            action.setChecked(spec.mpe)
+            menu.addSeparator()
         programs = loaded.programs if loaded is not None else []
         for first in range(0, len(programs), 32):
             section = menu if len(programs) <= 32 else menu.addMenu(f"{first + 1} – {min(len(programs), first + 32)}")

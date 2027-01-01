@@ -7,7 +7,7 @@
 namespace helix {
 using namespace dsp;
 namespace {
-struct Channel { bool pedal = false; float bend = 0, wheel = 0, pressure = 0; };
+struct Channel { bool pedal = false; float bend = 0, wheel = 0, pressure = 0, slide = 0; };
 struct Voice {
     enum Stage { idle, rising, falling, holding, tail } stage = idle;
     int note = 0, channel = 0;
@@ -98,6 +98,8 @@ struct Synth::Engine {
     std::array<Voice,polyphony> voices{};
     std::array<Cloud,polyphony> clouds{};
     std::array<Channel,16> channels{};
+    bool mpe = false; // every note has a channel of its own, 2 to 16
+    int chosen = -1; // registered parameter on channel 1
     Delay delay;
     Colour colourL, colourR;
     // The voices run at 44.1 to 88 kHz. Above that only their sum is raised to the device's rate.
@@ -171,9 +173,11 @@ struct Synth::Engine {
     }
     void modulate(Voice& v) const noexcept {
         auto& ch = channels[v.channel];
+        const Channel all = mpe && v.channel ? channels[0] : Channel{};
+        const float wheel = ch.wheel+all.wheel;
         float sinLfo = sine.cycle(v.lfo);
         float lfo = mix(sinLfo, std::clamp(7*sinLfo,-1.f,1.f), p[shape]);
-        float bend = ch.bend + (.45f*square(p[vibrato]) + ch.wheel*.4f)*lfo
+        float bend = ch.bend + all.bend + (.45f*square(p[vibrato]) + wheel*.4f)*lfo
                      + p[sweep]*p[sweep]*30*v.transient + p[drift]*.16f*sine(v.lfo*.5f)
                      + v.wander*p[wobble]*.36f;
         v.freq = v.hz*std::exp2(bend/12)/sr;
@@ -194,7 +198,7 @@ struct Synth::Engine {
         v.pmStep[3]=std::min(.45f,modulator*2);
         v.pmDepth = .58f*std::clamp(1.2f-modulator*6,0.f,1.f);
         float mod = (v.env-.3f)*p[contour]*2.6f + lfo*p[depth]*2.5f
-                    + std::max(ch.pressure,v.pressure)*1.5f + ch.wheel;
+                    + std::max({ch.pressure,all.pressure,v.pressure})*1.5f + wheel + ch.slide;
         float freq = 36*std::exp2(8.9f*p[cutoff] + mod - .63f*p[age]);
         v.g = std::tan(pi*std::clamp(freq/sr, .0001f,.42f));
         float side = (static_cast<float>((v.note*7 + v.serial*3)%11) - 5)*.064f;
@@ -333,20 +337,28 @@ void Synth::midi(int status, int a, int b) noexcept {
     b &= 127;
     Channel& c = engine->channels[ch];
     if (type == 9 && b) { engine->start(ch,a,b); return; }
-    if (type == 14) c.bend = static_cast<float>(a + 128*b - 8192)/4096;
+    const bool own = engine->mpe && ch; // a note alone bends by up to 48 semitones
+    if (type == 14) c.bend = static_cast<float>(a + 128*b - 8192)/(own ? 8192.f/48 : 4096.f);
     if (type == 13) c.pressure = static_cast<float>(a)/127;
     if (type == 11) {
         if (a == 1) c.wheel = static_cast<float>(b)/127;
         if (a == 64) c.pedal = b >= 64;
+        if (a == 74 && own) c.slide = static_cast<float>(b-64)/32; // two octaves of the filter to either side
+        if (ch == 0 && a == 101) engine->chosen = (engine->chosen & 127) | b<<7;
+        if (ch == 0 && a == 100) engine->chosen = (engine->chosen & ~127) | b;
+        if (ch == 0 && a == 6 && engine->chosen == 6) {
+            engine->mpe = b > 0;
+            for (auto& each : engine->channels) each = {};
+        }
         if (a == 121) c = {};
     }
     for (auto& v : engine->voices) {
-        if (v.stage == Voice::idle || v.channel != ch) continue;
+        if (v.stage == Voice::idle || (v.channel != ch && !(engine->mpe && !ch && type == 11))) continue; // channel 1 is for all
         if ((type == 8 || type == 9) && v.note == a) v.down = false;
         if (type == 10 && v.note == a) v.pressure = static_cast<float>(b)/127;
         if (type == 11 && a == 123) v.down = false;
         if (type == 11 && a == 120) v = {};
-        if (!v.down && !c.pedal) v.off();
+        if (!v.down && !engine->channels[v.channel].pedal && !(engine->mpe && engine->channels[0].pedal)) v.off();
     }
 }
 void Synth::render(float* l, float* r, int frames) noexcept {

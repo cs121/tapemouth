@@ -18,6 +18,10 @@ MAX_NOTES = 8192
 MAX_CONTROL_POINTS = 20000
 CONTROLS = ("pitch_bend", "modulation", "aftertouch", "expression", "breath")
 NEUTRAL = {"expression": 1.0}  # where a controller rests, 0 for all others
+TOUCHES = ("bend", "pressure", "slide")  # of a single note
+TOUCH_REST = {"bend": 0.0, "pressure": 0.0, "slide": 0.5}
+TOUCH_RANGE = 48  # semitones, as MPE has it
+MAX_TOUCH_POINTS = 4096
 MAX_MARKERS = 128
 MAX_ARRANGEMENT_SECONDS = 7200
 MAX_START_BEAT = 16000  # 4000 bars of 4/4
@@ -234,18 +238,57 @@ class AudioClip(RegionBase):
         })
 
 
+class ControlPoint(Model):
+    """A controller value that holds until the next point, as in a MIDI file."""
+
+    beat: float = Field(ge=0, le=MAX_AUTOMATION_BEAT, description="Beats from the start of the region's content, or of a note")
+    value: float = Field(ge=-1, le=1)
+
+
+class NoteTouch(Model):
+    """What a single note does on its own (MPE). The beats count from its start."""
+
+    bend: list[ControlPoint] = Field(default_factory=list, max_length=MAX_TOUCH_POINTS, description="-1 to 1 for 48 semitones down and up")
+    pressure: list[ControlPoint] = Field(default_factory=list, max_length=MAX_TOUCH_POINTS, description="0 to 1")
+    slide: list[ControlPoint] = Field(default_factory=list, max_length=MAX_TOUCH_POINTS, description="0 to 1, at rest in the middle")
+
+    @model_validator(mode="after")
+    def check_order(self):
+        for name in TOUCHES:
+            points = getattr(self, name)
+            if any(left.beat >= right.beat for left, right in zip(points, points[1:])):
+                raise ValueError("The points of a note must be in strictly increasing beat order.")
+        return self
+
+    @classmethod
+    def of(cls, moves):
+        """From {name: [(beat, value)]}, or None for a note that never leaves its rest."""
+        curves = {name: control_points(pairs, TOUCH_REST[name])[:MAX_TOUCH_POINTS] for name, pairs in moves.items()}
+        return cls(**curves) if any(curves.values()) else None
+
+    def scaled(self, factor):
+        return NoteTouch.of({name: [(point.beat * factor, point.value) for point in getattr(self, name)] for name in TOUCHES})
+
+    def later(self, beats):
+        """The same movement for a note that begins `beats` later, or earlier."""
+        curves = {}
+        for name in TOUCHES:
+            points, rest = getattr(self, name), TOUCH_REST[name]
+            kept = [(point.beat - beats, point.value) for point in points if point.beat > beats]
+            curves[name] = [(0, value_at(points, max(0, beats), rest)), *kept]
+        return NoteTouch.of(curves)
+
+
 class MidiNote(Model):
     pitch: int = Field(ge=0, le=127)
     start: float = Field(ge=0, le=MAX_AUTOMATION_BEAT, description="Beats from the start of the region's content")
     length: float = Field(gt=0, le=MAX_AUTOMATION_BEAT)
     velocity: int = Field(96, ge=1, le=127)
+    touch: NoteTouch | None = None
 
-
-class ControlPoint(Model):
-    """A controller value that holds until the next point, as in a MIDI file."""
-
-    beat: float = Field(ge=0, le=MAX_AUTOMATION_BEAT, description="Beats from the start of the region's content")
-    value: float = Field(ge=-1, le=1)
+    def stretched(self, factor):
+        """The update for another length."""
+        return {"touch": self.touch and self.touch.scaled(factor)}
 
 
 def control_points(pairs, neutral=0.0):
@@ -304,16 +347,19 @@ class MidiClip(RegionBase):
         target = (index + (self.swing * 0.5 if index % 2 else 0)) * step
         return start + (target - start) * self.quantize_strength
 
-    def played_notes(self):
-        """Notes as heard: (start in beats from the region start, length, pitch, velocity)."""
+    def played(self):
+        """Notes as heard: (note, start in beats from the region start, length, pitch, velocity)."""
         result = []
         for note in self.notes:
             start = self.quantized(note.start) - self.offset
             pitch = note.pitch + self.transpose
             if -1e-6 <= start < self.beats and 0 <= pitch <= 127:
-                result.append((max(0, start), min(note.length, self.beats - start), pitch,
+                result.append((note, max(0, start), min(note.length, self.beats - start), pitch,
                                max(1, min(127, note.velocity + self.velocity))))
         return result
+
+    def played_notes(self):
+        return [note[1:] for note in self.played()]
 
     def played_controls(self, name):
         """Controller changes as heard: (beats from the region start, value). They return to rest at the region end."""

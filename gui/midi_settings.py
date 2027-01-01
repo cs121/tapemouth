@@ -12,6 +12,7 @@ class MidiSettings(BaseModel):
     output: str | None = None
     channel: int = Field(default=1, ge=1, le=16)
     thru: bool = False
+    mpe: bool = False
 
     @classmethod
     def load(cls, path):
@@ -30,6 +31,9 @@ def edit_midi_settings(parent, path):
     channel = QSpinBox()
     channel.setRange(1, 16)
     thru = QCheckBox("Forward incoming notes to MIDI output")
+    mpe = QCheckBox("Keyboard sends MPE")
+    mpe.setToolTip("Every note has its own bend, pressure and slide. The keyboard sends them on channels 2 to 16\n"
+                   "with a bend range of 48 semitones, as MPE has it.")
     status = QLabel()
     status.setWordWrap(True)
     try:
@@ -39,6 +43,7 @@ def edit_midi_settings(parent, path):
         status.setText(f"Could not load MIDI settings. Saving will replace them. {exc}")
     channel.setValue(settings.channel)
     thru.setChecked(settings.thru)
+    mpe.setChecked(settings.mpe)
 
     def refresh():
         for combo, saved, enumerate_ports in ((inputs, settings.input, input_ports),
@@ -60,7 +65,7 @@ def edit_midi_settings(parent, path):
 
     def save():
         selected = MidiSettings(input=inputs.currentData(), output=outputs.currentData(),
-                                channel=channel.value(), thru=thru.isChecked())
+                                channel=channel.value(), thru=thru.isChecked(), mpe=mpe.isChecked())
         try:
             atomic_write(path, selected.model_dump_json().encode("utf-8"))
         except OSError as exc:
@@ -72,6 +77,7 @@ def edit_midi_settings(parent, path):
     form.addRow("MIDI output", outputs)
     form.addRow("Output channel", channel)
     form.addRow("Note Thru", thru)
+    form.addRow("Expression", mpe)
     refresh_button = QPushButton("Refresh Devices")
     refresh_button.clicked.connect(refresh)
     form.addRow(refresh_button)

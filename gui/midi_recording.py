@@ -8,7 +8,7 @@ from audio.midi import MidiInput, input_ports, resolve_port
 from gui.midi_settings import MidiSettings
 from gui.musical_typing import MusicalTyping
 from models.arrangement import (
-    CONTROLS, MAX_NOTES, NEUTRAL, QUANTIZE_STEPS, ControlPoint, MidiNote, control_points, overlaid, value_at,
+    CONTROLS, MAX_NOTES, NEUTRAL, QUANTIZE_STEPS, TOUCHES, ControlPoint, MidiNote, NoteTouch, control_points, overlaid, value_at,
 )
 from models.midi_fx import MidiFx
 
@@ -25,7 +25,8 @@ class MidiTake:
         self.latency = latency
         self.punch = None
         self.held = {}
-        self.notes = []
+        self.notes = []  # (start, length, pitch, velocity), and the NoteTouch of an MPE note
+        self.fingers = {}  # {key: [(beat, bend, pressure, slide)]}
         self.wheels = {name: [] for name in CONTROLS}  # (beat, value) in playing order
 
     def beat(self):
@@ -47,7 +48,26 @@ class MidiTake:
                 start, end = max(self.start, start), self.beat()
                 if end < start and self.playback.loop:
                     end = self.cycle_end()
-                self.notes.append((start, max(1 / 32, end - start), pitch, velocity))
+                self.notes.append((start, max(1 / 32, end - start), pitch, velocity, *self.touch_of(key, attack[1], start, end)))
+
+    def touch(self, key, *values):
+        """The first move of a note arrives just before the note itself."""
+        if key not in self.held:
+            self.fingers[key] = [(None, *values)]
+        elif len(moves := self.fingers.setdefault(key, [])) < 20000:
+            moves.append((self.beat(), *values))
+
+    def touch_of(self, key, attack, start, end):
+        """[NoteTouch] of a note that is over, or nothing."""
+        moves = {name: [] for name in TOUCHES}
+        for beat, *values in self.fingers.pop(key, ()):
+            if beat is not None and beat < attack:  # a cycle began anew
+                break
+            for name, value in zip(TOUCHES, values):
+                if beat is None or beat <= end:
+                    moves[name].append((0 if beat is None else max(0, beat - start), value))
+        touch = NoteTouch.of(moves)
+        return () if touch is None else (touch,)
 
     def control(self, name, value):
         self.wheels[name].append((max(self.start, self.beat()), value))
@@ -75,8 +95,8 @@ class MidiTake:
         if self.punch is None:
             return self.notes[:MAX_NOTES]
         first, last = self.punch
-        return [(max(first, start), max(1 / 32, min(last, start + length) - max(first, start)), pitch, velocity)
-                for start, length, pitch, velocity in self.notes if first - 0.1 <= start < last][:MAX_NOTES]
+        return [(max(first, start), max(1 / 32, min(last, start + length) - max(first, start)), *rest)
+                for start, length, *rest in self.notes if first - 0.1 <= start < last][:MAX_NOTES]
 
 
 class MidiRecording:
@@ -87,6 +107,7 @@ class MidiRecording:
         self.midi_take = None
         self.capture = None
         self.sounding = {}  # {key: voices}; chords from MIDI FX start several voices per key
+        self.fingers = {}  # {key: bend, pressure and slide of a held MPE note}
         self.arpeggiator = LiveArpeggiator(self.play_arpeggio, self.release_arpeggio, self.live_echo,
                                            self.arpeggio_settings, self.audible_beat)
         self.note_repeat = False
@@ -169,9 +190,12 @@ class MidiRecording:
                     self.live_echo(number, level, delay * seconds, ECHO_SECONDS)
             self.sounding[key] = [(key, number) for number, _ in notes]
             for voice, (number, level) in zip(self.sounding[key], notes):
+                if key in self.fingers:
+                    self.live.touch(voice, *self.fingers[key])
                 self.sound(lambda voice=voice, number=number, level=level: self.live.note_on(voice, number, level))
         else:
             self.arpeggiator.lift(key)
+            self.fingers.pop(key, None)
             for voice in self.sounding.pop(key, ()):
                 self.live.note_off(voice)
 
@@ -280,6 +304,17 @@ class MidiRecording:
         elif self.capture is not None and self.playback is self.capture.playback:
             self.capture.control(name, value)
 
+    def play_touch(self, key, *values):
+        """What a single MPE note does. Arrives on the MIDI driver's thread."""
+        self.fingers[key] = values
+        for voice in self.sounding.get(key, ()):
+            self.live.touch(voice, *values)
+        take = self.midi_take
+        if take is not None:
+            take.touch(key, *values)
+        elif self.capture is not None and self.playback is self.capture.playback:
+            self.capture.touch(key, *values)
+
     def toggle_typing(self):
         if self.typing is None:
             self.typing = MusicalTyping(self.window)
@@ -297,12 +332,14 @@ class MidiRecording:
         self.close_midi()
         self.hardware.clear()  # the knobs of another keyboard stand elsewhere
         try:
-            name = MidiSettings.load(self.window.workstation.root / "midi.json").input
+            settings = MidiSettings.load(self.window.workstation.root / "midi.json")
+            name = settings.input
             if name is None:
                 return
             device = resolve_port(name, input_ports())
             self.open_sound()
-            self.midi_input = MidiInput(device, self.play_note, self.play_control, self.take_controller)
+            self.midi_input = MidiInput(device, self.play_note, self.play_control, self.take_controller,
+                                        self.play_touch if settings.mpe else None)
         except (OSError, ValueError) as exc:
             self.window.statusBar().showMessage(f"MIDI input: {exc}")
 
@@ -365,5 +402,5 @@ class MidiRecording:
             shifted[name] = ([ControlPoint(beat=0, value=held)] if held != neutral else []) + [
                 ControlPoint(beat=point.beat - first, value=point.value) for point in points if point.beat > first]
         self.merge_midi(row, first, clock.ceil_bar(last), [
-            MidiNote(pitch=pitch, start=position - first, length=length, velocity=velocity)
-            for position, length, pitch, velocity in sorted(notes)], shifted)
+            MidiNote(pitch=pitch, start=position - first, length=length, velocity=velocity, touch=touch[0] if touch else None)
+            for position, length, pitch, velocity, *touch in sorted(notes, key=lambda note: note[:4])], shifted)

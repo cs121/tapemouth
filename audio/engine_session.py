@@ -14,7 +14,7 @@ from audio.engine_process import (CLOSE, COMMAND, CREATE, DROP, EVENTS, GRAPH, H
                                   WAVETABLE, Message, shared)
 from audio.mixer import finalize
 
-NOTE_ON, NOTE_OFF, ALL_OFF, WHEEL, SAMPLE_ON = range(5)
+NOTE_ON, NOTE_OFF, ALL_OFF, WHEEL, SAMPLE_ON, TOUCH = range(6)
 OFFLINE_TIMEOUT = 3600
 
 

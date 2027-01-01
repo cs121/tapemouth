@@ -26,7 +26,7 @@ from audio.sampler import MAPS
 from audio.samples.waveform_edit import apply_sample_edits
 from audio.stream_cache import cache_for
 from audio.wavetables import table_file
-from models.arrangement import CONTROLS, NEUTRAL, GroupBus
+from models.arrangement import CONTROLS, NEUTRAL, TOUCH_RANGE, TOUCH_REST, GroupBus
 from models.instrument import FilterType, LfoShape, Source, Target, Warp, Waveform
 from models.musical_time import MusicalTime
 from models.processing import SIDECHAIN_KINDS, Effect
@@ -34,7 +34,7 @@ from models.processing import SIDECHAIN_KINDS, Effect
 EVENT = np.dtype([(name, "<i8") for name in ("start", "frames", "gate", "reach", "audio")]
                  + [(name, "<f8") for name in ("left", "right", "velocity", "in_length", "in_at", "in_power",
                                                "out_length", "out_at", "out_power")]
-                 + [(name, "<i8") for name in ("cut", "pitch", "turn", "control", "articulation", "tied")])
+                 + [(name, "<i8") for name in ("cut", "pitch", "turn", "control", "articulation", "tied", "touch")])
 RECORDINGS, SYNTH, INSTRUMENT_PLUGIN = range(3)
 MAX_CHANNELS = 256  # native/engine.h: kMaxTracks
 SYNTH_FIELDS = ("osc1", "osc2", "voices", "osc_mix", "osc2_pitch", "detune", "width", "sub", "noise", "fm", "fm_ratio",
@@ -94,11 +94,11 @@ class EventList:
         return self.numbers[path], frames
 
     def add(self, start, frames, *, audio=-1, first=0, gate=0, left=1.0, right=1.0, velocity=0.0,
-            fade_in=(0, 0, 1), fade_out=(0, 0, 1), cut=0, pitch=0, turn=0, control=0, articulation=-1, tied=0):
+            fade_in=(0, 0, 1), fade_out=(0, 0, 1), cut=0, pitch=0, turn=0, control=0, articulation=-1, tied=0, touch=0):
         if frames > 0:
             source = -1 if audio < 0 else audio << 40 | first
             self.rows.append((start, frames, gate, 0, source, left, right, velocity, *fade_in, *fade_out,
-                              min(cut, frames), pitch, turn, control, articulation, tied))
+                              min(cut, frames), pitch, turn, control, articulation, tied, touch))
             self.end = max(self.end, start + frames)
 
     def finish(self, rate, rows=None):
@@ -171,24 +171,39 @@ def add_audio_region(events, clip, clock, rate, samples, cancelled, draft=None):
                    cut=round(LOOP_FADE * rate) if length < period else 0, **fades)
 
 
+def stepped(points, half):
+    """(frames, values) of a controller. Every step becomes a ramp of twice `half`."""
+    frames, values = [], []
+    for at, value in points:
+        if frames:
+            at = max(at, frames[-1] + 2)
+            frames += [max(frames[-1] + 1, at - half), at + half]
+            values += [values[-1], value]
+        else:
+            frames.append(at)
+            values.append(value)
+    return frames, values
+
+
+def touch_curves(touch, place, half):
+    """What a single note does: bend in semitones, pressure and slide. `place` turns its beats into frames."""
+    def curve(name, scale=1):
+        points, rest = getattr(touch, name), TOUCH_REST[name]
+        if not points:
+            return [], []
+        start = [] if points[0].beat <= 0 else [(place(0), rest * scale)]
+        return stepped([*start, *((place(point.beat), point.value * scale) for point in points)], half)
+
+    return curve("bend", TOUCH_RANGE), curve("pressure"), curve("slide"), []
+
+
 def wheel_curves(clip, clock, rate, origin, used=()):
     """What the wheels do during a pass of a region: pitch bend in semitones, vibrato depth and level for the own instruments,
     and [(number, curve)] for a plug-in. `used` names what other regions of the track move, so that it returns to rest here.
     A step becomes a ramp of 8 ms."""
-    half = 0.004 * rate
-
     def curve(points, scale):
-        frames, values = [], []
-        for beat, value in points[:-1]:  # tails keep the last value
-            at = clock.seconds(clip.beat + beat) * rate + origin
-            if frames:
-                at = max(at, frames[-1] + 2)
-                frames += [max(frames[-1] + 1, at - half), at + half]
-                values += [values[-1], value * scale]
-            else:
-                frames.append(at)
-                values.append(value * scale)
-        return frames, values
+        return stepped([(clock.seconds(clip.beat + beat) * rate + origin, value * scale) for beat, value in points[:-1]],
+                       0.004 * rate)  # tails keep the last value
 
     def played(name):
         rest = NEUTRAL.get(name, 0.0)
@@ -242,13 +257,18 @@ def add_notes(events, track, clip, start, end, clock, rate, samples):
         if curves[3] or any(frames for frames, _ in curves[:3]):
             events.controls.append((start, *curves))
             control = len(events.controls)
-        placed = []
+        placed, touches = [], note_touches(clip)
         for beat, length, pitch, velocity in notes:
             at = start + frame(beat)
             gate = max(1, start + frame(beat + length) - at)
             gate = gate if end is None else min(gate, end - at)
             if gate > 0:
-                placed.append((at, gate, pitch, velocity))
+                number = 0
+                if touches and (touch := touches(beat, pitch)) is not None:
+                    events.controls.append((at, *touch_curves(touch, lambda beats, beat=beat: start + clock.span(
+                        clip.beat, clip.beat + beat + beats) * rate, 0.002 * rate)))
+                    number = len(events.controls)
+                placed.append((at, gate, pitch, velocity, number))
         add_played_notes(events, instrument, placed, control, hosted, rate, samples)
         return
     strokes, ringing = Counter(), {}
@@ -272,6 +292,25 @@ def add_notes(events, track, clip, start, end, clock, rate, samples):
         ringing.setdefault(pitch, []).extend(range(row, len(events.rows)))
 
 
+def note_touches(clip):
+    """A function that finds the expression of a note after the MIDI effects, or None. A note whose pitch they changed is known
+    by its start, as long as no other begins there."""
+    found = {}
+    for note, start, _, pitch, _ in clip.played():
+        if note.touch is not None:
+            found.setdefault(round(start, 6), {})[pitch] = note.touch
+
+    def touch(start, pitch):
+        here = found.get(round(start, 6), {})
+        return here.get(pitch) or (next(iter(here.values())) if len(here) == 1 and clip_alone(clip, start) else None)
+
+    return touch if found else None
+
+
+def clip_alone(clip, start):
+    return sum(abs(other[0] - start) < 1e-6 for other in clip.played_notes()) == 1
+
+
 def add_played_notes(events, instrument, notes, control, hosted, rate, samples):
     """Notes for a plug-in, the synthesizer or the sampler, which all sound inside the engine."""
     sampler = instrument.kind == "sampler" and not hosted
@@ -281,7 +320,7 @@ def add_played_notes(events, instrument, notes, control, hosted, rate, samples):
     notes = sorted(notes, key=lambda note: (note[0], note[2] not in switches))
     if instrument.mode != "poly" and not hosted:
         notes = one_at_a_time([note for note in notes if note[2] not in switches], [note for note in notes if note[2] in switches])
-    for at, gate, pitch, velocity, *tied in notes:
+    for at, gate, pitch, velocity, touch, *tied in notes:
         if pitch in switches:
             style = switches[pitch]
             continue
@@ -294,7 +333,7 @@ def add_played_notes(events, instrument, notes, control, hosted, rate, samples):
             length = max(gate + round(tail * factor), whole, gate + after)
             gate = max(gate, whole) if once else gate
         events.add(at, length, gate=gate, left=loudness, right=loudness, velocity=velocity / 127, pitch=pitch,
-                   control=control, turn=strokes[pitch], articulation=style, tied=int(any(tied)))
+                   control=control, turn=strokes[pitch], articulation=style, tied=int(any(tied)), touch=touch)
         strokes[pitch] += 1
 
 
@@ -306,7 +345,7 @@ def one_at_a_time(notes, switches=()):
     def close(at):
         if current is not None and at > current[0]:
             begin, index, tied = current
-            result.append((begin, at - begin, *notes[index][2:4], tied))
+            result.append((begin, at - begin, *notes[index][2:], tied))
 
     for at, down, index in marks:
         if down:
@@ -353,6 +392,7 @@ class ChannelSpec:
     samples: object = None  # SampleData
     tables: tuple = (0, 0)  # wavetables of the two oscillators
     plugin: tuple = (0, 0)  # node, loaded instance
+    mpe: bool = False  # the plug-in gets every note on a channel of its own
     steers: list = field(default_factory=list)  # automation of the plug-in instrument
     effects: list = field(default_factory=list)
     routes: list = field(default_factory=list)  # [bus, delay, level, taken before the fader]
@@ -369,7 +409,7 @@ class ChannelSpec:
         message.key(self.strip, structure, self.events.key if self.events else 0).whole(self.source)
         message.array(self.synth, "<f8").key(self.samples.key if self.samples else 0, *self.tables)
         if self.source == INSTRUMENT_PLUGIN:
-            message.key(*self.plugin)
+            message.key(*self.plugin).whole(self.mpe)
             write_steers(message, self.steers)
         message.whole(len(self.effects))
         for effect in self.effects:
@@ -542,6 +582,7 @@ class Compiler:
                     loaded = self.plugins.load(plugin, (owner, "instrument"), rate, True)
                     channel.steers = Curves(plugin, clock, rate).steers(loaded.numbers)
                     channel.source, channel.plugin = INSTRUMENT_PLUGIN, (identity(owner, "source", loaded.key), loaded.key)
+                    channel.mpe = track.plugin_instrument.mpe
                     channel.total = loaded.latency
                     channel.synth = (*channel.synth[:-1], 1.0)  # the volume belongs to the sound it replaces
                 elif track.instrument.kind != "drums":

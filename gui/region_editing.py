@@ -249,9 +249,9 @@ class RegionEditing:
             for piece in unroll(self.model, clip):
                 for name, pairs in changes.items():
                     pairs += [(piece.beat - start + beat, value) for beat, value in piece.played_controls(name)]
-                for note_start, length, pitch, velocity in piece.played_notes():
+                for note, note_start, length, pitch, velocity in piece.played():
                     notes.append({"pitch": pitch, "start": piece.beat - start + note_start, "length": length,
-                                  "velocity": velocity})
+                                  "velocity": velocity, "touch": note.touch})
         return MidiClip(name=clips[0].name, beat=start, beats=end - start, color=clips[0].color,
                         notes=notes[:MAX_NOTES], **{
                             name: control_points(pairs, NEUTRAL.get(name, 0.0)) for name, pairs in changes.items()})

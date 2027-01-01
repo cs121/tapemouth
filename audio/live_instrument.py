@@ -7,11 +7,11 @@ from threading import Timer
 from audio.engine_effects import identity
 from audio.engine_graph import CONTROLLERS, EventList, drum_files
 from audio.engine_process import EngineError
-from audio.engine_session import ALL_OFF, NOTE_OFF, NOTE_ON, SAMPLE_ON, WHEEL
+from audio.engine_session import ALL_OFF, NOTE_OFF, NOTE_ON, SAMPLE_ON, TOUCH, WHEEL
 from audio.instruments import BEND_RANGE
 from audio.sampler import MAPS
 from audio.stream_cache import cache_for
-from models.arrangement import CONTROLS, NEUTRAL
+from models.arrangement import CONTROLS, NEUTRAL, TOUCH_RANGE
 
 
 def loudness(velocity):
@@ -55,6 +55,11 @@ class LiveInstrument:
             self.send(WHEEL, bend=BEND_RANGE * self.wheels["pitch_bend"], gain=self.wheels["expression"] ** 2,
                       depth=min(1.0, sum(self.wheels[name] for name in ("modulation", "aftertouch", "breath"))),
                       key=CONTROLLERS.get(name, 0), velocity=value)
+
+    def touch(self, key, bend, pressure, slide):
+        """Move a single note, or one that is about to begin."""
+        if self.session is not None and self.strip is not None and self.synthetic:
+            self.send(TOUCH, key=self.number(key), bend=TOUCH_RANGE * bend, depth=pressure, gain=slide)
 
     # ------------------------------------------------------------------- notes
     @staticmethod

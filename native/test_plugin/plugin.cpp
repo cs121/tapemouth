@@ -7,6 +7,9 @@ struct TestPlugin : juce::AudioProcessor, juce::AudioProcessorParameter::Listene
     juce::AudioParameterFloat *level, *crash, *clock, *late, *hand, *keyed;
     std::vector<float> delayed = std::vector<float>(2 * kDelay);
     int at = 0, held = 0, high = 0;
+    struct Member { int keys = 0; float bend = 0, pressure = 0, slide = 0; } members[17];  // MPE: channel 2 to 16
+    bool mpe = false;
+    int chosen = 0;
     float loud = 1, wheel = 0, pressed = 0;  // expression, modulation wheel and channel pressure
 
     TestPlugin() : AudioProcessor(TEST_INSTRUMENT
@@ -43,6 +46,16 @@ struct TestPlugin : juce::AudioProcessor, juce::AudioProcessorParameter::Listene
             for (; next != notes.cend() && (*next).samplePosition <= i; ++next) {
                 const auto message = (*next).getMessage();
                 int& keys = message.getNoteNumber() < 72 ? held : high;
+                if (message.isControllerOfType(100)) chosen = message.getControllerValue();
+                else if (message.isControllerOfType(6) && chosen == 6 && message.getChannel() == 1) mpe = message.getControllerValue() > 0;
+                if (Member& m = members[message.getChannel()]; mpe && message.getChannel() > 1) {
+                    if (message.isNoteOnOrOff()) m.keys = message.isNoteOn() ? 1 : 0;
+                    else if (message.isPitchWheel()) m.bend = static_cast<float>(message.getPitchWheelValue() - 8192) / 8192 * 48;
+                    else if (message.isChannelPressure()) m.pressure = static_cast<float>(message.getChannelPressureValue()) / 127;
+                    else if (message.isControllerOfType(74)) m.slide = static_cast<float>(message.getControllerValue()) / 127;
+                    else if (message.isAllNotesOff()) m.keys = 0;
+                    continue;
+                }
                 if (message.isNoteOn()) ++keys;
                 else if (message.isNoteOff()) keys = std::max(0, keys - 1);
                 else if (message.isControllerOfType(11)) loud = static_cast<float>(message.getControllerValue()) / 127;
@@ -55,6 +68,10 @@ struct TestPlugin : juce::AudioProcessor, juce::AudioProcessorParameter::Listene
                 auto& sample = audio.getWritePointer(c)[i];
                 if (TEST_INSTRUMENT) sample = held ? level->get() * loud * (1 + wheel - pressed / 2) : 0.f;
                 else sample = std::exchange(delayed[static_cast<size_t>(2 * at + c)], sample) * level->get() + added;
+                if (mpe) {  // left the notes and their semitones, right pressure and slide
+                    sample = 0;
+                    for (const Member& m : members) if (m.keys) sample += c == 0 ? 0.1f + 0.01f * m.bend : 0.2f * m.pressure + 0.1f * m.slide;
+                }
                 if (clock->get() > 0.5f) sample = beat;
                 if (TEST_INSTRUMENT && audio.getNumChannels() > 3) audio.getWritePointer(2 + c)[i] = high ? level->get() / 2 : 0.f;
             }

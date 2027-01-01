@@ -24,10 +24,12 @@ struct Silence {  // decaying filters must not slow the processor down with deno
 
 struct NoteSink {  // a hosted plug-in
     virtual ~NoteSink() = default;
-    virtual void note(int offset, int pitch, double velocity) = 0;  // velocity 0 ends the note
+    virtual void note(int offset, int pitch, double velocity, int channel) = 0;  // velocity 0 ends the note
     virtual void wheel(int offset, double bend) = 0;
     virtual void control(int offset, int number, double value) = 0;  // a MIDI controller, 128 is the pressure of the channel
     virtual void silence() = 0;
+    virtual void touch(int /*offset*/, int /*channel*/, double /*bend*/, double /*pressure*/, double /*slide*/) {}
+    virtual void zone(bool /*on*/) {}  // one channel for each note (MPE)
     virtual void read_output(int, int, float*, int) const {}
     virtual void clock(double /*bpm*/, double /*beat*/, const Meter&, double /*seconds*/, bool /*rolling*/) {}  // before each run
     virtual void turn(int /*control*/, double /*value*/) {}
@@ -43,7 +45,7 @@ struct LiveSample {
 };
 
 struct Command {  // for a wheel `gain` is the level, `key` the MIDI controller and `velocity` its value
-    enum Type { NoteOn, NoteOff, AllOff, Wheel, SampleOn } type = NoteOn;
+    enum Type { NoteOn, NoteOff, AllOff, Wheel, SampleOn, Touch } type = NoteOn;  // for a touch `depth` is the pressure, `gain` the slide
     Strip* strip = nullptr;
     int pitch = 0;
     int64_t key = 0, frames = 0, wait = 0;
@@ -63,8 +65,17 @@ struct Monitor {  // an input that is heard through the inserts of a track
 
 struct PendingNote {
     int64_t end;
-    int pitch;
+    int pitch, channel;
+    int64_t touch;
+    const Events* events;  // that `touch` belongs to; after an edit the note stays where it is
 };
+
+struct Finger {  // what a live MPE note does on its own; the channel is that of a plug-in
+    int64_t key = -1, order = 0;
+    int channel = 0;
+    double bend = 0, pressure = 0, slide = 0.5;
+};
+constexpr int kFingers = 32;
 
 struct HeldKey {
     int64_t key;
@@ -81,6 +92,8 @@ struct Strip {
     int waiting = 0, keys = 0;
     HeldKey pressed[kHeldKeys]{};  // live, in the order of their arrival
     uint16_t strokes[128]{};       // live notes per key, for alternating recordings
+    Finger fingers[kFingers]{};
+    struct Member { int notes = 0; int64_t used = 0; } members[17]{};  // the channels of a plug-in with MPE, 2 to 16
     int64_t articulation = -1;     // chosen by a live key switch
     double last_pitch = -1;        // where a glide begins
     int64_t order = 0, quiet = 0;
@@ -93,6 +106,33 @@ struct Strip {
     explicit Strip(double rate) : rate(rate) {
         output.resize(16384), key.resize(16384);
         for (int i = 0; i < kVoices; ++i) voices[i].slot = i;
+    }
+
+    Finger* finger(int64_t id) {
+        for (Finger& f : fingers) if (f.key == id) return &f;
+        return nullptr;
+    }
+    Finger& new_finger(int64_t id) {
+        Finger* f = finger(id);
+        if (!f) f = std::min_element(std::begin(fingers), std::end(fingers), [](const Finger& a, const Finger& b) { return a.order < b.order; }), *f = {}, f->key = id;
+        f->order = ++order;
+        return *f;
+    }
+    // The channel with the fewest notes, and of those the one that has rested longest, so that a release keeps its bend.
+    int member(bool mpe) {
+        if (!mpe) return 1;
+        int best = 2;
+        for (int i = 3; i <= 16; ++i)
+            if (std::pair(members[i].notes, members[i].used) < std::pair(members[best].notes, members[best].used)) best = i;
+        ++members[best].notes, members[best].used = ++order;
+        return best;
+    }
+    void leave(int channel) {
+        members[channel].notes = std::max(0, members[channel].notes - 1), members[channel].used = ++order;
+    }
+    void hush(NoteSink& sink) {
+        sink.silence();
+        for (Member& m : members) m.notes = 0;
     }
 
     Voice& free_voice() {
@@ -335,7 +375,7 @@ private:
             for (Voice& v : t.strip->voices)
                 if (v.active && !v.live) quickly ? v.kill(rate) : v.release();
             t.strip->waiting = 0;
-            if (auto* sink = dynamic_cast<NoteSink*>(t.plugin)) sink->silence();
+            if (auto* sink = dynamic_cast<NoteSink*>(t.plugin)) t.strip->hush(*sink);
         }
     }
 
@@ -496,6 +536,8 @@ private:
             }
         }
         if (t.split) return heard;
+        if (t.source == 2)
+            if (auto* sink = dynamic_cast<NoteSink*>(t.plugin)) sink->zone(t.mpe);
         if (t.source == 2 && t.events && rolling) move_controls(t, static_cast<double>(position), n);
         if (t.source && t.events && rolling) start_notes(t, position, n);
         if (t.source == 2) return plugin_notes(t, position, n, rolling, out) || heard;
@@ -512,15 +554,40 @@ private:
                 if (!c.depth.empty()) wheel = curve_at(c.depth, static_cast<double>(position + n));
                 if (!c.level.empty()) level = &c.level;
             }
+            double swell0 = 1, swell1 = 1;
+            if (v.touch) {
+                const double first = static_cast<double>(position), last = first + n;
+                double bend = v.leaned, pressure = v.pressed, slide = 0.5 + v.bright / kTouchBright;
+                if (rolling && v.events == t.events.get()) {  // after an edit or a stop the note stays where it is
+                    const Control& c = t.events->controls[static_cast<size_t>(v.touch - 1)];
+                    const double at = v.primed ? last : first + std::clamp(static_cast<double>(-v.age), 0.0, static_cast<double>(n));
+                    if (!c.bend.empty()) bend = curve_at(c.bend, at);
+                    if (!c.depth.empty()) pressure = curve_at(c.depth, at);
+                    if (!c.level.empty()) slide = curve_at(c.level, at);
+                }
+                touch(t, v, bend, pressure, slide, kWheelHz * first / rate, kWheelHz * last / rate, from, to, wheel, swell0, swell1);
+            }
             const int skip = static_cast<int>(std::min<int64_t>(n, std::max<int64_t>(0, -v.age)));
             v.age += skip;
             if (skip >= n) continue;
-            if (!level) { v.render(t, rate, out + 2 * skip, n - skip, from, to, wheel); continue; }
+            if (!level && swell0 == 1 && swell1 == 1) { v.render(t, rate, out + 2 * skip, n - skip, from, to, wheel); continue; }
             float own[2 * kQuantum]{};
             v.render(t, rate, own + 2 * skip, n - skip, from, to, wheel);
-            add_scaled(own, n, curve_at(*level, static_cast<double>(position)), curve_at(*level, static_cast<double>(position + n)), out);
+            const double level0 = level ? curve_at(*level, static_cast<double>(position)) : 1, level1 = level ? curve_at(*level, static_cast<double>(position + n)) : 1;
+            add_scaled(own, n, level0 * swell0, level1 * swell1, out);
         }
         return heard;
+    }
+
+    // Moves a voice to where its own finger is: pitch, pressure as the wheel and a swell, slide as brightness.
+    void touch(const Channel& t, Voice& v, double bend, double pressure, double slide, double phase0, double phase1, double& from, double& to, double& wheel,
+               double& swell0, double& swell1) const {
+        if (!v.primed) v.leaned = bend, v.pressed = pressure;
+        const double shake = t.synth.wheel_vibrato == 0 ? 0 : kWheelDepth;
+        from += v.leaned + shake * v.pressed * sine(phase0), to += bend + shake * pressure * sine(phase1);
+        swell0 = 1 + kTouchSwell * v.pressed, swell1 = 1 + kTouchSwell * pressure;
+        wheel = std::min(1.0, wheel + pressure);
+        v.leaned = bend, v.pressed = pressure, v.bright = kTouchBright * (slide - 0.5);
     }
 
     static void add_scaled(const float* x, int n, double from, double to, float* out) {
@@ -536,6 +603,13 @@ private:
         return b;
     }
 
+    void follow(const Channel& t, const PendingNote& note, NoteSink& sink, int offset, double frame) const {
+        if (!note.touch) { sink.touch(offset, note.channel, 0, 0, 0.5); return; }
+        const Control& c = t.events->controls[static_cast<size_t>(note.touch - 1)];
+        sink.touch(offset, note.channel, c.bend.empty() ? 0 : curve_at(c.bend, frame) / kTouchRange, c.depth.empty() ? 0 : curve_at(c.depth, frame),
+                   c.level.empty() ? 0.5 : curve_at(c.level, frame));
+    }
+
     void start_notes(const Channel& t, int64_t position, int n) {
         const auto& list = t.events->list;
         const auto end = std::lower_bound(list.begin(), list.end(), position + n, [](const Event& e, int64_t at) { return e.start < at; });
@@ -548,13 +622,16 @@ private:
                 auto* sink = dynamic_cast<NoteSink*>(t.plugin);
                 Strip& s = *t.strip;
                 if (!sink || s.waiting == 128) continue;
-                sink->note(static_cast<int>(std::max<int64_t>(0, -age)), static_cast<int>(e->pitch), e->velocity);
-                s.pending[s.waiting++] = {e->start + e->gate, static_cast<int>(e->pitch)};
+                const int at = static_cast<int>(std::max<int64_t>(0, -age)), channel = s.member(t.mpe);
+                const PendingNote note{e->start + e->gate, static_cast<int>(e->pitch), channel, e->touch, t.events.get()};
+                if (t.mpe) follow(t, note, *sink, at, static_cast<double>(position + at));
+                sink->note(at, note.pitch, e->velocity, channel);
+                s.pending[s.waiting++] = note;
                 continue;
             }
             Start note;
             note.pitch = static_cast<int>(e->pitch), note.velocity = e->velocity, note.gain = e->left, note.gate = e->gate, note.age = age;
-            note.turn = e->turn, note.control = e->control, note.articulation = e->articulation, note.tied = e->tied != 0;
+            note.turn = e->turn, note.control = e->control, note.articulation = e->articulation, note.tied = e->tied != 0, note.touch = e->touch;
             note.chance = static_cast<uint32_t>(e->start);
             start(t, note);
         }
@@ -563,7 +640,7 @@ private:
     struct Start {
         int pitch = 60;
         double velocity = 0, gain = 0;
-        int64_t gate = 0, age = 0, turn = 0, key = 0, control = 0, articulation = -1;
+        int64_t gate = 0, age = 0, turn = 0, key = 0, control = 0, articulation = -1, touch = 0;
         bool live = false, tied = false;
         uint32_t chance = 0;
     };
@@ -582,7 +659,7 @@ private:
                 if (held) from = v.pitch + v.slide(rate, synth.glide, v.age);
                 if (is(synth.mode, kLegato) && note.tied && held && !v.zone && note.age <= 0) {
                     v.turn_at = v.age + wait, v.turn_to = note.pitch - v.pitch, v.turn_gate = note.gate >= kHeld ? kHeld : v.turn_at + note.gate;
-                    v.gate = std::max(v.gate, v.turn_at), v.key = note.key, v.control = note.control;
+                    v.gate = std::max(v.gate, v.turn_at), v.key = note.key, v.control = note.control, v.touch = note.touch, v.events = t.events.get();
                     s.last_pitch = note.pitch;
                     if (!t.samples) return;
                 } else {
@@ -598,7 +675,7 @@ private:
         auto prepare = [&](double velocity, double gain, int64_t gate) -> Voice& {
             Voice& v = s.free_voice();
             v.begin(note.pitch, velocity, gain, gate, elapsed, rate, note.chance ^ static_cast<uint32_t>(s.order + 1));
-            v.age = note.age, v.live = note.live, v.key = note.key, v.control = note.control, v.order = ++s.order;
+            v.age = note.age, v.live = note.live, v.key = note.key, v.control = note.control, v.touch = note.touch, v.events = t.events.get(), v.order = ++s.order;
             v.slide_from = from - note.pitch;
             return v;
         };
@@ -670,10 +747,13 @@ private:
         if (!t.plugin || !sink) return false;
         for (int i = 0; rolling && i < s.waiting;) {
             if (s.pending[i].end < position + n) {
-                sink->note(static_cast<int>(std::max<int64_t>(0, s.pending[i].end - position)), s.pending[i].pitch, 0);
+                sink->note(static_cast<int>(std::max<int64_t>(0, s.pending[i].end - position)), s.pending[i].pitch, 0, s.pending[i].channel);
+                s.leave(s.pending[i].channel);
                 s.pending[i] = s.pending[--s.waiting];
             } else ++i;
         }
+        for (int i = 0; t.mpe && rolling && t.events && i < s.waiting; ++i)
+            if (s.pending[i].touch && s.pending[i].events == t.events.get() && s.pending[i].end - position > n) follow(t, s.pending[i], *sink, n - 1, static_cast<double>(position + n));
         prepare(*sink, t.steers, static_cast<double>(position), rolling && (transport_end < 0 || position < transport_end));
         float sound[2 * kQuantum]{};
         t.plugin->run(sound, n, nullptr);
@@ -690,8 +770,22 @@ private:
         if (c.type == Command::Wheel) {
             s.to_bend = c.bend, s.to_depth = c.depth, s.to_loud = c.gain;
             if (sink) c.key > 0 && c.key <= 128 ? sink->control(0, static_cast<int>(c.key), c.velocity) : sink->wheel(0, c.bend / kBendRange);
+        } else if (c.type == Command::Touch) {
+            Finger& f = s.new_finger(c.key);
+            f.bend = c.bend, f.pressure = c.depth, f.slide = c.gain;
+            if (sink && t->mpe && f.channel) sink->touch(0, f.channel, f.bend / kTouchRange, f.pressure, f.slide);
         } else if (c.type == Command::NoteOn) {
-            if (sink) { sink->note(0, c.pitch, c.velocity); return; }
+            if (sink) {
+                if (t->mpe) {
+                    sink->zone(true);
+                    Finger& f = s.new_finger(c.key);
+                    if (f.channel) s.leave(f.channel);
+                    f.channel = s.member(true);
+                    sink->touch(0, f.channel, f.bend / kTouchRange, f.pressure, f.slide);
+                    sink->note(0, c.pitch, c.velocity, f.channel);
+                } else sink->note(0, c.pitch, c.velocity, 1);
+                return;
+            }
             if (c.articulation >= 0) { s.articulation = c.articulation; return; }  // a key switch
             Start note;
             note.pitch = c.pitch, note.velocity = c.velocity, note.gain = c.gain, note.gate = c.frames > 0 ? c.frames : kHeld, note.age = -c.wait;
@@ -740,7 +834,14 @@ private:
                     if (x.wait > 0 && c.type == Command::AllOff) x.audio = nullptr;
                     else if (x.release >= 0) x.released = true;
                 }
-            if (sink) c.type == Command::AllOff ? sink->silence() : sink->note(0, c.pitch, 0);
+            if (sink && c.type == Command::AllOff) s.hush(*sink);
+            else if (sink) {
+                Finger* f = s.finger(c.key);
+                const int channel = f && f->channel ? std::exchange(f->channel, 0) : 1;
+                sink->note(0, c.pitch, 0, channel);
+                if (channel > 1) s.leave(channel);
+            }
+            if (c.type == Command::AllOff) for (Finger& f : s.fingers) f = {};
         }
     }
 
@@ -768,7 +869,15 @@ private:
             heard = true;
             const int skip = static_cast<int>(std::min<int64_t>(n, std::max<int64_t>(0, -v.age)));
             v.age += skip;
-            if (skip < n) v.render(t, rate, played + 2 * skip, n - skip, from, to, s.depth);
+            if (skip >= n) continue;
+            const Finger* f = s.finger(v.key);
+            if (!f && v.leaned == 0 && v.pressed == 0 && v.bright == 0) { v.render(t, rate, played + 2 * skip, n - skip, from, to, s.depth); continue; }
+            double a = from, b = to, wheel = s.depth, swell0 = 1, swell1 = 1;
+            touch(t, v, f ? f->bend : v.leaned, f ? f->pressure : v.pressed, f ? f->slide : 0.5 + v.bright / kTouchBright, p0, p0 + kWheelHz * n / rate,
+                  a, b, wheel, swell0, swell1);
+            float alone[2 * kQuantum]{};
+            v.render(t, rate, alone + 2 * skip, n - skip, a, b, wheel);
+            add_scaled(alone, n, swell0, swell1, played);
         }
         if (quieter) add_scaled(own, n, before, s.loud, out);
         for (LiveSample& x : s.samples) {

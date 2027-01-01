@@ -463,6 +463,46 @@ void engine() {
     s.midi(0xb0,64,0);
     for (int i=0; i<32; ++i) s.render(l,r,2048);
     CHECK(!s.activeVoices());
+    // MPE: a finger moves its own note, channel 1 moves and holds all.
+    const auto pitch=[&](int channel,int bend,int all) {
+        Synth m;
+        auto tone=initial();
+        for (size_t i: {levelB,levelC,levelD,noise,partials,indexPM,grains,echo,drive,warmth,rough,drift,wobble,age,vibrato,depth,hit,contour,sweep,spread,motion}) tone.values[i]=0;
+        tone.values[wave]=tone.values[fine]=.5f;
+        tone.values[cutoff]=tone.values[sustain]=1;
+        m.prepare(48000,tone.values);
+        for (const auto& [number,value]: {std::pair{101,0},{100,6},{6,15}}) m.midi(0xb0,number,value);
+        m.midi(0xe0|channel,bend&127,bend>>7);
+        m.midi(0xe0,all&127,all>>7);
+        m.midi(0x91,60,100);
+        std::vector<float> a(48000),b(48000);
+        m.render(a.data(),b.data(),48000);
+        int crossings=0;
+        float low=0;
+        for (size_t i=24001; i<a.size(); ++i) {
+            const float before=low;
+            low+=.1f*(a[i]-low);
+            crossings+=before<0 && low>=0;
+        }
+        return static_cast<float>(crossings);
+    };
+    const float rest=pitch(1,8192,8192);
+    CHECK(rest>0);
+    CHECK(std::abs(pitch(1,8192+2048,8192)/rest-2)<.06f); // 12 of 48 semitones
+    CHECK(std::abs(pitch(2,8192+2048,8192)/rest-1)<.02f);
+    CHECK(std::abs(pitch(1,8192,16383)/rest-std::exp2(2/12.f))<.03f);
+    s.reset();
+    for (const auto& [number,value]: {std::pair{101,0},{100,6},{6,15}}) s.midi(0xb0,number,value);
+    s.midi(0x93,60,100);
+    s.midi(0xb0,64,127);
+    s.midi(0x80,60,0); // another channel
+    s.midi(0x83,60,0);
+    for (int i=0; i<32; ++i) s.render(l,r,2048);
+    CHECK(s.activeVoices()==1);
+    s.midi(0xb0,64,0);
+    for (int i=0; i<32; ++i) s.render(l,r,2048);
+    CHECK(!s.activeVoices());
+    s.midi(0xb0,6,0);
     s.reset();
     s.midi(0x90,60,127);
     s.render(l,r,2048);

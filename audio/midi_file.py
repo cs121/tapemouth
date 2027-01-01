@@ -3,8 +3,8 @@
 from dataclasses import dataclass, field
 
 from models.musical_time import MAX_EVENTS, TempoChange, MeterChange
-from audio.midi import decode_wheel, wheel_message
-from models.arrangement import CONTROLS, MAX_AUTOMATION_BEAT, MAX_NOTES, NEUTRAL, MidiNote, control_points
+from audio.midi import FINGER_REST, decode_touch, decode_wheel, touch_message, wheel_message
+from models.arrangement import CONTROLS, MAX_AUTOMATION_BEAT, MAX_NOTES, NEUTRAL, TOUCHES, MidiNote, NoteTouch, control_points
 
 DIVISION = 480
 MAX_BYTES = 16 * 1024 * 1024
@@ -99,17 +99,21 @@ def read_midi(data):
 
 
 def read_track(reader, division, song):
-    """Add one part for every channel and instrument of the track."""
+    """Add one part for every channel and instrument of the track. In an MPE track all channels are one part."""
+    mpe, chosen, fingers, moves = False, {}, {}, {}
     time, status, name, instrument = 0, 0, "", ""
     held, parts, programs, wheels = {}, {}, {}, {}
 
     def release(channel, pitch, end):
         start, velocity, program = held.pop((channel, pitch))
+        touch = NoteTouch.of({name: [((at - start) / division, values[place]) for at, values in moves.pop((channel, pitch), ())]
+                              for place, name in enumerate(TOUCHES)})
+        channel = 0 if mpe else channel
         part = parts.setdefault((channel, program), MidiPart("", channel, program))
         beat = start / division
         if len(part.notes) < MAX_NOTES and beat < MAX_AUTOMATION_BEAT:
             part.notes.append(MidiNote(pitch=pitch, start=beat, length=max(1 / 64, (end - start) / division),
-                                       velocity=velocity))
+                                       velocity=velocity, touch=touch))
 
     while reader.position < len(reader.data):
         time += reader.variable()
@@ -151,10 +155,23 @@ def read_track(reader, division, song):
                 if (channel, first) in held:
                     release(channel, first, time)
                 if command == 0x90 and second:
-                    held[channel, first] = time, second, programs.get(channel)
+                    held[channel, first] = time, second, programs.get(0 if mpe else channel)
+                    if mpe and channel:
+                        moves[channel, first] = [(time, fingers.get(channel, FINGER_REST))]
             elif command == 0xC0:
                 programs[channel] = first
                 song.programs.setdefault(channel, first)
+            elif command == 0xB0 and first in (100, 101):
+                chosen[channel, first] = second
+            elif command == 0xB0 and first == 6 and channel == 0 and (chosen.get((0, 101)), chosen.get((0, 100))) == (0, 6):
+                mpe = second > 0  # the MPE Configuration Message
+            elif mpe and channel and (move := decode_touch(command, first, second)) is not None:
+                finger = list(fingers.get(channel, FINGER_REST))
+                finger[move[0]] = move[1]
+                fingers[channel] = tuple(finger)
+                for key, moved in moves.items():
+                    if key[0] == channel:
+                        moved.append((time, fingers[channel]))
             elif (wheel := decode_wheel(command, first, second)) is not None and time / division < MAX_AUTOMATION_BEAT:
                 name_of_wheel, value = wheel
                 wheels.setdefault(channel, {}).setdefault(name_of_wheel, []).append((time / division, value))
@@ -192,6 +209,23 @@ def meta(kind, content):
     return b"\xff" + bytes([kind]) + encode_variable(len(content)) + content
 
 
+def touched_events(notes):
+    """MPE: every note of (first and last tick, pitch, velocity, touch, beat) on the channel that has rested longest."""
+    events, free = [], [0] * 16  # the tick at which each channel is free
+    for first, last, pitch, velocity, touch, beat in sorted(notes, key=lambda note: note[:3]):
+        channel = min(range(1, 16), key=lambda number: free[number])
+        free[channel] = max(free[channel], last)
+        for place, name in enumerate(TOUCHES):
+            points = getattr(touch, name) if touch is not None else []
+            if not points or points[0].beat > 0:
+                events.append((first, 2, touch_message(name, channel, FINGER_REST[place])))
+            events += [(tick, 2 if tick == first else 4, touch_message(name, channel, point.value)) for point in points
+                       if (tick := round((beat + point.beat) * DIVISION)) <= last]
+        events.append((first, 3, bytes([0x90 | channel, pitch, velocity])))
+        events.append((last, 1, bytes([0x80 | channel, pitch, 0])))
+    return events
+
+
 def write_midi(arrangement, rows=None):
     """Export the MIDI regions of a project (or of some track rows) with loops, tempo and markers."""
     clock = arrangement.clock
@@ -209,16 +243,23 @@ def write_midi(arrangement, rows=None):
             continue
         channel = 9 if track.instrument.kind == "drums" else (len(chunks) - 1) % 9
         events = [(0, 0, meta(3, track.name.encode()))]
+        mpe = any(note.touch is not None for clip in track.clips if not clip.mute for note in clip.notes)
+        if mpe:
+            channel, touched = 0, []
+            events += [(0, 0, bytes([0xB0, number, value])) for number, value in ((101, 0), (100, 6), (6, 15), (101, 127), (100, 127))]
         for clip in track.clips:
             if clip.mute:
                 continue
             total = arrangement.region_beats(clip)
             repeat = 0.0
             while repeat < total - 1e-6:
-                for start, length, pitch, velocity in clip.played_notes():
+                for note, start, length, pitch, velocity in clip.played():
                     if repeat + start < total:
                         first = round((clip.beat + repeat + start) * DIVISION)
                         last = max(first + 1, round((clip.beat + min(total, repeat + start + length)) * DIVISION))
+                        if mpe:
+                            touched.append((first, last, pitch, velocity, note.touch, clip.beat + repeat + start))
+                            continue
                         events.append((first, 3, bytes([0x90 | channel, pitch, velocity])))
                         events.append((last, 1, bytes([0x80 | channel, pitch, 0])))
                 for control in CONTROLS:
@@ -228,6 +269,8 @@ def write_midi(arrangement, rows=None):
                     events += [(round((clip.beat + repeat + beat) * DIVISION), 2, wheel_message(control, channel, value))
                                for beat, value in changes]
                 repeat += clip.beats
+        if mpe:
+            events += touched_events(touched)
         chunks.append(encode_track(events))
     header = b"MThd" + (6).to_bytes(4, "big") + (1).to_bytes(2, "big") + len(chunks).to_bytes(2, "big")
     return header + DIVISION.to_bytes(2, "big") + b"".join(chunks)

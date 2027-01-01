@@ -48,17 +48,18 @@ struct Effect {
 
 // Something that sounds at a place on the timeline: a pass of a region, a drum stroke, or without audio a note for the
 // instrument or plug-in. `reach` is the latest end of this and all earlier events. `turn` counts the strokes of a key,
-// `tied` continues the note before.
+// `tied` continues the note before, `touch` is the Control that belongs to this note alone.
 struct Event {
     int64_t start, frames, gate, reach;
     const float* audio;
     double left, right, velocity;
     double in_length, in_at, in_power, out_length, out_at, out_power;
-    int64_t cut, pitch, turn, control, articulation, tied;
+    int64_t cut, pitch, turn, control, articulation, tied, touch;
 };
-static_assert(sizeof(Event) == 20 * 8);
+static_assert(sizeof(Event) == 21 * 8);
 
 // Pitch bend in semitones, wheel depth, level, and the controllers of a plug-in during one pass of a MIDI region.
+// For a single note (MPE) `depth` is the pressure and `level` the slide, both from 0 to 1.
 struct Control {
     int64_t origin = 0;
     Curve bend, depth, level;
@@ -109,6 +110,7 @@ struct Channel {
     const SampleMap* samples = nullptr;
     Strings* strings = nullptr;
     Node* plugin = nullptr;
+    bool mpe = false;  // the plug-in gets every note on a channel of its own
     Node* pad_source = nullptr;
     int pad_bus = 0, pad_rest = 0;  // the output it plays, and from where on it takes those without a strip
     bool split = false;

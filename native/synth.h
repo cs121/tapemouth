@@ -5,6 +5,8 @@
 constexpr double kWheelHz = 5.5;
 constexpr double kWheelDepth = 0.5;
 constexpr double kBendRange = 2;
+constexpr double kTouchRange = 48;  // semitones of a single note, as MPE has it
+constexpr double kTouchSwell = 0.6, kTouchBright = 4;  // what full pressure adds to the level, and octaves of the filter from end to end
 constexpr int64_t kHeld = int64_t(1) << 60;
 constexpr int kSegment = 16;  // modulation moves once per segment
 
@@ -79,6 +81,9 @@ struct Voice {
     double start[7]{}, slide_from = 0, slide_to = 0;  // semitones above `pitch`
     int64_t slide_at = 0, turn_at = -1, turn_gate = 0;
     double turn_to = 0;
+    const Events* events = nullptr;
+    int64_t touch = 0;  // what belongs to this note alone: its Control, and where its finger is now
+    double leaned = 0, pressed = 0, bright = 0;
     uint32_t seed = 1;
     Noise noise;
     Filter filters[2];
@@ -170,6 +175,7 @@ struct Voice {
             m[std::clamp(static_cast<int>(x.target), 0, kTargets - 1)] += value * x.amount;
         }
         if (s.env_amount != 0) m[kCutoff] += s.env_amount * level * envelope(s, t, held_for);
+        m[kCutoff] += bright;
         m[kNotePitch] += slide(rate, s.glide, at);
         if (s.vibrato > 0) m[kNotePitch] += s.vibrato * std::min(1.0, t / 0.35) * sine(s.vibrato_rate * t);
     }

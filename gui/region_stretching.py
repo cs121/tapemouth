@@ -28,7 +28,8 @@ class RegionStretching:
         clip = self.model.tracks[row].clips[index]
         if clip.is_midi:
             factor = beats / self.model.clip_beats(clip)
-            notes = [note.model_copy(update={"start": note.start * factor, "length": note.length * factor})
+            notes = [note.model_copy(update={"start": note.start * factor, "length": note.length * factor,
+                                             **note.stretched(factor)})
                      for note in clip.notes]
             curves = {name: control_points([(point.beat * factor, point.value) for point in getattr(clip, name)],
                                            NEUTRAL.get(name, 0.0))

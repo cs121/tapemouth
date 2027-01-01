@@ -80,6 +80,7 @@ class ExternalPlugin(Model):
     state: str = Field("", max_length=24_000_000, pattern=r"^[A-Za-z0-9+/=]*$", description="Everything the plug-in saves")
     parameters: dict[str, float] = Field(default_factory=dict, max_length=4096)
     controls: dict[str, PluginControl] = Field(default_factory=dict, max_length=256)
+    mpe: bool = Field(False, description="An instrument gets every note on a channel of its own, with its own bend, pressure and slide")
     outputs: list[str] = Field(default_factory=list, max_length=MAX_OUTPUTS, description="Names of the outputs of an instrument")
     parameter_automation: dict[str, list[ParameterPoint]] = Field(
         default_factory=dict, description="Curves of an instrument. An effect keeps them itself.")

@@ -8,6 +8,9 @@ MIDI_DATA = 0x3C3
 CALLBACK_FUNCTION = 0x30000
 SUSTAIN_PEDAL = 0x40B0  # controller 64 on any channel
 NUMBERS = {"modulation": 1, "breath": 2, "expression": 11}
+SLIDE = 74  # the controller for the place of a finger along its key (MPE)
+
+FINGER_REST = (0.0, 0.0, 0.5)  # bend, pressure and slide
 
 
 class InputCaps(ctypes.Structure):
@@ -49,6 +52,28 @@ def decode_wheel(command, first, second):
     if command == 0xD0:
         return "aftertouch", first / 127
     return None
+
+
+def decode_touch(command, first, second):
+    """Return (place in TOUCHES, value) for what a note on its own channel does (MPE)."""
+    if command == 0xE0:
+        return 0, decode_wheel(command, first, second)[1]
+    if command == 0xD0:
+        return 1, first / 127
+    if command == 0xB0 and first == SLIDE:
+        return 2, touch_slide(second)
+    return None
+
+
+def touch_slide(value):
+    """64 is the middle."""
+    return value / 128 if value <= 64 else 0.5 + (value - 64) / 126
+
+
+def touch_message(name, channel, value):
+    if name == "slide":
+        return bytes([0xB0 | channel, SLIDE, round(value * 128 if value <= 0.5 else 64 + (value - 0.5) * 126)])
+    return wheel_message("pitch_bend" if name == "bend" else "aftertouch", channel, value)
 
 
 def wheel_message(name, channel, value):
@@ -209,11 +234,16 @@ def take_events(notes):
 
 
 class MidiInput:
+    touch = None  # see __init__
     controller = None  # called with (channel, number, 0 to 127) first; True means that it is used up
     control = None  # called with ("pitch_bend", -1 to 1) or (another of CONTROLS, 0 to 1)
 
-    def __init__(self, device, enqueue, control=None, controller=None):
+    def __init__(self, device, enqueue, control=None, controller=None, touch=None):
+        """With `touch` the keyboard sends MPE: every note has a channel of its own, and `touch` is called with (key, bend from
+        -1 to 1 for 48 semitones, pressure, slide) whenever its finger moves. Channel 1 is for all notes."""
         supported()
+        self.touch = touch
+        self.fingers = {}  # {channel: [bend, pressure, slide]}
         self.controller = controller
         self.active = set()
         self.sustained = {}  # {channel: released keys that the pedal still holds}
@@ -224,7 +254,9 @@ class MidiInput:
     def receive(self, message):
         """Called on the thread of the driver with status | first << 8 | second << 16."""
         if message & 0xFFF0 == SUSTAIN_PEDAL:
-            self.press_pedal(message & 15, (message >> 16) & 127 >= 64)
+            self.press_pedal(self.pedal_of(message & 15), (message >> 16) & 127 >= 64)
+            return
+        if self.touch is not None and message & 15 and self.move_finger(message):
             return
         number = (message >> 8) & 127
         if message & 0xF0 == 0xB0 and number < 120 and self.controller is not None and (
@@ -240,24 +272,42 @@ class MidiInput:
             return
         channel, note, velocity = result
         if note is None:
-            self.sustained.pop(channel, None)
+            self.sustained.pop(self.pedal_of(channel), None)
             for key in tuple(self.active):
-                if key[1] == channel:
+                if key[1] == channel or (self.touch is not None and not channel):
                     self.enqueue(key, key[2], 0)
                     self.active.discard(key)
             return
-        key = ("midi", channel, note)
+        key, pedal = ("midi", channel, note), self.pedal_of(channel)
         if velocity:
             self.active.add(key)
-            if key in self.sustained.get(channel, ()):
-                self.sustained[channel].discard(key)
+            if key in self.sustained.get(pedal, ()):
+                self.sustained[pedal].discard(key)
                 self.enqueue(key, note, 0)
-        elif channel in self.sustained:
-            self.sustained[channel].add(key)
+        elif pedal in self.sustained:
+            self.sustained[pedal].add(key)
             return
         else:
             self.active.discard(key)
+        if velocity and self.touch is not None:
+            self.touch(key, *self.fingers.get(channel, FINGER_REST))
         self.enqueue(key, note, velocity)
+
+    def pedal_of(self, channel):
+        return 0 if self.touch is not None else channel
+
+    def move_finger(self, message):
+        """Follow what a single note does. True when the message belongs to it."""
+        channel, command, first, second = message & 15, message & 0xF0, (message >> 8) & 127, (message >> 16) & 127
+        move = decode_touch(command, first, second)
+        if move is None:
+            return False
+        finger = self.fingers.setdefault(channel, list(FINGER_REST))
+        finger[move[0]] = move[1]
+        for key in tuple(self.active):
+            if key[1] == channel:
+                self.touch(key, *finger)
+        return True
 
     def press_pedal(self, channel, down):
         if down:

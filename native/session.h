@@ -97,7 +97,8 @@ struct PluginNode : Node, NoteSink, juce::AudioPlayHead {
     juce::MidiBuffer midi;
     PositionInfo now;
     std::vector<double> turned;
-    int bent = -1, sent[129];  // the last values, so that only changes are sent
+    int bent = -1, sent[129], touched[16][3];  // the last values, so that only changes are sent
+    bool mpe = false;
     struct Pair { int left = -1, right = -1; } input, side;  // channels of the buffer, equal for a mono bus
     std::vector<Pair> outputs;
     size_t mixed = 1;  // outputs that are heard while the instrument has a single strip
@@ -106,6 +107,7 @@ struct PluginNode : Node, NoteSink, juce::AudioPlayHead {
         : Node(kPlugin, hz, instrument ? 0 : instance->getLatencySamples()), plugin(std::move(instance)), id(key),
           turned(static_cast<size_t>(plugin->getParameters().size()), -1.0) {
         std::fill(std::begin(sent), std::end(sent), -1);
+        std::fill_n(&touched[0][0], 48, -1);
         buffer.setSize(std::max({2, plugin->getTotalNumInputChannels(), plugin->getTotalNumOutputChannels()}), kQuantum);
         midi.ensureSize(4096);
         input = pair(true, 0), side = pair(true, 1);
@@ -165,9 +167,9 @@ struct PluginNode : Node, NoteSink, juce::AudioPlayHead {
         turned[at] = goal;
         plugin->getParameters()[control]->setValue(static_cast<float>(std::clamp(goal, 0.0, 1.0)));
     }
-    void note(int offset, int pitch, double velocity) override {
-        midi.addEvent(velocity > 0 ? juce::MidiMessage::noteOn(1, pitch, static_cast<float>(velocity))
-                                   : juce::MidiMessage::noteOff(1, pitch), offset);
+    void note(int offset, int pitch, double velocity, int channel) override {
+        midi.addEvent(velocity > 0 ? juce::MidiMessage::noteOn(channel, pitch, static_cast<float>(velocity))
+                                   : juce::MidiMessage::noteOff(channel, pitch), offset);
     }
     void wheel(int offset, double bend) override {
         const int now_at = std::clamp(static_cast<int>(8192 + 8191 * bend), 0, 16383);
@@ -178,7 +180,26 @@ struct PluginNode : Node, NoteSink, juce::AudioPlayHead {
         if (std::exchange(sent[number], now_at) == now_at) return;
         midi.addEvent(number == 128 ? juce::MidiMessage::channelPressureChange(1, now_at) : juce::MidiMessage::controllerEvent(1, number, now_at), offset);
     }
-    void silence() override { midi.addEvent(juce::MidiMessage::allNotesOff(1), 0); }
+    void touch(int offset, int channel, double bend, double pressure, double slide) override {
+        int* was = touched[channel - 1];
+        const int goals[] = {std::clamp(static_cast<int>(std::lround(8192 + 8191 * bend)), 0, 16383),
+                             std::clamp(static_cast<int>(std::lround(127 * pressure)), 0, 127), std::clamp(static_cast<int>(std::lround(127 * slide)), 0, 127)};
+        if (std::exchange(was[0], goals[0]) != goals[0]) midi.addEvent(juce::MidiMessage::pitchWheel(channel, goals[0]), offset);
+        if (std::exchange(was[1], goals[1]) != goals[1]) midi.addEvent(juce::MidiMessage::channelPressureChange(channel, goals[1]), offset);
+        if (std::exchange(was[2], goals[2]) != goals[2]) midi.addEvent(juce::MidiMessage::controllerEvent(channel, 74, goals[2]), offset);
+    }
+    // Tells the plug-in that channels 2 to 16 carry one note each, or that they no longer do. VST3 hands controllers of one block
+    // over without their order, so each gets a short block of its own.
+    void zone(bool on) override {
+        if (std::exchange(mpe, on) == on) return;
+        for (const auto& [number, setting] : {std::pair{101, 0}, {100, 6}, {6, on ? 15 : 0}, {100, 127}}) {
+            float unheard[2 * kQuantum]{};
+            midi.addEvent(juce::MidiMessage::controllerEvent(1, number, setting), 0);
+            run(unheard, kQuantum, nullptr);
+        }
+        std::fill_n(&touched[0][0], 48, -1);
+    }
+    void silence() override { for (int channel = 1; channel <= (mpe ? 16 : 1); ++channel) midi.addEvent(juce::MidiMessage::allNotesOff(channel), 0); }
     void clock(double bpm, double beat, const Meter& meter, double seconds, bool rolling) override {
         now.setBpm(bpm), now.setPpqPosition(beat), now.setTimeInSeconds(seconds), now.setIsPlaying(rolling);
         now.setTimeInSamples(static_cast<int64_t>(std::llround(seconds * rate)));
@@ -288,7 +309,8 @@ struct Instance {
             int64_t index;  // travels in the place of the pointer: file number and first frame
             std::memcpy(&index, &e.audio, sizeof(index));
             if (e.start < start || e.frames < 0 || e.gate < 0 || e.pitch < 0 || e.pitch > 127 ||
-                e.control < 0 || e.control > static_cast<int64_t>(result->controls.size()) || e.cut < 0)
+                e.control < 0 || e.control > static_cast<int64_t>(result->controls.size()) || e.cut < 0 ||
+                e.touch < 0 || e.touch > static_cast<int64_t>(result->controls.size()))
                 throw std::runtime_error("Invalid event");
             start = e.start, reach = e.reach = std::max(reach, e.start + e.frames);
             e.audio = nullptr;
@@ -458,7 +480,7 @@ struct Instance {
             auto owned = node(key, kPlugin, 1, plugin);
             c.plugin = owned.get();
             g.keep.push_back(std::move(owned));
-            c.steers = read_steers(in);
+            c.mpe = in.flag(), c.steers = read_steers(in);
         }
         for (auto n = in.count(16); n--;) c.effects.push_back(read_effect(in, g, tracks));
         for (auto n = in.count(24); n--;) {
@@ -555,7 +577,7 @@ struct Instance {
     void command(Reader& in) {
         const std::scoped_lock guard(lock);
         Command c;
-        c.type = static_cast<Command::Type>(std::clamp(in.integer(), 0, 4));
+        c.type = static_cast<Command::Type>(std::clamp(in.integer(), 0, 5));
         const auto strip = strips[in.id()].lock();
         c.pitch = std::clamp(in.integer(), 0, 127), c.key = in.whole(), c.frames = in.whole(), c.wait = std::max<int64_t>(0, in.whole());
         c.velocity = in.real(), c.gain = in.real(), c.right = in.real(), c.release = in.real(), c.bend = in.real(), c.depth = in.real();
